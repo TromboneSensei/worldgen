@@ -64,6 +64,10 @@ export interface Tectonics {
   frameMap: Int32Array; // Pcap * N
   hotspots: Float64Array; // 3*H
   cellPart: Int32Array; // N, particle shown at each cell
+  /** Pcap², consecutive tectonic ticks each plate pair (min, max) has been in broad collision. */
+  sutureRun: Uint8Array;
+  /** Unit vector of the mantle downwelling continents gather over (0,0,0 until the first tick). */
+  sink: Float64Array;
 }
 
 export type Era = 'formation' | 'geologic' | 'biologic' | 'historic';
@@ -130,6 +134,8 @@ function allocTectonics(N: number, Pcap: number, cap: number): Tectonics {
     alive: new Uint8Array(Pcap),
     heat: new Float64Array(Pcap),
     born: new Float64Array(Pcap),
+    sutureRun: new Uint8Array(Pcap * Pcap),
+    sink: new Float64Array(3),
     cap,
     hi: 0,
     pPlate: new Int16Array(cap).fill(-1),

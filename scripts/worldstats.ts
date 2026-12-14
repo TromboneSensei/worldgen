@@ -17,7 +17,7 @@ const pct = (x: number) => (x * 100).toFixed(0).padStart(3);
 for (const seed of seeds) {
   const sim = await Simulation.create(defaultSettings(seed, size as WorldSize), new InlineExecutor());
   console.log(`\n== ${seed} (${size}, N=${sim.world.grid.N})`);
-  console.log('  Myr  land  <200 <500 <1k  <2k  <3k  <5k  5k+  masses largest crust ragged  median  mean  >3k  endo lake  in/coast  recyc  landP');
+  console.log('  Myr  land  <200 <500 <1k  <2k  <3k  <5k  5k+  masses largest crust ragged  median  mean  >3k  endo lake  in/coast  recyc  landP  plates');
   const t0 = Date.now();
   let assembled = 0, steps = 0, assemblies = 0, wasSuper = false;
   const assemblyTimes: number[] = [];
@@ -46,7 +46,7 @@ for (const seed of seeds) {
     let cum = 0;
     const cumHyp = s.hyp.map((h) => (cum += h));
     console.log(
-      `${String(y).padStart(5)} ${pct(s.landFrac)}%  ${cumHyp.slice(0, 6).map(pct).join('  ')}  ${pct(s.hyp[6])}   ${String(s.masses).padStart(4)}   ${pct(s.largestShare)}%  ${pct(s.largestCrustShare)}% ${s.ragged.toFixed(1).padStart(5)}  ${s.medianElev.toFixed(0).padStart(6)} ${s.meanElev.toFixed(0).padStart(5)}  ${pct(s.above3k)}  ${pct(s.endorheic)}  ${(s.lakeShare * 100).toFixed(1).padStart(4)}  ${Number.isNaN(s.interiorRatio) ? '   -' : s.interiorRatio.toFixed(2).padStart(4)}     ${cl ? pct(cl.landRecycledShare) : '  -'}%  ${cl ? cl.landMeanPrecip.toFixed(0).padStart(5) : '    -'}`,
+      `${String(y).padStart(5)} ${pct(s.landFrac)}%  ${cumHyp.slice(0, 6).map(pct).join('  ')}  ${pct(s.hyp[6])}   ${String(s.masses).padStart(4)}   ${pct(s.largestShare)}%  ${pct(s.largestCrustShare)}% ${s.ragged.toFixed(1).padStart(5)}  ${s.medianElev.toFixed(0).padStart(6)} ${s.meanElev.toFixed(0).padStart(5)}  ${pct(s.above3k)}  ${pct(s.endorheic)}  ${(s.lakeShare * 100).toFixed(1).padStart(4)}  ${Number.isNaN(s.interiorRatio) ? '   -' : s.interiorRatio.toFixed(2).padStart(4)}     ${cl ? pct(cl.landRecycledShare) : '  -'}%  ${cl ? cl.landMeanPrecip.toFixed(0).padStart(5) : '    -'}  ${String(w.tect.alive.reduce((x, v) => x + v, 0)).padStart(5)}`,
     );
   }
   console.log(`  supercontinent (largest crust body ≥ 75 %): ${assemblies} assemblies at [${assemblyTimes.join(', ')}] Myr, assembled ${((assembled / Math.max(steps, 1)) * 100).toFixed(0)} % of checkpoints from 200 Myr; ${((Date.now() - t0) / 1000).toFixed(0)} s`);

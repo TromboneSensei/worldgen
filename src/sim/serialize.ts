@@ -22,7 +22,7 @@ type ArrType = 'f32' | 'f64' | 'i32' | 'i16' | 'u8';
 const TECT_ARRAYS: Record<string, ArrType> = {
   quat: 'f64', axis: 'f64', omega: 'f64', alive: 'u8', heat: 'f64', born: 'f64',
   pPlate: 'i16', pFrame: 'i32', pThick: 'f32', pAge: 'f32', pOrog: 'f32', pVolc: 'f32', pType: 'u8',
-  freeList: 'i32', frameMap: 'i32', hotspots: 'f64', cellPart: 'i32',
+  freeList: 'i32', frameMap: 'i32', hotspots: 'f64', cellPart: 'i32', sutureRun: 'u8', sink: 'f64',
 };
 
 interface ArrayEntry {
@@ -161,6 +161,9 @@ export function deserializeWorld(buf: ArrayBuffer): World {
   for (const k of Object.keys(FIELD_TYPES)) {
     if (!(k in fields)) throw new Error(`Save file is missing field ${k}.`);
   }
+  // format-2 saves made before sutures existed carry no suture counters: start them at zero
+  if (!tect.sutureRun) tect.sutureRun = new Uint8Array((m.tect.Pcap * m.tect.Pcap) | 0);
+  if (!tect.sink) tect.sink = new Float64Array(3);
   const rngTect = new Rng(0);
   rngTect.setState(m.rngTect);
   return {

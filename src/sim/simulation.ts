@@ -12,6 +12,8 @@ import { FORMATION_TAU, T_EQ, addEvent, createWorld, era, geoDt, type World } fr
 export const START_YEAR = { molten: 0, life: 700e6, people: 4.0e9 } as const;
 /** Interim plant cover until the life layer exists (session 4). */
 export const INTERIM_VEGETATION_DELAY = 500e6;
+/** Tectonic ticks per climate solve in formation and geologic time (DESIGN.md §3.0: every 2–5). */
+export const CLIMATE_EVERY = 2;
 
 export class Simulation {
   world: World;
@@ -69,6 +71,7 @@ export class Simulation {
 
     tectonicStep(w, dtMyr, w.oceansExist);
 
+    const oceansWere = w.oceansExist;
     if (!w.oceansExist && w.surfaceTempK < 400) {
       w.oceansExist = true;
       w.oceansSince = w.t;
@@ -87,8 +90,13 @@ export class Simulation {
     }
     updateMana(w);
 
-    this.pending = this.exec.submit(climateInput(w));
-    w.climatePending = true;
+    // Climate (lag-1 job) every CLIMATE_EVERY tectonic ticks in deep time, and whenever the oceans
+    // appear; keyed to the tick count, so the schedule is part of the deterministic state.
+    const geo = era(w) === 'formation' || era(w) === 'geologic';
+    if (!geo || w.geoTicks % CLIMATE_EVERY === 0 || w.oceansExist !== oceansWere) {
+      this.pending = this.exec.submit(climateInput(w));
+      w.climatePending = true;
+    }
   }
 
   /** Processes every tick that completes at or before `year`. `stop()` is polled between ticks. */

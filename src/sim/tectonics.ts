@@ -6,7 +6,7 @@
 import { DEG, clamp, dcos, dexp, dsin, dsqrt } from './dmath.ts';
 import { locate } from './grid.ts';
 import { fbm3, hash32, streamKey } from './rng.ts';
-import { BOUNDARY, isostasy, type Tectonics, type World } from './world.ts';
+import { BOUNDARY, addEvent, isostasy, type Tectonics, type World } from './world.ts';
 
 const MAX_CAND = 8;
 
@@ -141,6 +141,7 @@ export interface TectonicStats {
   subducted: number;
   collisions: number;
   rifts: number;
+  sutures: number;
   contConsumed: number; // continental particles lost in collisions
   contAccreted: number; // oceanic particles converted to continental crust
 }
@@ -152,7 +153,8 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
   const T = w.tect;
   const P = g.pos;
   ensureScratch(N, T.cap + N);
-  const stats: TectonicStats = { newCrustCells: 0, subducted: 0, collisions: 0, rifts: 0, contConsumed: 0, contAccreted: 0 };
+  if (T.sink[0] === 0 && T.sink[1] === 0 && T.sink[2] === 0) seedUnit(w, 0x51c3, T.sink);
+  const stats: TectonicStats = { newCrustCells: 0, subducted: 0, collisions: 0, rifts: 0, sutures: 0, contConsumed: 0, contAccreted: 0 };
 
   // 1. rotate plates
   for (let p = 0; p < T.Pcap; p++) {
@@ -209,6 +211,8 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
   collAdd.fill(0, 0, T.hi);
   const boundary = w.f.boundary;
   boundary.fill(0);
+  const PC = T.Pcap;
+  const pairContact = new Int32Array(PC * PC); // continental collision cells per plate pair (min, max)
   for (let c = 0; c < N; c++) {
     const n = gatherCandidates(T, c, false);
     if (n < 2) continue;
@@ -228,6 +232,8 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
         stats.contConsumed++;
         collAdd[kw] += T.pThick[kl];
         boundary[c] = BOUNDARY.collision;
+        const pa = T.pPlate[kw], pb = T.pPlate[kl];
+        if (pa !== pb && T.pType[kw] === 1) pairContact[pa < pb ? pa * PC + pb : pb * PC + pa]++;
       }
     }
   }
@@ -438,6 +444,8 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
   const plateColl = new Int32Array(T.Pcap);
   const plateArea = new Float64Array(T.Pcap);
   const plateContArea = new Float64Array(T.Pcap);
+  const plateCC = new Float64Array(3 * T.Pcap); // area-weighted sum of continental cell positions
+  let contTotal = 0;
   for (let c = 0; c < N; c++) {
     const p = winnerPlate[c];
     plateCells[p]++;
@@ -445,6 +453,10 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
     if (T.pType[cellPart[c]] === 1) {
       plateCont[p]++;
       plateContArea[p] += g.area[c];
+      contTotal += g.area[c];
+      plateCC[p * 3] += P[c * 3] * g.area[c];
+      plateCC[p * 3 + 1] += P[c * 3 + 1] * g.area[c];
+      plateCC[p * 3 + 2] += P[c * 3 + 2] * g.area[c];
     }
     if (boundary[c] === BOUNDARY.convergent) plateSub[p]++;
     else if (boundary[c] === BOUNDARY.collision) plateColl[p]++;
@@ -473,6 +485,21 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
     let ax = T.axis[p * 3] + amp * (h1 - 2147483648);
     let ay = T.axis[p * 3 + 1] + amp * (h2 - 2147483648);
     let az = T.axis[p * 3 + 2] + amp * (h3 - 2147483648);
+    // Mantle downwelling: plates carrying continent are drawn so that their continents move
+    // toward the sink (rotating about c × sink moves the continental centroid c toward it)
+    if (contFrac > 0) {
+      const cx = plateCC[p * 3], cy = plateCC[p * 3 + 1], cz = plateCC[p * 3 + 2];
+      const sx = T.sink[0], sy = T.sink[1], sz = T.sink[2];
+      let tx = cy * sz - cz * sy, ty = cz * sx - cx * sz, tz = cx * sy - cy * sx;
+      const tl = dsqrt(tx * tx + ty * ty + tz * tz);
+      const cl = dsqrt(cx * cx + cy * cy + cz * cz);
+      if (tl > 1e-6 * cl) {
+        const k = MANTLE_STEER * dtMyr * contFrac / tl;
+        ax += k * tx;
+        ay += k * ty;
+        az += k * tz;
+      }
+    }
     const il = 1 / dsqrt(ax * ax + ay * ay + az * az);
     ax *= il;
     ay *= il;
@@ -480,19 +507,77 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
     T.axis[p * 3] = ax;
     T.axis[p * 3 + 1] = ay;
     T.axis[p * 3 + 2] = az;
-    // mantle heat under large (especially continental) plates drives rifting
-    const areaFrac = plateArea[p] / (4 * Math.PI);
-    const contShare = plateContArea[p] / plateArea[p];
-    const hNext = T.heat[p] + dtMyr * (areaFrac - 0.07) * (1 + 1.5 * contShare);
+    // Rift heat: large oceanic plates break up (this keeps the plate count up), and heat trapped
+    // under continents breaks them up (an assembled supercontinent after ~150 Myr). A plate made
+    // larger by welding continents therefore does not rift sooner for it.
+    const oceanFrac = (plateArea[p] - plateContArea[p]) / (4 * Math.PI);
+    const contSphere = plateContArea[p] / (4 * Math.PI);
+    const hNext = T.heat[p] + dtMyr * (oceanFrac - RIFT_OCEAN_MIN + RIFT_K_CONT * (contSphere - RIFT_CONT_MIN));
     T.heat[p] = hNext > 0 ? hNext : 0;
   }
-  // at most one rift per tick, lowest plate id first
-  const riftThreshold = 25 * (1 - 0.4 * w.params.harshness);
+  // At most one rift per tick, lowest plate id first. The threshold falls as (plates / target)²
+  // below the target count (the initial count's formula), so welding cannot leave a planet with
+  // a handful of plates.
+  let alivePlates = 0;
+  for (let p = 0; p < T.Pcap; p++) alivePlates += T.alive[p];
+  const plateTarget = clamp(Math.round(9 + 5 * w.params.radiusEarth), 6, 30);
+  const deficit = alivePlates < plateTarget ? (alivePlates / plateTarget) * (alivePlates / plateTarget) : 1;
+  const riftThreshold = 25 * (1 - 0.4 * w.params.harshness) * deficit;
   for (let p = 0; p < T.Pcap; p++) {
     if (!T.alive[p] || T.heat[p] <= riftThreshold || plateArea[p] / (4 * Math.PI) < 0.08) continue;
     if (splitPlate(w, p, winnerPlate)) {
       stats.rifts++;
+      // a supercontinent breaking up turns its downwelling into an upwelling: the next one
+      // forms 90° away (orthoversion), so the next assembly happens elsewhere
+      const superRift = contTotal > 0 && plateContArea[p] >= 0.5 * contTotal && largestContinentShare(w, winnerPlate, p) >= SUPER_SHARE;
+      addEvent(w, 'rift', { plate: p, supercontinent: superRift ? 1 : 0 });
+      if (superRift) moveSink(w);
       break;
+    }
+  }
+
+  // 6a. sutures: plates locked in broad continental collision weld into one (§3.1 step 7).
+  // Locked boundary: continental cells with a continental neighbour on the other plate (each
+  // cell counted once per pair); the pair must also still be colliding this tick.
+  const pairLocked = new Int32Array(PC * PC);
+  for (let c = 0; c < N; c++) {
+    const pc = winnerPlate[c];
+    if (pc < 0 || T.pType[cellPart[c]] !== 1) continue;
+    let last = -1;
+    for (let q = g.nbrStart[c]; q < g.nbrStart[c + 1]; q++) {
+      const n = g.nbr[q];
+      const pn = winnerPlate[n];
+      if (pn < 0 || pn === pc || pn === last || T.pType[cellPart[n]] !== 1) continue;
+      last = pn;
+      pairLocked[pc < pn ? pc * PC + pn : pn * PC + pc]++;
+    }
+  }
+  for (let a = 0; a < PC; a++) {
+    for (let b = a + 1; b < PC; b++) {
+      const i = a * PC + b;
+      if (!T.alive[a] || !T.alive[b]) {
+        T.sutureRun[i] = 0;
+        continue;
+      }
+      const small = plateCells[a] < plateCells[b] ? plateCells[a] : plateCells[b];
+      // both sides of the boundary count, so the locked length in rim cells is about half of it
+      const rim = 3.5 * dsqrt(small > 0 ? small : 0);
+      const mature = w.t - T.born[a] >= SUTURE_MIN_AGE && w.t - T.born[b] >= SUTURE_MIN_AGE;
+      if (mature && pairContact[i] > 0 && 0.5 * pairLocked[i] >= SUTURE_CONTACT * rim) {
+        if (T.sutureRun[i] < 255) T.sutureRun[i]++;
+      } else T.sutureRun[i] = 0;
+    }
+  }
+  suture: for (let a = 0; a < PC; a++) {
+    for (let b = a + 1; b < PC; b++) {
+      if (T.sutureRun[a * PC + b] < SUTURE_TICKS) continue;
+      // the smaller plate (by visible cells; ties: higher id) joins the larger
+      const keep = plateCells[a] >= plateCells[b] ? a : b;
+      const gone = keep === a ? b : a;
+      suturePlates(w, keep, gone, winnerPlate);
+      stats.sutures++;
+      addEvent(w, 'suture', { plate: keep, joined: gone });
+      break suture;
     }
   }
 
@@ -543,13 +628,32 @@ function splitPlate(w: World, p: number, winners: Int16Array): boolean {
     }
   }
   if (q < 0) return false;
-  // centroid of the plate's visible cells
-  let cx = 0, cy = 0, cz = 0;
+  // a plate carrying most of the world's continent (a supercontinent) breaks up through its
+  // continental centroid; any other plate splits through its own centroid
+  let cx = 0, cy = 0, cz = 0, kx = 0, ky = 0, kz = 0;
   for (let c = 0; c < N; c++) {
     if (winners[c] !== p) continue;
-    cx += g.pos[c * 3] * g.area[c];
-    cy += g.pos[c * 3 + 1] * g.area[c];
-    cz += g.pos[c * 3 + 2] * g.area[c];
+    const a = g.area[c];
+    cx += g.pos[c * 3] * a;
+    cy += g.pos[c * 3 + 1] * a;
+    cz += g.pos[c * 3 + 2] * a;
+    if (T.pType[T.cellPart[c]] === 1) {
+      kx += g.pos[c * 3] * a;
+      ky += g.pos[c * 3 + 1] * a;
+      kz += g.pos[c * 3 + 2] * a;
+    }
+  }
+  const kl = dsqrt(kx * kx + ky * ky + kz * kz);
+  let contAll = 0, contHere = 0;
+  for (let c = 0; c < N; c++) {
+    if (T.pType[T.cellPart[c]] !== 1) continue;
+    contAll += g.area[c];
+    if (winners[c] === p) contHere += g.area[c];
+  }
+  if (contAll > 0 && contHere >= 0.5 * contAll && kl > 0) {
+    cx = kx;
+    cy = ky;
+    cz = kz;
   }
   let il = 1 / dsqrt(cx * cx + cy * cy + cz * cz);
   cx *= il;
@@ -608,6 +712,168 @@ function splitPlate(w: World, p: number, winners: Int16Array): boolean {
   return moved > 0;
 }
 
+/** Locked continent-continent boundary needed, as a share of the smaller plate's rim (≈ 3.5·√cells). */
+export const SUTURE_CONTACT = 0.35;
+/** Rift heat per Myr from a plate's oceanic area (sphere fraction) above RIFT_OCEAN_MIN (tune). */
+export const RIFT_OCEAN_MIN = 0.07;
+/** Rift heat per Myr per unit of continental area (sphere fraction) above RIFT_CONT_MIN (tune). */
+export const RIFT_K_CONT = 0.6;
+export const RIFT_CONT_MIN = 0.05;
+/** A rift is a supercontinent breakup (the mantle sink moves) when the plate carries a connected
+ * continental body of at least this share of all continental crust. */
+export const SUPER_SHARE = 0.6;
+
+/** Largest connected continental body on plate p ÷ all continental crust. */
+function largestContinentShare(w: World, winners: Int16Array, p: number): number {
+  const g = w.grid;
+  const T = w.tect;
+  const N = g.N;
+  const seen = new Uint8Array(N);
+  let all = 0, best = 0;
+  for (let c = 0; c < N; c++) if (T.pType[T.cellPart[c]] === 1) all += g.area[c];
+  for (let c = 0; c < N; c++) {
+    if (seen[c] || winners[c] !== p || T.pType[T.cellPart[c]] !== 1) continue;
+    let a = 0;
+    const st = [c];
+    seen[c] = 1;
+    while (st.length) {
+      const x = st.pop() as number;
+      a += g.area[x];
+      for (let q = g.nbrStart[x]; q < g.nbrStart[x + 1]; q++) {
+        const n = g.nbr[q];
+        if (!seen[n] && winners[n] === p && T.pType[T.cellPart[n]] === 1) {
+          seen[n] = 1;
+          st.push(n);
+        }
+      }
+    }
+    if (a > best) best = a;
+  }
+  return all > 0 ? best / all : 0;
+}
+
+/** Steering of continent-carrying plates toward the mantle sink, per Myr at full continental share (tune). */
+export const MANTLE_STEER = 0.15;
+
+/** A unit vector from the world seed and a counter (no stream draws, so other streams are untouched). */
+function seedUnit(w: World, salt: number, out: Float64Array): void {
+  for (let i = 0; ; i++) {
+    const x = hash32(w.seed.lo, w.seed.hi, salt, i * 3) * 4.656612873077393e-10 - 1;
+    const y = hash32(w.seed.lo, w.seed.hi, salt, i * 3 + 1) * 4.656612873077393e-10 - 1;
+    const z = hash32(w.seed.lo, w.seed.hi, salt, i * 3 + 2) * 4.656612873077393e-10 - 1;
+    const l2 = x * x + y * y + z * z;
+    if (l2 > 0.01 && l2 <= 1) {
+      const il = 1 / dsqrt(l2);
+      out[0] = x * il;
+      out[1] = y * il;
+      out[2] = z * il;
+      return;
+    }
+  }
+}
+
+/** Moves the mantle sink 90° along a seeded direction (orthoversion). */
+function moveSink(w: World): void {
+  const T = w.tect;
+  const r = new Float64Array(3);
+  seedUnit(w, 0x51c4 + w.geoTicks, r);
+  const s0 = T.sink[0], s1 = T.sink[1], s2 = T.sink[2];
+  let x = s1 * r[2] - s2 * r[1], y = s2 * r[0] - s0 * r[2], z = s0 * r[1] - s1 * r[0];
+  const l = dsqrt(x * x + y * y + z * z);
+  if (l < 1e-9) return;
+  x /= l;
+  y /= l;
+  z /= l;
+  T.sink[0] = x;
+  T.sink[1] = y;
+  T.sink[2] = z;
+}
+/** Consecutive tectonic ticks of such contact before the plates weld (2.5 Myr each). */
+export const SUTURE_TICKS = 3;
+/** Years a plate must exist before it can weld (so the halves of a fresh rift do not re-weld). */
+export const SUTURE_MIN_AGE = 50e6;
+
+/**
+ * Welds plate `gone` into plate `keep`: every particle moves to the frame cell of `keep` under its
+ * current position. Where two particles meet in one frame cell, continental crust stacks onto the
+ * thicker particle (volume-conserving, as in a collision) and oceanic crust is consumed. The merged
+ * plate keeps `keep`'s motion and the larger of the two rift heats.
+ */
+export function suturePlates(w: World, keep: number, gone: number, winners: Int16Array): void {
+  const T = w.tect;
+  const g = w.grid;
+  const N = g.N;
+  const P = g.pos;
+  const mG = new Float64Array(9);
+  const mK = new Float64Array(9);
+  plateMatrix(T, gone, mG);
+  plateMatrix(T, keep, mK);
+  const baseG = gone * N;
+  const baseK = keep * N;
+  const survivor = new Map<number, number>();
+  let hint = -1;
+  for (let s = 0; s < N; s++) {
+    const k = T.frameMap[baseG + s];
+    if (k < 0) continue;
+    T.frameMap[baseG + s] = -1;
+    if (T.pPlate[k] !== gone) continue;
+    const sx = P[s * 3], sy = P[s * 3 + 1], sz = P[s * 3 + 2];
+    const x = mG[0] * sx + mG[1] * sy + mG[2] * sz;
+    const y = mG[3] * sx + mG[4] * sy + mG[5] * sz;
+    const z = mG[6] * sx + mG[7] * sy + mG[8] * sz;
+    // into keep's frame: inverse rotation = transpose
+    const fl = locate(g, mK[0] * x + mK[3] * y + mK[6] * z, mK[1] * x + mK[4] * y + mK[7] * z, mK[2] * x + mK[5] * y + mK[8] * z, hint);
+    hint = fl;
+    const other = T.frameMap[baseK + fl];
+    if (other >= 0 && T.pPlate[other] === keep) {
+      const kThick = T.pType[k] === 1 && (T.pType[other] !== 1 || T.pThick[k] > T.pThick[other]);
+      const win = kThick ? k : other;
+      const lose = kThick ? other : k;
+      if (T.pType[win] === 1 && T.pType[lose] === 1) {
+        T.pThick[win] = Math.min(COLLISION_STACK_MAX, T.pThick[win] + T.pThick[lose]);
+      }
+      if (win === k) {
+        T.frameMap[baseK + fl] = k;
+        T.pPlate[k] = keep;
+        T.pFrame[k] = fl;
+      }
+      T.pPlate[lose] = -1;
+      T.freeList[T.freeCount++] = lose;
+      survivor.set(lose, win);
+    } else {
+      T.frameMap[baseK + fl] = k;
+      T.pPlate[k] = keep;
+      T.pFrame[k] = fl;
+    }
+  }
+  let goneCells = 0;
+  for (let c = 0; c < N; c++) {
+    if (winners[c] === gone) {
+      winners[c] = keep;
+      goneCells++;
+    }
+    const sv = survivor.get(T.cellPart[c]);
+    if (sv !== undefined) T.cellPart[c] = sv;
+  }
+  let nK = 0, nG = 0;
+  for (let c = 0; c < N; c++) {
+    if (winners[c] === keep) nK++;
+  }
+  // (winners were already relabelled, so count the absorbed plate's share from the old labels)
+  nG = goneCells;
+  nK -= nG;
+  const tot = nK + nG;
+  if (tot > 0) T.heat[keep] = (T.heat[keep] * nK + T.heat[gone] * nG) / tot;
+  T.alive[gone] = 0;
+  T.omega[gone] = 0;
+  T.heat[gone] = 0;
+  const PC = T.Pcap;
+  for (let q = 0; q < PC; q++) {
+    T.sutureRun[(q < gone ? q * PC + gone : gone * PC + q)] = 0;
+    T.sutureRun[(q < keep ? q * PC + keep : keep * PC + q)] = 0;
+  }
+}
+
 function hotspotGrow(T: Tectonics, k: number, add: number): void {
   if (k < 0) return;
   const cap = T.pType[k] === 1 ? 45 : 30;
@@ -657,8 +923,12 @@ export const BASE_LEVEL_M = 40;
 export const GRADE_M_PER_KM = 0.16;
 /** Erosion relaxation time scale (Myr) at 1500 mm/yr of rain. */
 export const ERODE_TAU = 18;
-/** Slows erosion of low relief: τ × (1 + this / (relief + 100 m)). */
-export const ERODE_LOW_RELIEF = 150;
+/**
+ * Slows erosion of low relief: τ × (1 + (this / (relief + 100 m))²). Uplands of a few hundred m
+ * wear down at cratonic rates (a few m of rock per Myr) and outlast billions of years; mountains
+ * are barely affected (×1.05 at 2 km).
+ */
+export const ERODE_LOW_RELIEF = 450;
 
 /**
  * Continental crust spreads under its own weight: thickness diffuses between neighbouring
@@ -762,7 +1032,7 @@ export function erode(w: World, dtMyr: number, sed?: Float64Array): number {
     // denudation rate grows with relief (low plains slowly, high ranges quickly)
     const relief = f.elev[c] - level;
     const r = relief > 0 ? relief : 0;
-    const tau = (ERODE_TAU / (0.3 + f.precip[c] / 1500)) * (1 + ERODE_LOW_RELIEF / (r + 100)) * (1500 / (r + 1500));
+    const tau = (ERODE_TAU / (0.3 + f.precip[c] / 1500)) * (1 + (ERODE_LOW_RELIEF / (r + 100)) * (ERODE_LOW_RELIEF / (r + 100))) * (1500 / (r + 1500));
     const before = T.pThick[k];
     T.pThick[k] = base + (before - base) * dexp(-dtMyr / tau);
     const v = (before - T.pThick[k]) * g.area[c];

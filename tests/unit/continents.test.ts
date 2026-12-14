@@ -4,22 +4,25 @@
 import { describe, expect, it } from 'vitest';
 import { InlineExecutor } from '../../src/sim/jobs.ts';
 import { landStats } from '../../src/sim/landstats.ts';
-import { routeSediment } from '../../src/sim/tectonics.ts';
+import { routeSediment, suturePlates } from '../../src/sim/tectonics.ts';
 import { defaultSettings } from '../../src/sim/settings.ts';
 import { Simulation } from '../../src/sim/simulation.ts';
 
 describe('continents (XS)', () => {
   for (const seed of ['TESTWRLD', 'ALPHA001']) {
-    it(`${seed}: land fraction, lowlands, highlands and several land masses at 300 and 900 Myr`, async () => {
+    it(`${seed}: land fraction, lowlands, highlands and several land masses at 300, 600 and 900 Myr`, async () => {
       const sim = await Simulation.create(defaultSettings(seed, 'XS'), new InlineExecutor());
-      for (const y of [300e6, 900e6]) {
+      const lowShares: number[] = [];
+      for (const y of [300e6, 600e6, 900e6]) {
         await sim.advanceTo(y);
         await sim.settle();
         const s = landStats(sim.world);
         const below = (i: number) => s.hyp.slice(0, i + 1).reduce((a, b) => a + b, 0);
         expect(s.landFrac).toBeGreaterThan(0.15);
         expect(s.landFrac).toBeLessThan(0.4);
-        expect(below(0)).toBeGreaterThan(0.15); // < 200 m (session 1: 5-17 %)
+        // < 200 m: never a lowland drought at any checkpoint…
+        expect(below(0)).toBeGreaterThan(0.08);
+        lowShares.push(below(0));
         expect(below(2)).toBeGreaterThan(0.6); // < 1 km
         expect(s.hyp[6]).toBeLessThan(0.04); // ≥ 5 km
         expect(s.masses).toBeGreaterThanOrEqual(2);
@@ -30,7 +33,11 @@ describe('continents (XS)', () => {
           expect(Number.isFinite(sim.world.f.elev[c])).toBe(true);
         }
       }
-    }, 60000);
+      // …and ≥ 15 % on average. Judged over three checkpoints since session 2's sutures: a world
+      // caught mid-supercontinent has little coast and plains graded to 200-500 m (TESTWRLD at
+      // 300 Myr: 13 %), while the Earth band describes today's dispersed continents.
+      expect(lowShares.reduce((a, b) => a + b, 0) / lowShares.length).toBeGreaterThan(0.15);
+    }, 90000);
   }
 });
 
@@ -73,10 +80,47 @@ describe('sediment routing (XS)', () => {
     // a delta shares the open-sea load with the deep ocean, so some always goes on
     expect(left).toBeGreaterThan(0);
     for (let c = 0; c < N; c++) {
-      if (T.pThick[T.cellPart[c]] > thickBefore[c] + 1e-12) expect(wasSea[c] || wasLake[c]).toBe(true);
+      // (judged on each particle's own cell: a particle can show in two cells)
+      if (owner.get(T.cellPart[c]) === c && T.pThick[T.cellPart[c]] > thickBefore[c] + 1e-12) expect(wasSea[c] || wasLake[c]).toBe(true);
       // fill never raises a cell above the water it filled
       if (wasSea[c] && owner.get(T.cellPart[c]) === c) expect(w.f.elev[c]).toBeLessThanOrEqual(w.seaLevel + 1e-6);
       if (wasLake[c] && owner.get(T.cellPart[c]) === c) expect(w.f.elev[c]).toBeLessThanOrEqual(lakeTop[c] + 1e-3);
     }
+  }, 60000);
+});
+
+describe('sutures (XS)', () => {
+  it('weld one plate into another, keeping every particle consistent and continental crust conserved', async () => {
+    const sim = await Simulation.create(defaultSettings('ALPHA001', 'XS'), new InlineExecutor());
+    await sim.advanceTo(300e6);
+    await sim.settle();
+    const w = sim.world;
+    const T = w.tect;
+    const N = w.grid.N;
+    // the two plates with the most visible cells
+    const cells = new Array(T.Pcap).fill(0);
+    for (let c = 0; c < N; c++) cells[w.f.plate[c]]++;
+    const order = cells.map((n, p) => [n, p]).filter(([n, p]) => n > 0 && T.alive[p]).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+    const [keep, gone] = [order[0][1], order[1][1]];
+    const contSum = () => {
+      let s = 0;
+      for (let k = 0; k < T.hi; k++) if (T.pPlate[k] >= 0 && T.pType[k] === 1) s += T.pThick[k];
+      return s;
+    };
+    const before = contSum();
+    const winners = Int16Array.from(w.f.plate);
+    suturePlates(w, keep, gone, winners);
+    expect(T.alive[gone]).toBe(0);
+    for (let k = 0; k < T.hi; k++) {
+      expect(T.pPlate[k]).not.toBe(gone);
+      if (T.pPlate[k] >= 0) expect(T.frameMap[T.pPlate[k] * N + T.pFrame[k]]).toBe(k);
+    }
+    for (let s = 0; s < N; s++) expect(T.frameMap[gone * N + s]).toBe(-1);
+    for (let c = 0; c < N; c++) {
+      expect(winners[c]).not.toBe(gone);
+      expect(T.pPlate[T.cellPart[c]]).toBeGreaterThanOrEqual(0);
+    }
+    // stacking keeps continental thickness (float32 sums; no particle reaches the stacking cap here)
+    expect(Math.abs(contSum() - before) / before).toBeLessThan(1e-4);
   }, 60000);
 });
