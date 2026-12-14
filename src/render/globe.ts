@@ -124,7 +124,7 @@ export class Globe {
       texX: { value: null },
       uBlend: { value: 1 },
       uK: { value: 3 },
-      uExag: { value: 18 },
+      uExag: { value: 10 },
       uRadiusM: { value: 6.371e6 },
       uSea: { value: 0 },
       uOceans: { value: 1 },
@@ -142,6 +142,7 @@ export class Globe {
       uAtmoR: { value: 1.045 },
       uDensity: { value: 1 },
       uOpacity: { value: 0.9 },
+      uRiverFade: { value: 1 }, // rivers are a few km wide: shown as lines only when zoomed in
       uPixelRatio: { value: 1 },
     };
     this.terrainMat = new THREE.ShaderMaterial({
@@ -443,10 +444,13 @@ export class Globe {
     cancelAnimationFrame(this.raf);
   }
 
+  /** Skips rendering while true (the loop keeps running). Used by tests to separate UI work from GPU load. */
+  suspended = false;
+
   private frame(t: number): void {
     const dt = Math.min(0.1, (t - this.lastT) / 1000);
     this.lastT = t;
-    if (!this.visible) return;
+    if (!this.visible || this.suspended) return;
     // upload pending chunks gradually (2 per frame) so the first frames never hitch
     for (let i = 0; i < 2 && this.pendingChunks.length > 0 && this.ready; i++) {
       const c = this.pendingChunks.shift() as THREE.Mesh;
@@ -467,6 +471,10 @@ export class Globe {
     this.onBeforeRender?.(dt);
     const moving = this.cam.isMoving();
     this.cam.update(dt);
+    const alt = this.cam.cur.alt;
+    const fade = alt >= 2 ? 0 : alt <= 1 ? 1 : (2 - alt) * (2 - alt) * (1 + 2 * (alt - 1));
+    this.uniforms.uRiverFade.value = fade;
+    if (this.rivers) this.rivers.visible = this.riversVisible && fade > 0.01;
     if (!this.dirty && !moving) {
       this.recordStats(t, 0, false);
       return;

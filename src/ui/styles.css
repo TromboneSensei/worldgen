@@ -210,7 +210,9 @@ select.input { font-family: inherit; letter-spacing: 0; }
 
 /* ---------- compact mode ---------- */
 .shell.compact { --top-h: 44px; --time-h: 48px; --nav-h: 60px; }
-.navbar { grid-area: nav; display: flex; background: var(--panel-solid); border-top: 1px solid var(--line); }
+.navbar { grid-area: nav; display: flex; background: var(--panel-solid); border-top: 1px solid var(--line); position: relative; z-index: 32; }
+/* sheets slide down behind the time bar and nav bar, which stay on top and usable */
+.shell.compact .timebar { z-index: 32; background: var(--panel-solid); }
 .navbar button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 56px; background: none; border: 0; color: var(--muted); font-size: 11px; cursor: pointer; }
 .navbar button[aria-pressed='true'] { color: var(--accent); }
 .compact .btn { min-height: 44px; }
@@ -219,8 +221,10 @@ select.input { font-family: inherit; letter-spacing: 0; }
 .compact .slider { min-height: 44px; }
 .compact .check { min-height: 44px; }
 
+/* the wrapper ends above the time bar and nav bar and clips the part of the sheet slid below */
+.sheet-wrap { position: fixed; left: 0; right: 0; top: 0; z-index: 30; overflow: hidden; pointer-events: none; }
 .sheet {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; height: 94dvh; display: flex; flex-direction: column;
+  position: absolute; left: 0; right: 0; bottom: 0; height: 94%; display: flex; flex-direction: column;
   background: var(--panel-solid); border-top: 1px solid var(--line); border-radius: 14px 14px 0 0;
   box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.5); will-change: transform; pointer-events: auto;
   transition: transform 0.28s var(--ease);

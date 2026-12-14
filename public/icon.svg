@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="sea" cx="38%" cy="34%" r="72%">
+      <stop offset="0" stop-color="#2d7fb8"/>
+      <stop offset="0.55" stop-color="#0d3f73"/>
+      <stop offset="1" stop-color="#04142b"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0.82" stop-color="#5aa9ff" stop-opacity="0"/>
+      <stop offset="0.9" stop-color="#5aa9ff" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#5aa9ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="shade" cx="30%" cy="28%" r="85%">
+      <stop offset="0.5" stop-color="#000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0.65"/>
+    </radialGradient>
+    <clipPath id="disc"><circle cx="256" cy="256" r="196"/></clipPath>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#070a10"/>
+  <circle cx="256" cy="256" r="232" fill="url(#glow)"/>
+  <circle cx="256" cy="256" r="196" fill="url(#sea)"/>
+  <g clip-path="url(#disc)">
+    <path d="M120 170c38-40 92-52 128-36 30 14 22 48 52 58 36 12 70-8 92 22 18 26-8 58-40 66-30 8-40 40-70 56-36 20-62-6-70-38-8-30-40-30-70-44-30-14-46-54-22-84z" fill="#8a7a4e"/>
+    <path d="M140 178c30-28 74-36 100-24 22 10 14 40 40 50 30 10 58-4 74 18-24 4-46 20-74 16-36-6-46 30-80 26-30-4-50-46-60-86z" fill="#3f6b33"/>
+    <path d="M300 352c26-10 52-2 70 14 14 12 6 34-18 38-26 4-56-6-66-22-6-12 2-26 14-30z" fill="#9b8a5a"/>
+    <path d="M206 98c18-8 40-6 52 4-10 10-34 14-52 8z" fill="#e8eef5"/>
+    <circle cx="256" cy="256" r="196" fill="url(#shade)"/>
+  </g>
+</svg>

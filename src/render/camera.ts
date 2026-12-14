@@ -18,8 +18,8 @@ const EASE_TAU = 0.11;
 
 export class OrbitCamera {
   readonly camera: THREE.PerspectiveCamera;
-  cur: CameraState = { yaw: 0.9, pitch: 0.32, alt: 2.0, heading: 0, tilt: 0 };
-  target: CameraState = { yaw: 0.9, pitch: 0.32, alt: 2.0, heading: 0, tilt: 0 };
+  cur: CameraState = { yaw: 0.9, pitch: 0.32, alt: 2.7, heading: 0, tilt: 0 };
+  target: CameraState = { yaw: 0.9, pitch: 0.32, alt: 2.7, heading: 0, tilt: 0 };
   private velYaw = 0;
   private velPitch = 0;
   dragging = false;
@@ -35,11 +35,27 @@ export class OrbitCamera {
     this.camera = new THREE.PerspectiveCamera(fovDeg, 1, 0.01, 20);
   }
 
+  /** True until the user zooms: the altitude then follows the viewport so the whole globe fits. */
+  autoFit = true;
+  private sized = false;
+
   setSize(w: number, h: number): void {
     this.width = w;
     this.height = h;
     this.camera.aspect = w / h;
     this.applyOffset();
+    if (this.autoFit) {
+      this.target.alt = this.fitAlt();
+      if (!this.sized) this.cur.alt = this.target.alt;
+    }
+    this.sized = true;
+  }
+
+  /** Altitude at which the globe spans 88 % of the narrower field of view (portrait phones fit by width). */
+  fitAlt(): number {
+    const t = Math.tan((this.camera.fov * Math.PI) / 360);
+    const half = Math.min(Math.atan(t), Math.atan(t * this.camera.aspect));
+    return clamp(1 / Math.sin(0.88 * half) - 1, 1.2, MAX_ALT);
   }
 
   /** Keeps the planet centred in the part of the canvas that panels leave visible. */
@@ -91,6 +107,7 @@ export class OrbitCamera {
   /** Zoom by a factor (<1 zooms in). Optionally drift toward a picked direction (world frame). */
   zoom(factor: number, toward?: THREE.Vector3): void {
     const before = this.target.alt;
+    this.autoFit = false;
     this.target.alt = clamp(before * factor, MIN_ALT, MAX_ALT);
     if (toward && factor < 1) {
       const frac = 1 - this.target.alt / before;

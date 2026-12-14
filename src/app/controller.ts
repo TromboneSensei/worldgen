@@ -286,6 +286,16 @@ export class Controller {
     return { year: m.year, fingerprint: m.fingerprint };
   }
 
+  /**
+   * Pauses, advances the simulation to `year` (whole ticks, exactly as a headless run would)
+   * and returns the fingerprint there. Used by the end-to-end determinism checks.
+   */
+  async advanceTo(year: number): Promise<{ year: number; fingerprint: string }> {
+    this.pause();
+    this.post({ type: 'advanceTo', year });
+    return this.fingerprint();
+  }
+
   async exportBytes(): Promise<Extract<FromSim, { type: 'saved' }>> {
     const reqId = this.reqId++;
     const p = new Promise<FromSim>((r) => this.waiting.set(reqId, r));

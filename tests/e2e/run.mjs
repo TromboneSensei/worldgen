@@ -1,0 +1,703 @@
+// End-to-end checks for Worldgen (DESIGN.md §6 and §9).
+//
+//   npm run build && npm run e2e            (starts `vite preview` itself)
+//   BASE_URL=https://host/worldgen/ npm run e2e   (against a deployed copy)
+//
+// Writes screenshots and e2e-report.json to docs/screenshots/<milestone>/ (default m1).
+// Uses the Playwright library (not @playwright/test) so it needs nothing beyond `playwright`.
+// GPU: by default Chromium runs WebGL2 on SwiftShader (software). Frame times measured that
+// way say nothing about the reference devices; they are recorded, labelled, and not judged.
+import { spawn } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const MILESTONE = process.env.MILESTONE ?? 'm1';
+const OUT = join(ROOT, 'docs', 'screenshots', MILESTONE);
+const PORT = Number(process.env.PORT ?? 4317);
+const VIEW_CODE = process.env.VIEW_CODE ?? 'TESTWRLD'; // size M
+const VIEW_YEAR = Number(process.env.VIEW_YEAR ?? 900e6);
+const DET_CODE = 'E2ECHECK-A4000R8PD2H'; // size XS
+const DET_YEARS = [1e4, 30e6, 90e6];
+const SOFTWARE_GL = process.env.HARDWARE_GL ? [] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
+const LONG_TASK_MS = 50;
+const INPUT_MS = 100;
+
+const require = createRequire(import.meta.url);
+let chromium;
+try {
+  ({ chromium } = require('playwright'));
+} catch {
+  ({ chromium } = await import('/opt/node-tools/node_modules/playwright/index.mjs'));
+}
+
+mkdirSync(OUT, { recursive: true });
+const results = [];
+const measurements = {};
+const HW = SOFTWARE_GL.length === 0;
+function info(name, detail) {
+  console.log(`INFO  ${name}  — ${detail}`);
+}
+function check(name, ok, detail = '') {
+  results.push({ name, ok: !!ok, detail });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`);
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ------------------------------------------------------------------ server
+let server = null;
+let BASE = process.env.BASE_URL;
+if (!BASE) {
+  server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { cwd: ROOT, stdio: 'ignore' });
+  BASE = `http://localhost:${PORT}/`;
+  for (let i = 0; i < 100; i++) {
+    try {
+      if ((await fetch(BASE)).ok) break;
+    } catch {
+      /* not up yet */
+    }
+    await sleep(150);
+  }
+}
+
+// ------------------------------------------------------------------ page helpers
+const INIT = () => {
+  window.__longTasks = [];
+  window.__events = [];
+  try {
+    new PerformanceObserver((l) => {
+      for (const e of l.getEntries()) window.__longTasks.push({ start: e.startTime, dur: e.duration });
+    }).observe({ type: 'longtask', buffered: true });
+    new PerformanceObserver((l) => {
+      for (const e of l.getEntries()) window.__events.push({ name: e.name, dur: e.duration, start: e.startTime });
+    }).observe({ type: 'event', durationThreshold: 16, buffered: true });
+  } catch {
+    /* observers unsupported */
+  }
+};
+
+async function newPage(browser, opts) {
+  const context = await browser.newContext(opts);
+  await context.addInitScript(INIT);
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+  return { context, page, errors };
+}
+
+async function waitReady(page, timeout = 120000) {
+  await page.waitForFunction(
+    () => {
+      const w = window.worldgen;
+      const S = window.worldgenState;
+      return !!(w && w.globe && w.globe.isReady && S && S.worldInfo.value && S.frameStats.value);
+    },
+    null,
+    { timeout, polling: 100 },
+  );
+  return page.evaluate(() => performance.now());
+}
+
+async function state(page, fn) {
+  return page.evaluate(fn);
+}
+
+async function camTarget(page) {
+  return page.evaluate(() => ({ ...window.worldgen.globe.cam.target }));
+}
+
+async function frameStats(page, ms = 3000) {
+  await sleep(ms);
+  return page.evaluate(() => {
+    const s = window.worldgenState.globeStats.value;
+    const t = window.worldgenState.tier.value;
+    const p = window.worldgenState.probe.value;
+    return {
+      fps: s?.fps,
+      frameMs: s?.frameMs,
+      renderMs: s?.renderMs,
+      worstFrameMs: s?.worstFrameMs,
+      drawCalls: s?.drawCalls,
+      triangles: s?.triangles,
+      tier: t?.id,
+      autoTier: t?.auto,
+      worldSize: t?.worldSize,
+      renderK: t?.renderK,
+      maxDpr: t?.maxDpr,
+      helpers: t?.helpers,
+      gpuMs: p?.gpuMs,
+      cpuMs: p?.cpuMs,
+      boot: window.worldgenState.bootMs.value,
+    };
+  });
+}
+
+async function perfSince(page, since) {
+  return page.evaluate((t0) => {
+    const lt = window.__longTasks.filter((e) => e.start >= t0);
+    const ev = window.__events.filter((e) => e.start >= t0);
+    return {
+      longTasks: lt.length,
+      longestTaskMs: Math.round(Math.max(0, ...lt.map((e) => e.dur))),
+      events: ev.length,
+      slowestEventMs: Math.round(Math.max(0, ...ev.map((e) => e.dur))),
+      slowestEvent: ev.sort((a, b) => b.dur - a.dur)[0]?.name ?? null,
+    };
+  }, since);
+}
+
+/** Exports the current world as base64 so other contexts can load the same state. */
+/** Runs interactions with globe rendering suspended and returns long-task and Event Timing data. */
+async function uiOnly(page, fn) {
+  await page.evaluate(() => (window.worldgen.globe.suspended = true));
+  await sleep(400);
+  const t0 = await page.evaluate(() => performance.now());
+  await fn();
+  await sleep(300);
+  const r = await perfSince(page, t0);
+  await page.evaluate(() => {
+    window.worldgen.globe.suspended = false;
+    window.worldgen.globe.kick();
+  });
+  return r;
+}
+
+function judgeUiOnly(label, r) {
+  check(`${label}: UI work alone never blocks the main thread over ${LONG_TASK_MS} ms`, r.longestTaskMs <= LONG_TASK_MS, `${r.longTasks} long tasks, longest ${r.longestTaskMs} ms`);
+  check(`${label}: UI work alone answers every input within ${INPUT_MS} ms (Event Timing)`, r.slowestEventMs <= INPUT_MS, `slowest ${r.slowestEvent ?? '-'} ${r.slowestEventMs} ms`);
+}
+
+/** With the globe rendering: judged on hardware GL only (software GL is CPU-rasterised and says nothing about devices). */
+function judgeWithGpu(label, r) {
+  const d = `${r.longTasks} long tasks, longest ${r.longestTaskMs} ms; slowest input ${r.slowestEvent ?? '-'} ${r.slowestEventMs} ms`;
+  if (HW) {
+    check(`${label}: no main-thread task over ${LONG_TASK_MS} ms while rendering`, r.longestTaskMs <= LONG_TASK_MS, d);
+    check(`${label}: every input answered within ${INPUT_MS} ms while rendering`, r.slowestEventMs <= INPUT_MS, d);
+  } else info(`${label}: while rendering on software GL (not judged)`, d);
+}
+
+async function exportB64(page) {
+  return page.evaluate(async () => {
+    const m = await window.worldgen.exportBytes();
+    const u = new Uint8Array(m.bytes);
+    let s = '';
+    for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+    return { b64: btoa(s), fingerprint: m.fingerprint, year: m.year };
+  });
+}
+
+async function loadB64(page, b64) {
+  await page.evaluate((b) => {
+    const s = atob(b);
+    const u = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+    window.worldgen.loadBytes(u.buffer);
+  }, b64);
+}
+
+async function settleOnWorld(page, saved) {
+  await loadB64(page, saved.b64);
+  await page.waitForFunction((y) => window.worldgenState.simYear.value === y, saved.year, { timeout: 60000 });
+  const fp = await page.evaluate(() => window.worldgen.fingerprint());
+  await page.evaluate(() => window.worldgen.play());
+  await sleep(2500);
+  return fp;
+}
+
+async function shot(page, name) {
+  await page.screenshot({ path: join(OUT, `${name}.png`) });
+}
+
+// touch helpers (Chrome DevTools Protocol: real touch events → pointer events). Each event carries
+// a hardware timestamp from a virtual clock, as a touchscreen does: on software GL the browser
+// delivers events hundreds of ms late, and a 60 ms tap must still arrive as a 60 ms tap.
+let touchClock = Date.now() / 1000;
+async function touch(cdp, type, pts, advanceMs = 16) {
+  touchClock = Math.max(touchClock + advanceMs / 1000, Date.now() / 1000 - 5);
+  await cdp.send('Input.dispatchTouchEvent', { type, timestamp: touchClock, touchPoints: pts.map((p, i) => ({ x: p[0], y: p[1], id: i, radiusX: 4, radiusY: 4, force: 1 })) });
+}
+async function touchGesture(cdp, from, to, steps = 12) {
+  await touch(cdp, 'touchStart', from);
+  for (let s = 1; s <= steps; s++) {
+    const t = s / steps;
+    await touch(cdp, 'touchMove', from.map((p, i) => [p[0] + (to[i][0] - p[0]) * t, p[1] + (to[i][1] - p[1]) * t]));
+  }
+  await touch(cdp, 'touchEnd', []);
+}
+
+const browser = await chromium.launch({ args: SOFTWARE_GL });
+let saved = null;
+
+try {
+  // ================================================================ desktop 1366×768
+  {
+    const { context, page, errors } = await newPage(browser, { viewport: { width: 1366, height: 768 }, deviceScaleFactor: 1 });
+    await page.goto(`${BASE}#${VIEW_CODE}`);
+    const tReady = await waitReady(page);
+    check('desktop: boots to a globe with a world', true, `ready after ${Math.round(tReady)} ms`);
+    const t0 = performance.now();
+    const fp = await page.evaluate((y) => window.worldgen.advanceTo(y), VIEW_YEAR);
+    measurements.fastForward = { size: 'M', years: VIEW_YEAR, wallMs: Math.round(performance.now() - t0) };
+    check('desktop: advance to the view year', fp.year === VIEW_YEAR, `${fp.year} in ${measurements.fastForward.wallMs} ms`);
+    saved = await exportB64(page);
+    check('desktop: export after advance', saved.fingerprint === fp.fingerprint && saved.year === fp.year);
+    await page.evaluate(() => window.worldgen.play());
+    await sleep(3000);
+    await shot(page, 'desktop-1366x768');
+    measurements['1366x768'] = await frameStats(page);
+    const since = await page.evaluate(() => performance.now());
+
+    // map modes (keyboard 1–7)
+    for (const [key, name] of [['2', 'elevation'], ['3', 'plates'], ['4', 'temperature'], ['5', 'precipitation'], ['6', 'biomes']]) {
+      await page.keyboard.press(key);
+      await sleep(900);
+      const mode = await state(page, () => window.worldgenState.mode.value);
+      check(`keyboard ${key} → ${name} mode`, mode === name || mode.startsWith(name.slice(0, 4)), mode);
+      await shot(page, `desktop-1366x768-${name}`);
+    }
+    await page.keyboard.press('1');
+
+    // help overlay
+    await page.keyboard.press('?');
+    await sleep(200);
+    check('keyboard ? opens help', await page.locator('.help').isVisible());
+    await shot(page, 'desktop-1366x768-help');
+    await page.keyboard.press('Escape');
+    await sleep(200);
+    check('Escape closes help', !(await page.locator('.help').count()));
+
+    // play / pause
+    const p0 = await state(page, () => window.worldgenState.playing.value);
+    await page.keyboard.press(' ');
+    await sleep(150);
+    const p1 = await state(page, () => window.worldgenState.playing.value);
+    await page.keyboard.press(' ');
+    await sleep(150);
+    const p2 = await state(page, () => window.worldgenState.playing.value);
+    check('Space toggles play and pause', p0 !== p1 && p2 === p0, `${p0} → ${p1} → ${p2}`);
+
+    // speed buttons
+    const s0 = await state(page, () => window.worldgenState.speedIndex.value);
+    await page.getByRole('button', { name: 'Faster' }).click();
+    const s1 = await state(page, () => window.worldgenState.speedIndex.value);
+    await page.getByRole('button', { name: 'Slower' }).click();
+    check('time controls change speed', s1 === s0 + 1, `${s0} → ${s1}`);
+
+    // panel toggle from the toolbar
+    await page.locator('nav.toolbar').getByRole('button', { name: 'Layers' }).click();
+    await sleep(150);
+    const layersGone = (await page.locator('[data-panel=layers]').count()) === 0;
+    await page.locator('nav.toolbar').getByRole('button', { name: 'Layers' }).click();
+    await sleep(150);
+    check('toolbar hides and shows a panel', layersGone && (await page.locator('[data-panel=layers]').count()) === 1);
+
+    // collapse
+    await page.getByRole('button', { name: 'Collapse World' }).click();
+    await sleep(150);
+    const collapsed = await page.locator('[data-panel=world].collapsed').count();
+    await page.getByRole('button', { name: 'Expand World' }).click();
+    check('panel collapses and expands', collapsed === 1 && (await page.locator('[data-panel=world].collapsed').count()) === 0);
+
+    // drag the World panel into the right dock
+    const grip = await page.locator('[data-panel=world] .grip').boundingBox();
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 20; i++) {
+      await page.mouse.move(grip.x + (1366 - 160 - grip.x) * (i / 20), grip.y + 200 * (i / 20));
+      await sleep(16);
+    }
+    await page.mouse.up();
+    await sleep(300);
+    check('drag a panel to another dock', (await page.locator('.dock.right [data-panel=world]').count()) === 1);
+    await shot(page, 'desktop-1366x768-redocked');
+
+    // resize the left dock
+    const leftW0 = (await page.locator('.dock.left').boundingBox())?.width ?? 0;
+    const split = await page.locator('.dock.left .splitter').boundingBox();
+    if (split) {
+      await page.mouse.move(split.x + split.width / 2, split.y + split.height / 2);
+      await page.mouse.down();
+      for (let i = 1; i <= 10; i++) {
+        await page.mouse.move(split.x + split.width / 2 + 8 * i, split.y + split.height / 2);
+        await sleep(16);
+      }
+      await page.mouse.up();
+      await sleep(200);
+    }
+    const leftW1 = (await page.locator('.dock.left').boundingBox())?.width ?? 0;
+    check('splitter resizes a dock', leftW1 > leftW0 + 40, `${Math.round(leftW0)} → ${Math.round(leftW1)} px`);
+
+    // globe mouse input
+    const canvasBox = await page.locator('#globe').boundingBox();
+    const cx = 683, cy = 400;
+    let c0 = await camTarget(page);
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    for (let i = 1; i <= 10; i++) {
+      await page.mouse.move(cx + 15 * i, cy + 4 * i);
+      await sleep(16);
+    }
+    await page.mouse.up();
+    let c1 = await camTarget(page);
+    check('mouse drag orbits', Math.abs(c1.yaw - c0.yaw) > 0.05, `yaw ${c0.yaw.toFixed(2)} → ${c1.yaw.toFixed(2)}`);
+    c0 = c1;
+    await page.mouse.move(cx, cy);
+    await page.mouse.wheel(0, -500);
+    await sleep(200);
+    c1 = await camTarget(page);
+    check('wheel zooms', c1.alt < c0.alt * 0.9, `alt ${c0.alt.toFixed(2)} → ${c1.alt.toFixed(2)}`);
+    c0 = c1;
+    await page.mouse.down({ button: 'right' });
+    for (let i = 1; i <= 10; i++) {
+      await page.mouse.move(cx + 6 * i, cy - 8 * i);
+      await sleep(16);
+    }
+    await page.mouse.up({ button: 'right' });
+    c1 = await camTarget(page);
+    check('right-drag pans the view (turn and tilt)', Math.abs(c1.heading - c0.heading) > 0.05 || Math.abs(c1.tilt - c0.tilt) > 0.05, `heading ${c0.heading.toFixed(2)} → ${c1.heading.toFixed(2)}, tilt ${c0.tilt.toFixed(2)} → ${c1.tilt.toFixed(2)}`);
+    await page.mouse.wheel(0, 500);
+    await sleep(300);
+
+    // hover tooltip and click to inspect
+    await page.mouse.move(cx - 20, cy + 10);
+    await sleep(100);
+    await page.mouse.move(cx - 10, cy + 12);
+    await sleep(600);
+    check('hover shows a tooltip', await page.locator('.tooltip').isVisible());
+    await page.mouse.click(cx - 10, cy + 12);
+    await page.waitForFunction(() => window.worldgenState.cellInfo.value !== null, null, { timeout: 5000 }).catch(() => {});
+    const cell = await state(page, () => ({ sel: window.worldgenState.selectedCell.value, info: !!window.worldgenState.cellInfo.value }));
+    check('click inspects a cell', cell.sel >= 0 && cell.info, `cell ${cell.sel}`);
+    await sleep(400);
+    await shot(page, 'desktop-1366x768-inspect');
+
+    // close-up of the highest land: raised terrain seen from the side, rivers drawn when zoomed in
+    await page.evaluate(() => {
+      // the highest sunlit point on continental crust
+      const g = window.worldgen.globe;
+      const a = g.lastFrame.texA, cf = g.lastFrame.texC, sun = g.uniforms.uSunDir.value;
+      const N = window.worldgenState.worldInfo.value.N;
+      let best = -1;
+      for (let c = 0; c < N; c++) {
+        if (!(cf[c * 4 + 3] & 1)) continue;
+        if (g.toWorld(g.cellDirection(c)).dot(sun) < 0.45) continue;
+        if (best < 0 || a[c * 4] > a[best * 4]) best = c;
+      }
+      if (best < 0) best = 0;
+      g.holdSpin(120000);
+      g.cam.flyTo(g.toWorld(g.cellDirection(best)), 0.2);
+      g.cam.target.heading = 0.6;
+    });
+    await sleep(4000);
+    await shot(page, 'desktop-1366x768-closeup');
+    const closeAlt = (await camTarget(page)).alt;
+    check('close-up view reaches low altitude with tilt', closeAlt < 0.3, `alt ${closeAlt.toFixed(2)}`);
+    await page.evaluate(() => {
+      const g = window.worldgen.globe;
+      g.cam.target.alt = g.cam.fitAlt();
+      g.cam.target.heading = 0;
+    });
+    await sleep(1500);
+
+    // keyboard focus is visible on controls
+    await page.keyboard.press('Tab');
+    const focusRing = await page.evaluate(() => {
+      const el = document.activeElement;
+      if (!el || el === document.body) return 'none';
+      const cs = getComputedStyle(el);
+      return cs.outlineStyle !== 'none' || cs.boxShadow !== 'none' ? 'visible' : 'invisible';
+    });
+    check('keyboard focus is visible', focusRing === 'visible', focusRing);
+
+    const perf = await perfSince(page, since + 1000);
+    measurements['1366x768'].interaction = perf;
+    judgeWithGpu('desktop', perf);
+
+    // the UI's own main-thread work, with globe rendering suspended (separates it from GPU load)
+    const ui = await uiOnly(page, async () => {
+      for (const k of ['?', 'Escape', ' ', ' ', '+', '-', '2', '1', 'l', 'l', 'w', 'w', 'v', 'v']) {
+        await page.keyboard.press(k);
+        await sleep(120);
+      }
+      await page.getByRole('button', { name: 'Collapse Layers' }).click();
+      await sleep(120);
+      await page.getByRole('button', { name: 'Expand Layers' }).click();
+      await sleep(120);
+      await page.locator('nav.toolbar').getByRole('button', { name: 'Tech web' }).click();
+      await sleep(250);
+      await page.locator('nav.toolbar').getByRole('button', { name: 'Tech web' }).click();
+      await sleep(120);
+    });
+    measurements['1366x768'].uiOnly = ui;
+    judgeUiOnly('desktop', ui);
+
+    // layout is remembered across reloads
+    await sleep(600);
+    await page.reload();
+    await waitReady(page);
+    check('layout persists across reload', (await page.locator('.dock.right [data-panel=world]').count()) === 1);
+    check('desktop: no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+    await context.close();
+  }
+
+  // ================================================================ other desktop sizes
+  for (const [w, h] of [[1920, 1080], [1280, 720]]) {
+    const { context, page, errors } = await newPage(browser, { viewport: { width: w, height: h }, deviceScaleFactor: 1 });
+    await page.goto(`${BASE}#${VIEW_CODE}`);
+    await waitReady(page);
+    const fp = await settleOnWorld(page, saved);
+    check(`${w}x${h}: loads the exported world exactly`, fp.fingerprint === saved.fingerprint);
+    await sleep(1000);
+    await shot(page, `desktop-${w}x${h}`);
+    measurements[`${w}x${h}`] = await frameStats(page);
+    check(`${w}x${h}: no page errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
+    await context.close();
+  }
+
+  // ================================================================ phone portrait (Pixel 9a class)
+  {
+    const { context, page, errors } = await newPage(browser, {
+      viewport: { width: 412, height: 915 },
+      deviceScaleFactor: 2.625,
+      isMobile: true,
+      hasTouch: true,
+      userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9a) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+    });
+    const cdp = await context.newCDPSession(page);
+    await page.goto(`${BASE}#${VIEW_CODE}`);
+    await waitReady(page);
+    const fp = await settleOnWorld(page, saved);
+    check('phone: loads the exported world exactly', fp.fingerprint === saved.fingerprint);
+    await shot(page, 'phone-412x915');
+    measurements['412x915'] = await frameStats(page, 2000);
+    const since = await page.evaluate(() => performance.now());
+    check('phone: compact shell with a nav bar', (await state(page, () => window.worldgenState.uiMode.value)) === 'compact' && (await page.locator('.navbar').isVisible()));
+
+    // bottom sheet
+    await page.locator('nav.navbar').getByRole('button', { name: 'Layers' }).tap();
+    await sleep(500);
+    check('phone: nav opens a bottom sheet', (await page.locator('.sheet').count()) === 1);
+    const snap0 = await state(page, () => window.worldgenState.sheet.value?.snap);
+    const hb = await page.locator('.sheet-handle').boundingBox();
+    if (hb) await touchGesture(cdp, [[hb.x + hb.width / 2, hb.y + hb.height / 2]], [[hb.x + hb.width / 2, hb.y - 260]], 12);
+    await sleep(500);
+    const snap1 = await state(page, () => window.worldgenState.sheet.value?.snap);
+    check('phone: dragging the sheet handle snaps it taller', snap1 > snap0, `snap ${snap0} → ${snap1}`);
+    await shot(page, 'phone-412x915-sheet');
+    await page.locator('.sheet').getByRole('button', { name: 'Close' }).tap();
+    await sleep(400);
+
+    const cx = 206, cy = 430;
+    let c0 = await camTarget(page);
+    await touchGesture(cdp, [[cx, cy]], [[cx + 140, cy + 20]], 12);
+    let c1 = await camTarget(page);
+    check('touch: one finger orbits', Math.abs(c1.yaw - c0.yaw) > 0.05, `yaw ${c0.yaw.toFixed(2)} → ${c1.yaw.toFixed(2)}`);
+    c0 = c1;
+    await touchGesture(cdp, [[cx - 40, cy], [cx + 40, cy]], [[cx - 150, cy], [cx + 150, cy]], 14);
+    c1 = await camTarget(page);
+    check('touch: pinch zooms', c1.alt < c0.alt * 0.8, `alt ${c0.alt.toFixed(2)} → ${c1.alt.toFixed(2)}`);
+    c0 = c1;
+    await touchGesture(cdp, [[cx - 60, cy], [cx + 60, cy]], [[cx + 40, cy], [cx + 160, cy]], 14);
+    c1 = await camTarget(page);
+    check('touch: two-finger sideways drag pans', Math.abs(c1.yaw - c0.yaw) > 0.03, `yaw ${c0.yaw.toFixed(2)} → ${c1.yaw.toFixed(2)}`);
+    c0 = c1;
+    await touchGesture(cdp, [[cx - 60, cy], [cx + 60, cy]], [[cx - 60, cy - 120], [cx + 60, cy - 120]], 14);
+    c1 = await camTarget(page);
+    check('touch: two-finger vertical drag tilts', Math.abs(c1.tilt - c0.tilt) > 0.1, `tilt ${c0.tilt.toFixed(2)} → ${c1.tilt.toFixed(2)}`);
+    await touchGesture(cdp, [[cx - 150, cy], [cx + 150, cy]], [[cx - 40, cy], [cx + 40, cy]], 14);
+    await sleep(600);
+
+    // tap → inspector sheet; long press → full inspector page; Android back closes it
+    await touch(cdp, 'touchStart', [[cx, cy]]);
+    await touch(cdp, 'touchEnd', [], 60);
+    await sleep(800);
+    const tapSheet = await state(page, () => window.worldgenState.sheet.value?.panel ?? null);
+    check('touch: tap inspects into a sheet', tapSheet === 'inspector', String(tapSheet));
+    await shot(page, 'phone-412x915-inspect');
+    await page.locator('.sheet').getByRole('button', { name: 'Close' }).tap().catch(() => {});
+    await sleep(400);
+    await touch(cdp, 'touchStart', [[cx + 10, cy + 10]]);
+    await sleep(700);
+    await touch(cdp, 'touchEnd', [], 700);
+    await sleep(800);
+    const full = await state(page, () => window.worldgenState.sheet.value);
+    check('touch: long press opens the inspector full height', full?.panel === 'inspector' && full?.snap === 2, JSON.stringify(full));
+    await shot(page, 'phone-412x915-inspect-full');
+    await page.goBack();
+    await sleep(400);
+    const after = await state(page, () => ({ sheet: window.worldgenState.sheet.value, page: window.worldgenState.page.value }));
+    check('phone: back closes the sheet and stays in the app', after.sheet === null && after.page === null && page.url().startsWith(BASE), `${JSON.stringify(after)} ${page.url()}`);
+    // a full page (the tech web) and the back gesture
+    await page.locator('nav.navbar').getByRole('button', { name: 'Tech' }).tap();
+    await sleep(500);
+    const techPage = await state(page, () => window.worldgenState.page.value);
+    await shot(page, 'phone-412x915-tech-page');
+    await page.goBack();
+    await sleep(400);
+    check('phone: tech web opens as a full page and back closes it', techPage === 'tech' && (await state(page, () => window.worldgenState.page.value)) === null, String(techPage));
+
+    const perf = await perfSince(page, since + 1000);
+    measurements['412x915'].interaction = perf;
+    judgeWithGpu('phone', perf);
+    const ui = await uiOnly(page, async () => {
+      for (const name of ['World', 'Layers', 'Inspect']) {
+        await page.locator('nav.navbar').getByRole('button', { name }).tap();
+        await sleep(300);
+        await page.locator('nav.navbar').getByRole('button', { name }).tap();
+        await sleep(300);
+      }
+    });
+    measurements['412x915'].uiOnly = ui;
+    judgeUiOnly('phone', ui);
+    check('phone: no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+    await context.close();
+  }
+
+  // ================================================================ phone landscape
+  {
+    const { context, page, errors } = await newPage(browser, { viewport: { width: 915, height: 412 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true });
+    await page.goto(`${BASE}#${VIEW_CODE}`);
+    await waitReady(page);
+    await settleOnWorld(page, saved);
+    await shot(page, 'phone-915x412');
+    measurements['915x412'] = await frameStats(page, 2000);
+    check('phone landscape: compact shell', (await state(page, () => window.worldgenState.uiMode.value)) === 'compact');
+    await page.locator('nav.navbar').getByRole('button', { name: 'World' }).tap();
+    await sleep(500);
+    await shot(page, 'phone-915x412-sheet');
+    check('phone landscape: sheet opens', (await page.locator('.sheet').count()) === 1);
+    check('phone landscape: no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+    await context.close();
+  }
+
+  // ================================================================ determinism and save/load in the browser
+  {
+    const { context, page, errors } = await newPage(browser, { viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
+    const runOnce = async (label) => {
+      await page.goto(`${BASE}#${DET_CODE}`);
+      await page.reload(); // a fresh page per run (the hash alone does not reload)
+      await waitReady(page);
+      const helpers = await state(page, () => window.worldgenState.tier.value.helpers);
+      const out = [];
+      for (const y of DET_YEARS) out.push(await page.evaluate((yy) => window.worldgen.advanceTo(yy), y));
+      return { label, helpers, fps: out };
+    };
+    const setHelpers = (n) => page.evaluate((h) => window.worldgen.setOverrides({ ...window.worldgenState.overrides.value, helpers: h }), n);
+
+    const a = await runOnce('default');
+    const b = await runOnce('repeat');
+    await setHelpers(0);
+    const c = await runOnce('no helpers');
+    await setHelpers(3);
+    const d = await runOnce('three helpers');
+    await setHelpers(undefined);
+    const same = (x, y) => x.fps.every((f, i) => f.year === y.fps[i].year && f.fingerprint === y.fps[i].fingerprint);
+    check('browser: same seed, same fingerprints on reload', same(a, b), a.fps.map((f) => `${f.year}:${f.fingerprint}`).join(' '));
+    check('browser: same fingerprints with 0 and 3 helper workers', same(a, c) && same(a, d), `helpers ${a.helpers}/${c.helpers}/${d.helpers}`);
+    measurements.determinism = { code: DET_CODE, runs: [a, b, c, d] };
+
+    // the same run headless in Node must agree (same code, same years)
+    try {
+      const { Simulation } = await import('../../src/sim/simulation.ts');
+      const { InlineExecutor } = await import('../../src/sim/jobs.ts');
+      const { parseWorldCode } = await import('../../src/sim/settings.ts');
+      const sim = await Simulation.create(parseWorldCode(DET_CODE), new InlineExecutor());
+      const fps = [];
+      for (const y of DET_YEARS) {
+        await sim.advanceTo(y);
+        fps.push({ year: sim.world.t, fingerprint: sim.fingerprint() });
+      }
+      check('browser fingerprints equal headless Node fingerprints', same(a, { fps }), fps.map((f) => f.fingerprint).join(' '));
+    } catch (err) {
+      check('browser fingerprints equal headless Node fingerprints', false, `could not run the sim in Node: ${err.message}`);
+    }
+
+    // save to IndexedDB, move on, load back: exact
+    const rec = await page.evaluate(() => window.worldgen.save());
+    const last = DET_YEARS[DET_YEARS.length - 1];
+    await page.evaluate((y) => window.worldgen.advanceTo(y), last + 20e6);
+    await page.evaluate((r) => window.worldgen.loadSaved(r), rec);
+    await page.waitForFunction((y) => window.worldgenState.simYear.value === y, rec.year, { timeout: 30000 });
+    const back = await page.evaluate(() => window.worldgen.fingerprint());
+    check('save → IndexedDB → load round-trips exactly', back.fingerprint === rec.fingerprint && back.year === rec.year, `${rec.year}: ${rec.fingerprint}`);
+    // after a reload, from the list
+    await page.reload();
+    await waitReady(page);
+    const list = await page.evaluate(() => window.worldgenStorage.listWorlds());
+    const again = list.find((r) => r.id === rec.id);
+    if (again) {
+      await page.evaluate((r) => window.worldgen.loadSaved(r), again);
+      await page.waitForFunction((y) => window.worldgenState.simYear.value === y, rec.year, { timeout: 30000 });
+    }
+    const back2 = await page.evaluate(() => window.worldgen.fingerprint());
+    check('saved world survives a reload and loads exactly', !!again && back2.fingerprint === rec.fingerprint);
+    // both copies continue identically
+    const cont1 = await page.evaluate((y) => window.worldgen.advanceTo(y), rec.year + 30e6);
+    await page.evaluate((r) => window.worldgen.loadSaved(r), again ?? rec);
+    await page.waitForFunction((y) => window.worldgenState.simYear.value === y, rec.year, { timeout: 30000 });
+    const cont2 = await page.evaluate((y) => window.worldgen.advanceTo(y), rec.year + 30e6);
+    check('a loaded world continues exactly like the original', cont1.fingerprint === cont2.fingerprint);
+    check('works with service workers blocked', errors.length === 0, errors.slice(0, 3).join(' | '));
+    await context.close();
+  }
+
+  // ================================================================ offline (service worker)
+  if (!process.env.BASE_URL || process.env.BASE_URL.startsWith('https:')) {
+    const { context, page } = await newPage(browser, { viewport: { width: 1280, height: 720 } });
+    await page.goto(BASE);
+    await waitReady(page);
+    const swOk = await page.evaluate(async () => {
+      if (!('serviceWorker' in navigator)) return false;
+      await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(r, 15000))]);
+      return !!(await navigator.serviceWorker.getRegistration());
+    });
+    check('service worker installs', swOk);
+    if (swOk) {
+      await page.reload();
+      await waitReady(page);
+      await context.setOffline(true);
+      await page.reload();
+      let offlineOk = true;
+      try {
+        await waitReady(page, 60000);
+      } catch {
+        offlineOk = false;
+      }
+      check('works offline after the first visit', offlineOk);
+      await context.setOffline(false);
+    }
+    const manifest = await page.evaluate(async () => {
+      const href = document.querySelector('link[rel=manifest]')?.getAttribute('href');
+      if (!href) return null;
+      const m = await (await fetch(href)).json();
+      const icons = await Promise.all(m.icons.map(async (i) => (await fetch(new URL(i.src, new URL(href, location.href)))).ok));
+      return { name: m.name, display: m.display, icons: icons.every(Boolean), n: icons.length };
+    });
+    check('manifest is installable (name, standalone, icons load)', manifest && manifest.name && manifest.display === 'standalone' && manifest.icons, JSON.stringify(manifest));
+    await context.close();
+  }
+} catch (err) {
+  check('e2e run finished without an exception', false, String(err?.stack ?? err).slice(0, 800));
+} finally {
+  await browser.close();
+  if (server) server.kill();
+}
+
+const failed = results.filter((r) => !r.ok);
+const report = {
+  date: new Date().toISOString(),
+  gl: SOFTWARE_GL.length ? 'SwiftShader (software); frame times do not represent the reference devices' : 'hardware',
+  base: BASE,
+  passed: results.length - failed.length,
+  failed: failed.length,
+  results,
+  measurements,
+};
+writeFileSync(join(OUT, 'e2e-report.json'), JSON.stringify(report, null, 2));
+console.log(`\n${report.passed} passed, ${report.failed} failed. Report: docs/screenshots/${MILESTONE}/e2e-report.json`);
+process.exit(failed.length ? 1 : 0);

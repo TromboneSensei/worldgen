@@ -19,10 +19,11 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
   if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).catch(() => caches.match('./index.html', { ignoreSearch: true })));
+    // the app shell is cached under './' (the scope root); any navigation falls back to it offline
+    e.respondWith(fetch(req).catch(() => caches.match('./', { ignoreVary: true }).then((hit) => hit || Response.error())));
     return;
   }
-  e.respondWith(caches.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(req)));
+  e.respondWith(caches.match(req, { ignoreSearch: true, ignoreVary: true }).then((hit) => hit || fetch(req)));
 });
 `;
 

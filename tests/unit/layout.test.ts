@@ -24,6 +24,14 @@ describe('dock layout model', () => {
     expect(l.docks.left.panels.find((p) => p.id === 'layers')?.collapsed).toBe(false);
     expect(allIds(l)).toEqual([...PANEL_IDS].sort());
   });
+  it('a hidden panel comes back where it was, and that survives storage', () => {
+    let l = movePanel(defaultLayout(), 'world', 'right', 1);
+    l = hidePanel(l, 'world');
+    l = validateLayout(JSON.parse(JSON.stringify(l)));
+    l = togglePanel(l, 'world', 'left');
+    expect(findPanel(l, 'world')).toEqual({ dock: 'right', index: 1 });
+    expect(validateLayout({ ...defaultLayout(), last: { world: { dock: 'nowhere', index: -1 } } }).last).toEqual({});
+  });
   it('reordering within a dock lands at the drop index', () => {
     let l = defaultLayout();
     l = movePanel(l, 'world', 'left', 2); // after layers

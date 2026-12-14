@@ -19,6 +19,8 @@ export interface Layout {
   v: 1;
   docks: Record<DockId, DockState>;
   hidden: PanelId[];
+  /** Where each hidden panel was last shown, so showing it again puts it back there. */
+  last?: Partial<Record<PanelId, { dock: DockId; index: number }>>;
 }
 
 export const LAYOUT_KEY = 'worldgen.layout.v1';
@@ -46,6 +48,7 @@ function clone(l: Layout): Layout {
       bottom: { size: l.docks.bottom.size, panels: l.docks.bottom.panels.map((p) => ({ ...p })) },
     },
     hidden: [...l.hidden],
+    last: { ...(l.last ?? {}) },
   };
 }
 
@@ -75,15 +78,24 @@ export function movePanel(l: Layout, id: PanelId, dock: DockId, index: number): 
 export function hidePanel(l: Layout, id: PanelId): Layout {
   const out = clone(l);
   const at = findPanel(out, id);
-  if (at) out.docks[at.dock].panels.splice(at.index, 1);
+  if (at) {
+    out.docks[at.dock].panels.splice(at.index, 1);
+    out.last = { ...(out.last ?? {}), [id]: { dock: at.dock, index: at.index } };
+  }
   if (!out.hidden.includes(id)) out.hidden.push(id);
   return out;
 }
 
-/** Shows a hidden panel in its home dock (or expands it if collapsed); hides a visible one. */
+/**
+ * Shows a hidden panel where it was last shown (else at the top of its home dock), or expands
+ * it if collapsed; hides a visible one.
+ */
 export function togglePanel(l: Layout, id: PanelId, home: DockId): Layout {
   const at = findPanel(l, id);
-  if (!at) return movePanel(l, id, home, 0);
+  if (!at) {
+    const last = l.last?.[id];
+    return last ? movePanel(l, id, last.dock, last.index) : movePanel(l, id, home, 0);
+  }
   const slot = l.docks[at.dock].panels[at.index];
   if (slot.collapsed) return setCollapsed(l, id, false);
   return hidePanel(l, id);
@@ -125,6 +137,14 @@ export function validateLayout(raw: unknown): Layout {
     }
   }
   for (const id of PANEL_IDS) if (!seen.has(id)) out.hidden.push(id);
+  const last = (r as { last?: unknown }).last;
+  if (last && typeof last === 'object') {
+    out.last = {};
+    for (const id of PANEL_IDS) {
+      const e = (last as Record<string, { dock?: unknown; index?: unknown }>)[id];
+      if (e && (e.dock === 'left' || e.dock === 'right' || e.dock === 'bottom') && Number.isInteger(e.index) && (e.index as number) >= 0) out.last[id] = { dock: e.dock, index: e.index as number };
+    }
+  }
   return out;
 }
 

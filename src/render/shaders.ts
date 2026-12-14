@@ -232,7 +232,7 @@ vec3 naturalLand(float T, float P, float amp, float slope, float n, float hAbove
     vec3 c = mix(basalt, regolith, clamp(0.45 + 0.35 * n + hAbove / 8000.0, 0.0, 1.0));
     return c;
   }
-  float wet = smoothstep(150.0, 1900.0, P * (1.0 + 0.012 * clamp(15.0 - T, -10.0, 25.0)));
+  float wet = smoothstep(100.0, 1500.0, P * (1.0 + 0.012 * clamp(15.0 - T, -10.0, 25.0)));
   float warm = smoothstep(-6.0, 26.0, T);
   vec3 dry = mix(vec3(0.24, 0.21, 0.15), vec3(0.55, 0.38, 0.19), warm);
   vec3 grass = mix(vec3(0.15, 0.17, 0.08), vec3(0.30, 0.25, 0.07), warm);
@@ -270,7 +270,8 @@ void main() {
   vec3 dgrad = nd.yzw - dir * dot(nd.yzw, dir);
   float hAbove = vH - uSea;
   float rough = vRough;
-  vec3 nrm = normalize(dir - grad - dgrad * (0.0009 + 0.006 * rough) * (water ? 0.0 : 1.0));
+  // the sea surface is flat: water ignores the seafloor gradient
+  vec3 nrm = water ? dir : normalize(dir - grad - dgrad * (0.0009 + 0.006 * rough));
   float slope = length(grad) * 0.5 + rough * 0.35 + (hAbove > 2500.0 ? 0.25 : 0.0);
 
   vec3 N = normalize(mat3(modelMatrix) * nrm);
@@ -307,7 +308,7 @@ void main() {
       // beaches
       if (uOceansExist > 0.5) col = mix(vec3(0.42, 0.36, 0.25), col, smoothstep(5.0, 40.0, hAbove + 15.0 * n));
       // lakes and wetlands
-      col = mix(col, vec3(0.010, 0.045, 0.070), clamp(vWet, 0.0, 1.0) * 0.85);
+      col = mix(col, vec3(0.018, 0.095, 0.125), clamp(vWet, 0.0, 1.0) * 0.9);
       // permanent snow and ice sheets
       float snow = max(smoothstep(1.0, -4.0, T + amp + 3.0 * n), smoothstep(0.35, 0.7, vIce.x + 0.1 * n));
       col = mix(col, vec3(0.80, 0.84, 0.90), snow);
@@ -337,17 +338,22 @@ void main() {
     vec4 ripple = noised(dir * 900.0 + vec3(uTime * 0.05, 0.0, uTime * 0.04));
     vec3 wn = normalize(G + 0.08 * (mat3(modelMatrix) * (ripple.yzw - dir * dot(ripple.yzw, dir))) * 0.05);
     vec3 H = normalize(uSunDir + V);
-    float spec = pow(max(dot(wn, H), 0.0), 220.0) * geoDay;
+    float nh = max(dot(wn, H), 0.0);
+    // a tight core plus a faint broad sheen, as the sun glint looks from orbit
+    float spec = (pow(nh, 2600.0) * 0.55 + pow(nh, 120.0) * 0.035) * geoDay;
     float fres = 0.02 + 0.98 * pow(1.0 - max(dot(wn, V), 0.0), 5.0);
-    lit += uSunColor * spec * 1.4 + uAtmoColor * fres * 0.25 * max(geoDay, 0.05);
+    lit += uSunColor * spec + uAtmoColor * fres * 0.22 * max(geoDay, 0.05);
   }
 
   // night side: faint blue so the terminator stays readable
   lit += col * vec3(0.004, 0.006, 0.012);
 
-  // aerial perspective toward the limb
+  // aerial perspective: from orbit it grows toward the limb; near the ground it grows with the
+  // length of the view ray (a grazing angle alone would wash out every low, tilted view)
   float rim = 1.0 - max(dot(G, V), 0.0);
-  float haze = pow(rim, 3.0) * 0.75;
+  float camAlt = length(cameraPosition) - 1.0;
+  float rayLen = length(cameraPosition - vWorldPos);
+  float haze = mix(0.75 * (1.0 - exp(-rayLen / 1.4)), pow(rim, 3.0) * 0.75, smoothstep(0.25, 0.9, camAlt));
   lit = mix(lit, uAtmoColor * (0.25 + 0.75 * max(geoDay, geoDay2)), haze * (uMode == 0 ? 1.0 : 0.3));
 
   // filmic tone map and sRGB encode
@@ -482,10 +488,11 @@ in vec3 vG;
 out vec4 fragColor;
 uniform vec3 uSunDir;
 uniform float uOpacity;
+uniform float uRiverFade;
 void main() {
   float s = clamp(log(vFlow / 40.0) / log(200.0), 0.0, 1.0);
   float day = 0.25 + 0.75 * smoothstep(-0.12, 0.2, dot(vG, uSunDir));
   vec3 c = mix(vec3(0.16, 0.36, 0.55), vec3(0.30, 0.58, 0.86), s) * day;
-  fragColor = vec4(c, (0.35 + 0.65 * s) * uOpacity);
+  fragColor = vec4(c, (0.35 + 0.65 * s) * uOpacity * uRiverFade);
 }
 `;

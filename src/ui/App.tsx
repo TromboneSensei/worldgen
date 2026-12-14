@@ -144,8 +144,9 @@ function useInsets(shell: { current: HTMLDivElement | null }): void {
       const g = controller.globe;
       if (!g) return;
       if (compact) {
-        const sheetPx = sh ? Math.min(SNAPS[sh.snap], 0.6) * window.innerHeight : 0;
-        g.cam.setInsets(0, 0, TOP_H.compact, Math.max(TIME_H.compact + NAV_H, sheetPx));
+        const bars = TIME_H.compact + NAV_H;
+        const sheetPx = sh ? Math.min(SNAPS[sh.snap], 0.6) * (window.innerHeight - bars) : 0;
+        g.cam.setInsets(0, 0, TOP_H.compact, bars + sheetPx);
       } else {
         const left = l.docks.left.panels.length ? l.docks.left.size : 0;
         const right = l.docks.right.panels.length ? l.docks.right.size : 0;
@@ -457,7 +458,9 @@ function Sheet() {
   const sh = S.sheet.value as { panel: PanelId; snap: number };
   const ref = useRef<HTMLDivElement>(null);
   const [dragY, setDragY] = useState<number | null>(null);
-  const H = window.innerHeight;
+  // the sheet rises from above the time bar and nav bar, which stay usable while it is open
+  const bars = TIME_H.compact + NAV_H;
+  const H = window.innerHeight - bars;
   const restY = (0.94 - SNAPS[sh.snap]) * H;
   const y = dragY ?? restY;
   const onDown = (e: PointerEvent) => {
@@ -497,7 +500,8 @@ function Sheet() {
   const P = PANELS[sh.panel];
   const others: PanelId[] = sh.panel === 'detail' || sh.panel === 'events' || sh.panel === 'saves' ? ['detail', 'events', 'saves'] : [];
   return (
-    <div ref={ref} class={`sheet ${dragY !== null ? 'dragging' : ''}`} style={{ transform: `translateY(${y}px)` }} role="dialog" aria-label={P.title}>
+    <div class="sheet-wrap" style={{ bottom: `${bars}px` }}>
+    <div ref={ref} class={`sheet ${dragY !== null ? 'dragging' : ''}`} style={{ transform: `translateY(${y}px)`, height: `${0.94 * H}px` }} role="dialog" aria-label={P.title}>
       <div class="sheet-handle" onPointerDown={(e) => onDown(e as unknown as PointerEvent)} aria-hidden="true" />
       <div class="sheet-head">
         <span class="grow">{P.title}</span>
@@ -517,6 +521,7 @@ function Sheet() {
       <div class="sheet-body" style={{ height: `${SNAPS[sh.snap] * H - 70}px`, flex: 'none' }}>
         <PanelBody id={sh.panel} />
       </div>
+    </div>
     </div>
   );
 }
@@ -541,16 +546,16 @@ function Page({ id }: { id: PanelId }) {
 // ------------------------------------------------------------------ help, toasts, tooltip
 const SHORTCUTS: [string, string][] = [
   ['Space', 'Play / pause'], ['+ / −', 'Faster / slower'], ['.', 'Step one tick'], ['N', 'New random world'],
-  ['W', 'World panel'], ['L', 'Layers panel'], ['I', 'Inspector'], ['T', 'Tech web'], ['D', 'Detail & performance'],
+  ['W', 'World panel'], ['L', 'Layers panel'], ['I', 'Inspector'], ['T', 'Tech web'], ['D', 'Detail & performance'], ['V', 'Events'],
   ['F', 'Focus the globe'], ['1–7', 'Map modes'], ['O', 'Drain the oceans'], ['E / Shift+E', 'More / less height'],
   ['Arrows', 'Orbit (globe focused)'], ['PgUp / PgDn', 'Zoom'], ['?', 'This help'], ['Esc', 'Close'],
 ];
 const MOUSE: [string, string][] = [
-  ['Drag', 'Orbit'], ['Wheel', 'Zoom toward the cursor'], ['Right-drag or Shift+drag', 'Tilt and turn'], ['Hover', 'Quick info'],
+  ['Drag', 'Orbit'], ['Wheel', 'Zoom toward the cursor'], ['Right-drag or Shift+drag', 'Pan the view (turn and tilt)'], ['Hover', 'Quick info'],
   ['Click', 'Inspect'], ['Double-click', 'Fly to'],
 ];
 const TOUCH: [string, string][] = [
-  ['One finger', 'Orbit'], ['Pinch', 'Zoom'], ['Two fingers up/down', 'Tilt'], ['Two-finger twist', 'Turn'], ['Tap', 'Inspect'], ['Long press', 'Full inspector'],
+  ['One finger', 'Orbit'], ['Pinch', 'Zoom'], ['Two fingers sideways', 'Pan'], ['Two fingers up/down', 'Tilt'], ['Two-finger twist', 'Turn'], ['Tap', 'Inspect'], ['Long press', 'Full inspector'],
 ];
 
 function Help() {
@@ -678,7 +683,7 @@ function useGlobeInput(): void {
       const p = g()?.pick(x, y);
       if (!p) return;
       controller.inspect(p.cell);
-      if (S.uiMode.value === 'compact') openPanel('inspector', full ? 1 : 0);
+      if (S.uiMode.value === 'compact') openPanel('inspector', full ? 2 : 0);
       else openPanel('inspector');
     };
     const multiState = () => {
@@ -693,7 +698,8 @@ function useGlobeInput(): void {
       g().holdSpin(8000);
       S.hover.value = null;
       if (pointers.size === 1) {
-        downAt = performance.now();
+        // event timestamps, not processing time: a busy frame must not turn a tap into a hold
+        downAt = e.timeStamp;
         moved = 0;
         longFired = false;
         mode = e.button === 2 || e.shiftKey ? 'tilt' : 'orbit';
@@ -701,11 +707,15 @@ function useGlobeInput(): void {
         canvas.classList.add('dragging');
         if (e.pointerType !== 'mouse') {
           longTimer = setTimeout(() => {
-            if (moved < 8 && pointers.size === 1) {
-              longFired = true;
-              const p = pointers.values().next().value as { x: number; y: number };
-              inspectAt(p.x, p.y, true);
-            }
+            // wait one frame: the browser dispatches pending input before animation frames, so
+            // a finger lifted while the main thread was busy is seen before deciding on a hold
+            requestAnimationFrame(() => {
+              if (moved < 8 && pointers.size === 1 && !longFired && mode === 'orbit') {
+                longFired = true;
+                const p = pointers.values().next().value as { x: number; y: number };
+                inspectAt(p.x, p.y, true);
+              }
+            });
           }, 450);
         }
       } else if (pointers.size === 2) {
@@ -741,14 +751,16 @@ function useGlobeInput(): void {
       if (mode === 'orbit') cam.drag(dx, dy, dt);
       else if (mode === 'tilt') {
         cam.turn(-dx * 0.006);
-        cam.tiltBy(dy * 0.006);
+        cam.tiltBy(-dy * 0.006); // drag up: tilt toward the horizon
       } else if (mode === 'multi' && pointers.size >= 2 && pinch) {
         const m = multiState();
         if (m.d > 10 && pinch.d > 10) cam.zoom(pinch.d / m.d);
         let da = m.a - pinch.a;
         da = Math.atan2(Math.sin(da), Math.cos(da));
         cam.turn(-da);
-        cam.tiltBy((m.cy - pinch.cy) * 0.005);
+        // two-finger drag: sideways pans across the surface, up and down tilts the view
+        cam.drag(m.cx - pinch.cx, 0, dt);
+        cam.tiltBy((pinch.cy - m.cy) * 0.005); // fingers up: tilt toward the horizon
         pinch = m;
       }
       g().kick();
@@ -762,8 +774,11 @@ function useGlobeInput(): void {
       if (pointers.size === 0) {
         canvas.classList.remove('dragging');
         cam.endDrag(performance.now() - lastMove);
-        const quick = performance.now() - downAt < 450;
-        if (p && mode !== 'multi' && moved < 6 && quick && !longFired && e.type === 'pointerup' && (e.button === 0 || e.pointerType !== 'mouse')) inspectAt(e.clientX, e.clientY, false);
+        const held = e.timeStamp - downAt;
+        const still = p && mode !== 'multi' && !longFired && e.type === 'pointerup';
+        if (still && moved < 6 && held < 450 && (e.button === 0 || e.pointerType !== 'mouse')) inspectAt(e.clientX, e.clientY, false);
+        // a hold whose timer has not run yet (a busy frame delayed it) still counts as a long press
+        else if (still && moved < 8 && held >= 450 && e.pointerType !== 'mouse') inspectAt(e.clientX, e.clientY, true);
         mode = 'none';
         pinch = null;
       } else if (pointers.size === 1) {
