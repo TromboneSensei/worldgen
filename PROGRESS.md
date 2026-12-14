@@ -34,8 +34,8 @@ Read this first every session. Then check that the session's model and effort ma
 
 | Item | State |
 |---|---|
-| 1 Plate sutures | **Built:** plates weld along locked continent-continent boundaries. A mantle downwelling draws continent-bearing plates together and moves 90° when a supercontinent breaks up. Rift heat comes from oceanic area plus continental insulation, with a plate-count floor. Every test seed assembles a supercontinent by 850 Myr (M2 "within ~1 Gyr" ✅ on these seeds); time assembled is 4–37 % against 15–30 %. Unit-tested (weld consistency, crust conserved). |
-| 2 Mass-conserving erosion to mouths, deltas, endorheic basins, real lakes | **Partly built:** eroded volume walks `flowTo` to its mouth and fills deltas, shelves, inland seas and closed-basin lakes, with a deep-sea share as the continental-volume sink. Unit-tested to conserve volume. Water-balance lakes and closed basins are built, with a tested budget; endorheic land 10–23 % (mostly in band). **Open:** stream-power detachment (DESIGN §3.1 "Planned") in place of the relaxation, to fix the hypsometry shape (too much land at 200 m–1 km, too little at 1–3 km). |
+| 1 Plate sutures | **Built:** plates weld along locked continent-continent boundaries. A mantle downwelling draws continent-bearing plates together and moves 90° when a supercontinent breaks up. Rift heat comes from oceanic area plus continental insulation, with a plate-count floor. Every test seed assembles a supercontinent by 300 Myr (M2 "within ~1 Gyr" ✅ on these seeds; `MANTLE_STEER` raised to 0.2 with stream power); time assembled is 7–33 % against 15–30 %. Unit-tested (weld consistency, crust conserved). |
+| 2 Mass-conserving erosion to mouths, deltas, endorheic basins, real lakes | **Built:** stream-power erosion (E = K·√Q·S on a drainage tree rebuilt from the crust each tick, implicit, never below a graded floor) plus a sub-grid relief term for high ground; eroded volume walks `flowTo` to its mouth and fills deltas, shelves, inland seas and closed-basin lakes, with a deep-sea share as the continental-volume sink. Water-balance lakes and closed basins with a tested budget. Unit-tested: erosion only thins continents above the floor and reports what it removed, cuts mountains faster than plains; routing conserves volume. Hypsometry mostly in band (below). **Open (session 9):** below 200 m and above 3 km slightly high; endorheic land low (8–9 % average). Transport-limited deposition on land is not built (not needed for the bands now). |
 | 3 Climate tuning | **Partly built:** moisture recycling with Budyko ET (recycled share 36–41 %, in band). **Open:** interiors of large continents are far too dry (rain 1,500–2,500 km inland is 0–0.25 of the coast's, target ≥ 0.45); four-axis biomes (GDD5/AI/Tmin/S), Hargreaves PET, rain-shadow checks. |
 | 4 Ice-volume sea level, ice ages | not started |
 | 5 Disasters (sim, globe, log) | not started |
@@ -50,18 +50,18 @@ Full table with bands in DESIGN.md §3.1a; reproduce with `node scripts/worldsta
 
 | | Target | Measured |
 |---|---|---|
-| Land fraction | 26–32 % | 28–36 % |
-| Land below 200 m | 22–30 % | 7–35 % (low at 300 Myr) |
-| Land below 1 km | 65–75 % | 81–89 % ⚠ |
-| Median / mean land height | 380–500 / 750–900 m | 289–413 / 515–686 m ⚠ |
-| Land above 3 km | 1–3 % | 2–4 % |
-| Endorheic land | 15–22 % | 10–23 % |
-| Lakes | 1–3 % of land | 2.0–4.9 % |
-| Rain recycled from land | 35–45 % | 36–41 % (after land plants) |
-| Inland ÷ coastal rain (1,500–2,500 km, 35–60°) | ≥ 0.45 | 0–0.65, mostly < 0.25 ⚠ |
-| Farthest point from the sea | ≈ 2,500 km | 1,000–1,900 km |
-| Supercontinent (crust body ≥ 75 %) | 1–3 per Gyr, 15–30 % of time | first by 250–850 Myr; 4–37 % of time |
-| Plates | Earth: 7 major | 6–8 |
+| Land fraction | 26–32 % | 20–34 % (average 28–30 %) |
+| Land below 200 m | 22–30 % | 21–43 % (average 33–35 %) ⚠ slightly high |
+| Land below 1 km | 65–75 % | 60–81 % (average 69–75 %) ✅ was 81–89 % |
+| Median / mean land height | 380–500 / 750–900 m | averages 378–460 / 749–891 m ✅ (was 289–413 / 515–686) |
+| Land above 3 km | 1–3 % | 3–8 % (average 4–6 %) ⚠ |
+| Endorheic land | 15–22 % | 4–17 % (average 8–9 %) ⚠ low |
+| Lakes | 1–3 % of land | 0.8–2.4 % ✅ |
+| Rain recycled from land | 35–45 % | 35–39 % (after land plants) |
+| Inland ÷ coastal rain (1,500–2,500 km, 35–60°) | ≥ 0.45 | 0–0.34 ⚠ |
+| Farthest point from the sea | ≈ 2,500 km | 1,000–1,900 km (before stream power; not re-measured) |
+| Supercontinent (crust body ≥ 75 %) | 1–3 per Gyr, 15–30 % of time | every seed by 300 Myr; 7 %, 33 %, 7 % of the time |
+| Plates | Earth: 7 major | 5–8 |
 
 ### Milestone 1 (unchanged since session 1)
 
@@ -86,8 +86,8 @@ The two reference constants are estimates waiting for the Chromebook's numbers: 
 
 ## Tests
 
-- `npm test`: 18 files, 95 tests (+1 long test, skipped by default). Last run (session 2): all pass.
-- `npm run test:long`: long determinism checkpoints (S size: 100 kyr, 1 Myr, 250 Myr, 1 Gyr; 0, 1 and 3 helper workers). Last run (session 2): pass, 78 s (climate every second tectonic tick; it was 124 s and over its timeout with climate every tick).
+- `npm test`: 18 files, 96 tests (+1 long test, skipped by default). Last run (session 2): all pass.
+- `npm run test:long`: long determinism checkpoints (S size: 100 kyr, 1 Myr, 250 Myr, 1 Gyr; 0, 1 and 3 helper workers). Last run (session 2): pass, 88 s (78 s before stream power; it was 124 s and over its timeout with climate every tick).
 - `npm run e2e` (needs `npm run build` and Playwright; software GL unless `HARDWARE_GL=1`). Last run (session 2, the Part A deploy build): 90 pass, 0 fail.
 - `node scripts/worldstats.ts [size] [maxMyr] [stepMyr] [seeds…]`: the Earth-target diagnostics above. `node scripts/mapdump.ts` + `python3 scripts/map2png.py`: elevation maps for eyeballing.
 
@@ -118,10 +118,10 @@ Full results: [e2e-report.json](docs/screenshots/m1/e2e-report.json)
 ## Known issues and honest notes
 
 - **Device speed is unmeasured** (see M1). Dynamic resolution now exists, but nothing has run on the real devices.
-- **Hypsometry shape**: too much land at 200 m–1 km (81–89 % below 1 km vs 65–75 %), too little at 1–3 km, so median and mean height are low. Stream-power erosion (Part B item 2) is the planned fix; the relaxation law was adjusted once (quadratic low-relief slowdown) and then left.
+- **Hypsometry**: mostly in band since stream-power erosion. Still slightly too much land below 200 m (average 33–35 % vs 22–30 %) and above 3 km (4–6 % vs 1–3 %); endorheic land is low (8–9 % vs 15–22 %): incising outlets drain closed basins, and drier interiors (climate tuning) should help. Session 9.
 - **Dry continental interiors**: rain 1,500–2,500 km inland is mostly under a quarter of the coast's (target ≥ 0.45). Climate tuning (Part B item 3).
-- **Supercontinent time is uneven across seeds** (4–37 % vs 15–30 %), and there is a lot of rift/weld churn (a rift or weld in most 25 Myr windows). Session 9 tuning of `MANTLE_STEER`, `SUTURE_CONTACT` and the rift heat.
-- **Lowland test method changed** (tests/unit/continents.test.ts): "< 200 m" is now judged as the mean of 300, 600 and 900 Myr (≥ 15 %) with a per-checkpoint floor of 8 %, instead of ≥ 15 % at each of 300 and 900 Myr. TESTWRLD at XS is mid-supercontinent at 300 Myr (13 %), and the Earth band describes today's dispersed continents.
+- **Supercontinent time is uneven across seeds** (7–33 % vs 15–30 % at S; XS worlds stay assembled 60–80 % of the time), and there is a lot of rift/weld churn (a rift or weld in most 25 Myr windows). Session 9 tuning of `MANTLE_STEER`, `SUTURE_CONTACT` and the rift heat.
+- **Lowland test method changed** (tests/unit/continents.test.ts): "< 200 m" is now judged as the mean of 300, 600 and 900 Myr (≥ 15 %) with a per-checkpoint floor of 8 %, instead of ≥ 15 % at each of 300 and 900 Myr. TESTWRLD at XS is mid-supercontinent at 300 Myr (13 %), and the Earth band describes today's dispersed continents. With stream power (same file): "< 1 km" is now a band on both sides, each checkpoint 50–92 % and the mean of three 60–85 %, instead of > 60 % at each checkpoint (ALPHA001 at 600 Myr has 58 %, the opposite side from the old 81–89 %). "Several land masses" must hold at two of the three checkpoints, since TESTWRLD at 900 Myr is one assembled mass.
 - **A cell below sea level is sea** even when no strait reaches the ocean. Such inland seas silt up over time; low dry lakes like the Caspian are not modelled.
 - **Vegetation is still the interim rule** (barren until 500 Myr after the oceans), so recycling is bare-soil (13–14 %) before then.
 - **Phone tier looks flat** at phone-low (no displaced normals); judge it on the real Pixel.
@@ -139,8 +139,7 @@ Branches: work happens on `claude/charming-allen-xi6i2k` and is pushed to `main`
 **Session 2 continues (Opus, high effort). Paste: "Read PROGRESS.md and continue."**
 
 In order:
-1. **Stream-power erosion** (Part B item 2) to fix the hypsometry shape (more land at 1–3 km and below 200 m, less at 200 m–1 km); keep the sediment routing.
-2. **Climate tuning** (Part B item 3): wetter continental interiors, Hargreaves PET, four-axis biomes, rain-shadow checks.
-3. Ice-volume sea level and ice ages; disasters; globe clouds, seasons, lakes and city-light hooks; then the M2 "done when" checks (stress worlds, tilted flyover, frame budget).
-4. Part C if room: the M3 visual-mode plan in DESIGN §5.
-5. End of session: full unit, long and e2e suites, screenshots in `docs/screenshots/m2/`, this file, a handoff asking for device numbers.
+1. **Climate tuning** (Part B item 3): wetter continental interiors, Hargreaves PET, four-axis biomes, rain-shadow checks.
+2. Ice-volume sea level and ice ages; disasters; globe clouds, seasons, lakes and city-light hooks; then the M2 "done when" checks (stress worlds, tilted flyover, frame budget).
+3. Part C if room: the M3 visual-mode plan in DESIGN §5.
+4. End of session: full unit, long and e2e suites, screenshots in `docs/screenshots/m2/`, this file, a handoff asking for device numbers.

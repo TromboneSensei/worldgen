@@ -5,6 +5,7 @@
 
 import { DEG, clamp, dcos, dexp, dsin, dsqrt } from './dmath.ts';
 import { locate } from './grid.ts';
+import { MinHeap } from './heap.ts';
 import { fbm3, hash32, streamKey } from './rng.ts';
 import { BOUNDARY, addEvent, isostasy, type Tectonics, type World } from './world.ts';
 
@@ -753,7 +754,7 @@ function largestContinentShare(w: World, winners: Int16Array, p: number): number
 }
 
 /** Steering of continent-carrying plates toward the mantle sink, per Myr at full continental share (tune). */
-export const MANTLE_STEER = 0.15;
+export const MANTLE_STEER = 0.2;
 
 /** A unit vector from the world seed and a counter (no stream draws, so other streams are untouched). */
 function seedUnit(w: World, salt: number, out: Float64Array): void {
@@ -917,18 +918,26 @@ export const CRUST_DIFFUSIVITY = 1500;
 /** Background flow of normal-thickness continental crust (sediment redistribution, slow creep). */
 export const CRUST_DIFFUSIVITY_COLD = 300;
 
-/** Height above sea level (m) that eroding continents relax toward. */
-export const BASE_LEVEL_M = 40;
-/** Rise of the erosion base level inland (graded river profiles), m per km from the sea. */
-export const GRADE_M_PER_KM = 0.16;
-/** Erosion relaxation time scale (Myr) at 1500 mm/yr of rain. */
-export const ERODE_TAU = 18;
 /**
- * Slows erosion of low relief: τ × (1 + (this / (relief + 100 m))²). Uplands of a few hundred m
- * wear down at cratonic rates (a few m of rock per Myr) and outlast billions of years; mountains
- * are barely affected (×1.05 at 2 km).
+ * Stream-power erodibility K (1/Myr) in E = K·√Q·S (m = 0.5, n = 1; the square root keeps it engine-independent), with Q the rain-weighted drainage area (m²) and
+ * S the slope to the receiver. Rock is removed at E; the surface drops by the isostatic share of it
+ * (0.15 of the rock, §3.1), so old orogens persist as uplands while their roots rebound.
  */
-export const ERODE_LOW_RELIEF = 450;
+export const SP_K = 0.25;
+/** Rain weight of a cell's area in Q: 0.1 + P/1000 mm, P capped at 3000 mm. */
+const spWet = (p: number): number => 0.1 + (p < 3000 ? p : 3000) / 1000;
+/**
+ * Sub-grid relief erosion: a cell standing r m above its graded level also relaxes toward it at
+ * (0.3 + P/1500) · (r / HILL_RELIEF)² / HILL_TAU per Myr. High ground is cut by valleys finer than
+ * the grid (denudation grows with local relief), so broad plateaus between gentle cell-to-cell
+ * slopes still wear down; low uplands barely feel it.
+ */
+export const HILL_TAU = 45;
+export const HILL_RELIEF = 2000;
+/** Floor of stream-power erosion: graded river profiles stand this high above the sea at the coast (m)… */
+export const BASE_LEVEL_M = 40;
+/** …and rise this much per km from the open sea, so old interiors stay a few hundred m up. */
+export const GRADE_M_PER_KM = 0.16;
 
 /**
  * Continental crust spreads under its own weight: thickness diffuses between neighbouring
@@ -999,7 +1008,12 @@ export function spreadCrust(w: World, dtMyr: number): void {
 }
 
 /**
- * Wears down continental crust above its graded base level (rate grows with rainfall and relief).
+ * Stream-power erosion on a drainage tree built from the current crust (DESIGN.md §3.1): a
+ * priority flood from the sea gives every land cell a receiver and an outlets-first order, Q is
+ * accumulated from the headwaters down, and each continental cell is lowered implicitly toward its
+ * receiver's new surface, h' = (h + F·h_r') / (1 + F) with F = 0.15·K·dt·√Q / (g·dx), so land
+ * never cuts below its receiver or the sea. Cells inside depressions (receiver higher) do not
+ * erode; their outlets do, so lakes drain as their sills wear down.
  * Returns the eroded crustal volume (km·sr); with `sed`, also adds each cell's share to it, for
  * routeSediment to carry down the rivers.
  */
@@ -1010,32 +1024,87 @@ export function erode(w: World, dtMyr: number, sed?: Float64Array): number {
   const N = g.N;
   const L = w.seaLevel;
   const gr = w.params.gravity;
-  // Graded rivers: the level land wears down to rises inland from the coast, about
-  // GRADE_M_PER_KM per km of distance to the open sea (coastal plains low, interiors a few hundred
-  // m). Seas closed off on continental crust do not count: they are filled with sediment instead
-  // (routeSediment), so a flooded interior does not drag the land around it down.
+  const gInv = 1 / gr;
+  const cp = T.cellPart;
+  const h = new Float64Array(N);
+  for (let c = 0; c < N; c++) {
+    const k = cp[c];
+    h[c] = isostasy(T.pType[k], T.pThick[k], T.pAge[k]) * gInv;
+  }
+  // priority flood from the sea: receivers and an order in which every receiver comes first
+  const recv = new Int32Array(N).fill(-1);
+  const order = new Int32Array(N);
+  const level = new Float64Array(N);
+  const closed = new Uint8Array(N);
+  const heap = new MinHeap(N);
+  for (let c = 0; c < N; c++) {
+    if (h[c] < L) {
+      closed[c] = 1;
+      level[c] = h[c];
+      heap.push(h[c], c);
+    }
+  }
+  if (heap.size === 0) {
+    let lo = 0;
+    for (let c = 1; c < N; c++) if (h[c] < h[lo]) lo = c;
+    closed[lo] = 1;
+    level[lo] = h[lo];
+    heap.push(h[lo], lo);
+  }
+  let n = 0;
+  while (heap.size > 0) {
+    const c = heap.pop();
+    order[n++] = c;
+    for (let q = g.nbrStart[c]; q < g.nbrStart[c + 1]; q++) {
+      const nb = g.nbr[q];
+      if (closed[nb]) continue;
+      closed[nb] = 1;
+      const raised = level[c] + 1e-3;
+      level[nb] = h[nb] > raised ? h[nb] : raised;
+      recv[nb] = c;
+      heap.push(level[nb], nb);
+    }
+  }
+  // rain-weighted drainage area, headwaters first
+  const R2 = w.params.radiusKm * w.params.radiusKm * 1e6; // m² per steradian
+  const q = new Float64Array(N);
+  for (let i = n - 1; i >= 0; i--) {
+    const c = order[i];
+    if (h[c] < L) continue;
+    q[c] += g.area[c] * R2 * spWet(f.precip[c]);
+    if (recv[c] >= 0) q[recv[c]] += q[c];
+  }
+  // implicit lowering, outlets first
+  const dx = g.spacing * w.params.radiusKm * 1000;
+  const kdt = (0.15 * gInv * SP_K * dtMyr) / dx;
+  const hn = h.slice();
+  const done = new Uint8Array(T.hi);
   const dist = distanceToSea(w, true);
   const kmPerCell = g.spacing * w.params.radiusKm;
-  const eroded = new Uint8Array(T.hi);
   let volume = 0;
-  for (let c = 0; c < N; c++) {
-    const k = T.cellPart[c];
-    if (T.pType[k] !== 1 || f.elev[c] <= L) continue;
-    if (eroded[k]) continue;
-    // base-level thickness: the crust whose isostatic surface stands at the graded level
-    // (before oceans exist, the 35 km reference); kept within 28-40 km
-    const level = L + BASE_LEVEL_M + GRADE_M_PER_KM * kmPerCell * dist[c];
-    const base = w.oceansExist ? clamp(35 + (level * gr - 300) / 150, 28, 40) : 35;
-    if (T.pThick[k] <= base) continue;
-    eroded[k] = 1;
-    // relaxation time (Myr) toward base level: wet mountains wear down faster, and the
-    // denudation rate grows with relief (low plains slowly, high ranges quickly)
-    const relief = f.elev[c] - level;
-    const r = relief > 0 ? relief : 0;
-    const tau = (ERODE_TAU / (0.3 + f.precip[c] / 1500)) * (1 + (ERODE_LOW_RELIEF / (r + 100)) * (ERODE_LOW_RELIEF / (r + 100))) * (1500 / (r + 1500));
-    const before = T.pThick[k];
-    T.pThick[k] = base + (before - base) * dexp(-dtMyr / tau);
-    const v = (before - T.pThick[k]) * g.area[c];
+  for (let i = 0; i < n; i++) {
+    const c = order[i];
+    const r = recv[c];
+    if (r < 0 || h[c] < L) continue;
+    const k = cp[c];
+    if (T.pType[k] !== 1) continue;
+    if (done[k]) {
+      // a particle drawn in two cells erodes once; this cell shows its new surface
+      hn[c] = isostasy(1, T.pThick[k], T.pAge[k]) * gInv;
+      continue;
+    }
+    const graded = L + BASE_LEVEL_M + GRADE_M_PER_KM * kmPerCell * dist[c];
+    const base = hn[r] > L ? hn[r] : L;
+    if (h[c] <= graded) continue;
+    const F = h[c] > base ? kdt * dsqrt(q[c]) : 0; // no stream power inside a depression
+    const rr = (h[c] - graded) / HILL_RELIEF;
+    const Fh = ((0.3 + f.precip[c] / 1500) * rr * rr * dtMyr) / HILL_TAU;
+    const v0 = (h[c] + F * base + Fh * graded) / (1 + F + Fh);
+    hn[c] = v0 > graded ? v0 : graded;
+    const dThick = ((h[c] - hn[c]) * gr) / 150; // km of crust (isostasy: 150 m per km)
+    T.pThick[k] -= dThick;
+    done[k] = 1;
+    const v = dThick * g.area[c];
     volume += v;
     if (sed) sed[c] += v;
   }
