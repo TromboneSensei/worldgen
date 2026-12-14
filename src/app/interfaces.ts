@@ -27,6 +27,8 @@ const TEMPLATES: Partial<Record<EventType, (e: WorldEvent, c: NarrationContext) 
   crust_solidified: (e) => `The surface cools below ${e.data.surfaceTempK ?? 1300} K and a first dark crust closes over the magma ocean.`,
   oceans_formed: (_e, c) => `Steam condenses into rain that falls for ages; the first oceans of ${c.worldName} fill the basins.`,
   first_land_emerges: () => 'Thickened crust rises above the waves: the first land.',
+  glaciation_began: (e) => `An ice age begins: with CO₂ down to ${e.data.co2} ppm, ice sheets spread over ${Math.round(Number(e.data.iceShare) * 100)} % of the land and draw the sea down.`,
+  glaciation_ended: (e) => `The ice age ends: CO₂ back up to ${e.data.co2} ppm, the sheets melt and the sea returns.`,
 };
 
 /** Default narrator: deterministic templates, always available, offline. */

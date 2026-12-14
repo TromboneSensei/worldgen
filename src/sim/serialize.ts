@@ -47,6 +47,9 @@ interface Meta {
   contTarget: number;
   contArea: number;
   landFraction: number;
+  /** Absent in format-2 saves made before the carbon cycle (loaded as 280 ppm, no glaciation). */
+  co2?: number;
+  glaciated?: boolean;
   climatePending: boolean;
   reached: Record<string, number>;
   rngTect: number[];
@@ -87,6 +90,8 @@ export function serializeWorld(w: World): ArrayBuffer {
     contTarget: w.contTarget,
     contArea: w.contArea,
     landFraction: w.landFraction,
+    co2: w.co2,
+    glaciated: w.glaciated,
     climatePending: w.climatePending,
     reached: w.reached,
     rngTect: w.rngTect.getState(),
@@ -184,6 +189,8 @@ export function deserializeWorld(buf: ArrayBuffer): World {
     contTarget: m.contTarget,
     contArea: m.contArea,
     landFraction: m.landFraction,
+    co2: m.co2 ?? 280,
+    glaciated: m.glaciated ?? false,
     climatePending: m.climatePending,
     reached: m.reached,
     f: fields as Fields,

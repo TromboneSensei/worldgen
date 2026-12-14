@@ -313,7 +313,27 @@ Measured (session 1, test seed, size M): land hypsometry at 1.2 Gyr 11 % below 2
 
 **Sea level.** The water inventory is set when the oceans condense: `W = o · 3.7 km · A_sphere / g` (from session 2, minus the ice volume). The sea level L solves `Σ_c area_c · max(0, L − e_c) = W` exactly: cells are sorted by elevation (ties by index) and the piecewise-linear volume function is solved in one pass. The continental area target is `A_c* = clamp((1 − o)·1.4, 0, 0.95)·A`; arc and margin conversion stop above it.
 
-**Ice ages (Biologic and later).** Orbital forcing `m(t) = a₁·sin(2πt/100 kyr) + a₂·sin(2πt/41 kyr) + a₃·sin(2πt/23 kyr)` with `a = (0.018, 0.012·(moons = 0 ? 3 : 1), 0.008)` (tune). This multiplies insolation in the energy balance model (3.2). The ice-albedo feedback turns it into glacial cycles. The ice volume lowers sea level: 70 m of sea-level fall per 1 % of the sphere glaciated.
+**Ice ages.** Two time scales, built in session 2 (`carbon.ts`).
+
+*Glaciations (Geologic time and later): the carbon cycle.* CO₂ (`World.co2`, saved) is set by the balance of volcanic outgassing against silicate weathering, after Walker et al. (1981) and Berner's GEOCARB:
+- Outgassing D = Σ area·volcanism (arcs, ridges, hotspots).
+- Weathering W = K·Σ_land area·(P/1000)·e^{0.09(T − 15)}·(1 + 2·orogeny)·(1 − ice)·(CO₂/280)^0.3, times 0.4 before land plants.
+- Each climate step moves CO₂ by (D/W)^0.7 in ratio, clamped 60–20,000 ppm. The carbon cycle's own time scale (~0.5 Myr) is shorter than a step, so CO₂ tracks the balance.
+- The EBM's CO₂ forcing is 5.35·ln(C/280) W/m² (Myhre 1998), about 2.5 °C per doubling with the ice-albedo feedback. The first build's 20·log2 gave about 10 °C and had never mattered while CO₂ was fixed.
+- So mountain belts in the wet tropics, continents drifting over the poles, land plants and quiet rifting each draw CO₂ down until ice sheets grow, and busy rifting brings it back.
+- K = 0.018 is a calibration of an unknown scale: it puts the median CO₂ after land plants at 490–770 ppm across five seeds, near the Phanerozoic proxy median.
+- Measured over 600–2,000 Myr (TESTWRLD, ALPHA001, BRAVO002, CHARLIE3, DELTA004): one to three glaciations per world, lasting 25–340 Myr, glaciated 10–28 % of the time (Earth's Phanerozoic is about 30 %). Before land plants, CO₂ runs at 2,000–9,000 ppm.
+- A glaciation starts in the event log when ice covers 5 % of the land (an Antarctica-sized sheet on an Earth) and ends below 2.5 %. The 3 %/1 % first tried labelled 80–97 % of all time an ice age, because high mountains and polar land keep some ice even at 900 ppm.
+
+*Glacial cycles (from the Biologic era): orbital forcing.* `m(t) = a₁·sin(2πt/100 kyr) + a₂·sin(2πt/41 kyr) + a₃·sin(2πt/23 kyr)` with `a = (0.018, 0.012·(moons = 0 ? 3 : 1), 0.008)` multiplies insolation in the energy balance model, and the ice-albedo feedback turns it into glacial cycles.
+- A term whose period is shorter than four climate steps is left out (its mean is zero). In Geologic time, with climate solves 5 Myr apart, every term is filtered: sampling a 41 kyr cycle every 5 Myr turns it into a false slow wobble.
+- The cycles switch on by themselves once the climate steps are ≤ 5.75 kyr apart (session 4's finer steps). The phase is reduced before the sine, so it stays exact at billions of years.
+
+**Ice and sea level.** Land ice holds water out of the sea: `W_sea = W − Σ_land area·ice·1,800 m·(0.4 + 0.6·share of iced neighbours)`. That is about 2 km of ice inside a sheet and half that for a lone cap.
+- This gives about 25 m of sea-level fall per 1 % of the sphere glaciated, Earth's own ratio: Antarctica, at 2.7 % of the sphere, holds 58 m.
+- The first plan's 70 m per 1 % was about three times Earth's.
+- Measured: 5–56 m of sea held as ice during glaciations.
+- Sea ice does not count.
 
 **Mana (magic).** `mana_c = μ · clamp(ridge(noise3(pos·4)) + 0.6·volc_c + 0.3·orogeny_c, 0, 1)`, where `ridge(n) = (1 − |n|)⁸` makes ley lines and `noise3` is a deterministic value noise made with `hash32`. It is static per tectonic tick.
 
@@ -859,7 +879,7 @@ The user added an outside review of the report, which the report agrees with on 
 
 ## Change log
 
-- Session 2 (finish M2): biomes classified on GDD5, aridity P/PET, the coldest month and the band's own seasonal curve, with Hargreaves PET (also used by recycling and lake evaporation) and a slope limit on wetland (§3.4); a test that every river path ends at the sea or a closed-basin floor.
+- Session 2 (finish M2): biomes classified on GDD5, aridity P/PET, the coldest month and the band's own seasonal curve, with Hargreaves PET (also used by recycling and lake evaporation) and a slope limit on wetland (§3.4); a test that every river path ends at the sea or a closed-basin floor. Carbon cycle (outgassing against weathering) driving glaciations, the CO₂ forcing corrected to 5.35·ln, land-ice volume taken from the sea, orbital forcing with an anti-alias filter (§3.3); `World.co2` and `glaciated` join format-2 saves (older saves load at 280 ppm).
 - Session 1: initial design.
 - Session 1 (late): tectonics retuned after seeing the first globe. Continental target 1.08 → 1.4, oceanic freeboard 350 → 120 m/km, collision cap 80 → 70 km, in-plate hole healing, crustal spreading (6b), collision drag, erosion toward sea-level base level with sediment deposition on margins. Climate EBM retuned (700 SOR sweeps, ice albedo 0.62, ice-free albedo with a P₂ term, D ∝ √(24/day)/R). Render mesh changed to 4-byte encoded vertices.
 - Session 2 (research absorption): §2.6 history model locked; §3.1 pipeline and Earth-preset targets (§3.1a); planned stream-power erosion with deposition; §3.2 moisture recycling and planetary scaling notes; §3.3 hydrology targets; §3.4 four-axis biome classification; §3.7 farming-gate details; §3.8 NameRef and rule-draw determinism; §3.9 acquisition records and the session 6 audit; §4 the decision contract named; §8 `WorldEvent.causes` and `tier`; §10 diagnostics and stress worlds; §11 what was adopted, simplified and deferred, and why.

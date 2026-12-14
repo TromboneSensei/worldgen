@@ -43,6 +43,12 @@ export interface FrameStats {
   landFraction: number;
   plates: number;
   meanTempC: number;
+  /** Atmospheric CO₂ (ppm). */
+  co2: number;
+  /** Share of land under ice (0–1). */
+  landIce: number;
+  /** Inside a glaciation (ice age). */
+  glaciated: boolean;
   fingerprint: string;
   tickMs: number; // mean wall time per tick over the last second (driver measurement)
   yearsPerSecond: number; // achieved rate

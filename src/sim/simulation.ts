@@ -1,6 +1,7 @@
 // The simulation scheduler (DESIGN.md §3.0). Advances a World through whole ticks.
 // This module never reads a clock: the driver decides when to call it.
 
+import { orbitalForcing, stepCarbon } from './carbon.ts';
 import { dexp } from './dmath.ts';
 import { fingerprint } from './fingerprint.ts';
 import type { ClimateHydroInput, ClimateHydroOutput, JobExecutor } from './jobs.ts';
@@ -94,6 +95,8 @@ export class Simulation {
     // appear; keyed to the tick count, so the schedule is part of the deterministic state.
     const geo = era(w) === 'formation' || era(w) === 'geologic';
     if (!geo || w.geoTicks % CLIMATE_EVERY === 0 || w.oceansExist !== oceansWere) {
+      stepCarbon(w);
+      glaciationEvents(w);
       this.pending = this.exec.submit(climateInput(w));
       w.climatePending = true;
     }
@@ -141,6 +144,36 @@ export class Simulation {
   }
 }
 
+/** Years between climate solves now (the orbital filter's sampling step). */
+export function climateStepYears(w: World): number {
+  const e = era(w);
+  return e === 'formation' || e === 'geologic' ? geoDt(w) * CLIMATE_EVERY : geoDt(w);
+}
+
+/** Land ice share of land that starts (5 %, an Antarctica-sized sheet on an Earth) and ends (2.5 %) a glaciation in the event log. */
+export const GLACIATION_ON = 0.05;
+export const GLACIATION_OFF = 0.025;
+
+function glaciationEvents(w: World): void {
+  if (!w.oceansExist) return;
+  const g = w.grid;
+  let land = 0, ice = 0;
+  for (let c = 0; c < g.N; c++) {
+    if (w.f.elev[c] < w.seaLevel) continue;
+    land += g.area[c];
+    if (w.f.ice[c] > 0.5) ice += g.area[c];
+  }
+  const share = land > 0 ? ice / land : 0;
+  const data = { iceShare: Math.round(share * 1000) / 1000, co2: Math.round(w.co2), seaLevel: Math.round(w.seaLevel) };
+  if (!w.glaciated && share > GLACIATION_ON) {
+    w.glaciated = true;
+    addEvent(w, 'glaciation_began', data);
+  } else if (w.glaciated && share < GLACIATION_OFF) {
+    w.glaciated = false;
+    addEvent(w, 'glaciation_ended', data);
+  }
+}
+
 export function climateInput(w: World): ClimateHydroInput {
   return {
     kind: 'climateHydro',
@@ -159,8 +192,8 @@ export function climateInput(w: World): ClimateHydroInput {
       radiusEarth: w.params.radiusEarth,
       gravity: w.params.gravity,
       oceanFraction: w.params.oceanFraction,
-      co2: 280,
-      forcing: 0,
+      co2: w.co2,
+      forcing: orbitalForcing(w.t, w.params.moons, climateStepYears(w)),
       aerosolC: 0,
     },
   };

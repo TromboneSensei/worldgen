@@ -88,6 +88,14 @@ export function buildFrame(w: World, perf: { tickMs: number; yearsPerSecond: num
     }
   }
 
+  let landA = 0, iceA = 0;
+  if (w.oceansExist) {
+    for (let c = 0; c < N; c++) {
+      if (f.elev[c] < w.seaLevel) continue;
+      landA += w.grid.area[c];
+      if (f.ice[c] > 0.5) iceA += w.grid.area[c];
+    }
+  }
   const stats: FrameStats = {
     year: w.t,
     ticks: w.geoTicks,
@@ -100,6 +108,9 @@ export function buildFrame(w: World, perf: { tickMs: number; yearsPerSecond: num
     landFraction: w.landFraction,
     plates: alive,
     meanTempC: tSum / aSum,
+    co2: w.co2,
+    landIce: landA > 0 ? iceA / landA : 0,
+    glaciated: w.glaciated,
     fingerprint: fingerprint(w),
     tickMs: perf.tickMs,
     yearsPerSecond: perf.yearsPerSecond,

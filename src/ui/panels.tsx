@@ -166,6 +166,7 @@ function WorldPanel() {
         </button>
       </div>
       {codeErr && <div class="err">{codeErr}</div>}
+      <PlanetNow />
       {info && (
         <>
           <div class="section-title">Current world</div>
@@ -302,6 +303,25 @@ function windText(e: number, n: number): string {
   const ang = (Math.atan2(-e, -n) * 180) / Math.PI;
   const i = Math.round(((ang + 360) % 360) / 45) % 8;
   return `${dirs[i]} ${sp.toFixed(1)} m/s`;
+}
+
+/** The planet's state now: climate, sea and ice (the readout ice ages and greenhouse spells show in). */
+function PlanetNow() {
+  const f = S.frameStats.value;
+  if (!f) return null;
+  return (
+    <>
+      <div class="section-title">Planet now</div>
+      <dl class="kv" aria-label="Planet now">
+        <dt>Era</dt><dd>{titleCase(f.era)}</dd>
+        <dt>Mean temperature</dt><dd>{f.meanTempC.toFixed(1)} °C</dd>
+        {f.oceansExist && <><dt>Sea level</dt><dd>{Math.round(f.seaLevel).toLocaleString('en-US')} m</dd></>}
+        <dt>Land</dt><dd>{(f.landFraction * 100).toFixed(0)} % of the surface</dd>
+        {f.oceansExist && <><dt>CO₂</dt><dd>{Math.round(f.co2).toLocaleString('en-US')} ppm</dd></>}
+        {f.oceansExist && <><dt>Land ice</dt><dd>{(f.landIce * 100).toFixed(1)} %{f.glaciated ? ' · ice age' : ''}</dd></>}
+      </dl>
+    </>
+  );
 }
 
 // ---------------------------------------------------------------- Detail and performance

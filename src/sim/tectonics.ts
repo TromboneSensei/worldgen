@@ -3,6 +3,7 @@
 // so no numerical diffusion accumulates. Each tick: rotate, forward-splat,
 // resolve convergence (subduction / collision), fill gaps (ridges), hotspots, age.
 
+import { landIceVolume } from './carbon.ts';
 import { DEG, clamp, dcos, dexp, dsin, dsqrt } from './dmath.ts';
 import { locate } from './grid.ts';
 import { MinHeap } from './heap.ts';
@@ -1346,7 +1347,8 @@ export function solveSeaLevel(w: World): void {
   const N = g.N;
   const e = w.f.elev;
   const A = g.area;
-  const W = w.waterInventory;
+  // water locked in land ice is out of the sea (§3.3)
+  const W = Math.max(0, w.waterInventory - landIceVolume(w));
   const idx = sortedByElevation(e, N);
   // vol(L) for L between e[idx[i]] and e[idx[i+1]] = L*Acum - AEcum over the i+1 lowest cells
   let Acum = 0;

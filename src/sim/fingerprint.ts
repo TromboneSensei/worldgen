@@ -87,6 +87,7 @@ export function fingerprint(w: World): string {
   h.array(w.f.plate);
   h.array(w.f.elev);
   h.f64(w.seaLevel);
+  h.f64(w.co2);
   // 4-6. populations, polities and tech sets join here from sessions 4-6.
   return h.digest();
 }

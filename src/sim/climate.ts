@@ -165,7 +165,9 @@ export function energyBalance(p: ClimateParams): BandClimate {
     Qmax[b] = mx;
     Qmin[b] = mn;
   }
-  const A = 203.3 - 20 * log2Approx(p.co2 / 280);
+  // CO₂ forcing 5.35·ln(C/C₀) W/m² (Myhre et al. 1998): 1.8 °C per doubling before the ice-albedo
+  // feedback (the first build's 20·log2 gave ~10 °C, unnoticed while CO₂ was fixed at 280)
+  const A = 203.3 - 5.35 * (p.co2 > 0 ? dlog(p.co2 / 280) : 0);
   const B = 2.09;
   // Meridional heat diffusion: weaker on fast rotators' opposite (slow rotators mix
   // more), weaker on big planets. Tuned so Earth gives ~16 C mean, ~29 C equator, ~-9 C at 85 deg.
@@ -213,11 +215,6 @@ export function energyBalance(p: ClimateParams): BandClimate {
     for (let m = 0; m < 12; m++) Q12[b * 12 + m] = dailyInsolation(S, phi, eps * dsin((2 * PI * (m + 0.5)) / 12));
   }
   return { T, amp, Qmean, Q12 };
-}
-
-function log2Approx(x: number): number {
-  // log2 via the deterministic natural log
-  return x > 0 ? dlog(x) / 0.6931471805599453 : 0;
 }
 
 function bandValue(arr: Float64Array, latRad: number): number {

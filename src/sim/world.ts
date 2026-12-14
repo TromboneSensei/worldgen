@@ -90,6 +90,10 @@ export interface World {
   contTarget: number; // sr
   contArea: number; // sr
   landFraction: number;
+  /** Atmospheric CO₂ (ppm), from the carbon cycle (carbon.ts). */
+  co2: number;
+  /** Inside a glaciation (land ice above 3 % of land; ends below 1 %), for the event log. */
+  glaciated: boolean;
   climatePending: boolean;
   reached: Record<string, number>; // first-time milestones (key -> year)
   f: Fields;
@@ -340,6 +344,8 @@ export function createWorld(settings: WorldSettings): World {
     contTarget,
     contArea: 0,
     landFraction: 1,
+    co2: 280,
+    glaciated: false,
     climatePending: false,
     reached: {},
     f,
