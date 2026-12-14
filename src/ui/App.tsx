@@ -1,0 +1,814 @@
+// The responsive shell (DESIGN.md §6): docks on desktop, bottom sheets and pages on phones.
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { controller } from '../app/controller.ts';
+import { formatElev } from '../app/format.ts';
+import {
+  clampDock, findPanel, hidePanel, movePanel, saveLayoutDebounced, setCollapsed, togglePanel, type DockId, type Layout, type PanelId,
+} from '../app/layout.ts';
+import * as S from '../app/store.ts';
+import { BIOME_NAMES } from '../sim/climate.ts';
+import { SPEED_LABELS, SPEEDS } from '../worker/protocol.ts';
+import {
+  IconBack, IconChevron, IconClose, IconCopy, IconFaster, IconGlobe, IconGrip, IconHelp, IconMore, IconPause, IconPlay, IconSlower, IconSpark, IconStep,
+} from './icons.tsx';
+import { MODES, PANELS, PanelBody, newRandomWorld } from './panels.tsx';
+
+const TOP_H = { regular: 48, compact: 44 };
+const TIME_H = { regular: 52, compact: 48 };
+const NAV_H = 60;
+const SNAPS = [0.3, 0.6, 0.94];
+
+function setLayout(l: Layout): void {
+  S.layout.value = l;
+  saveLayoutDebounced(l);
+}
+
+/** Shows a panel (desktop: in its dock; compact: as a sheet or page). */
+export function openPanel(id: PanelId, snap = 1): void {
+  if (S.uiMode.value === 'compact') {
+    if (PANELS[id].page) openPage(id);
+    else openSheet(id, snap);
+    return;
+  }
+  const at = findPanel(S.layout.value, id);
+  if (!at) setLayout(movePanel(S.layout.value, id, PANELS[id].home, 0));
+  else if (S.layout.value.docks[at.dock].panels[at.index].collapsed) setLayout(setCollapsed(S.layout.value, id, false));
+}
+
+function togglePanelUi(id: PanelId): void {
+  if (S.uiMode.value === 'compact') {
+    if (S.sheet.value?.panel === id || S.page.value === id) closeOverlays();
+    else openPanel(id);
+    return;
+  }
+  setLayout(togglePanel(S.layout.value, id, PANELS[id].home));
+}
+
+// ---- history entries so the Android back gesture closes sheets and pages
+function pushOverlayState(): void {
+  if (history.state?.wg !== 'overlay') history.pushState({ wg: 'overlay' }, '', location.href);
+}
+function openSheet(id: PanelId, snap = 1): void {
+  pushOverlayState();
+  S.page.value = null;
+  S.sheet.value = { panel: id, snap };
+}
+function openPage(id: PanelId): void {
+  pushOverlayState();
+  S.sheet.value = null;
+  S.page.value = id;
+}
+export function closeOverlays(): void {
+  const had = S.sheet.value || S.page.value || S.helpOpen.value;
+  S.sheet.value = null;
+  S.page.value = null;
+  S.helpOpen.value = false;
+  if (had && history.state?.wg === 'overlay') history.back();
+}
+
+// ------------------------------------------------------------------ App
+export function App() {
+  const shellRef = useRef<HTMLDivElement>(null);
+  useResponsive();
+  useKeyboard();
+  useGlobeInput();
+  useInsets(shellRef);
+  useEffect(() => {
+    const onPop = () => {
+      S.sheet.value = null;
+      S.page.value = null;
+      S.helpOpen.value = false;
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  const compact = S.uiMode.value === 'compact';
+  const l = S.layout.value;
+  const vars: Record<string, string> = compact
+    ? {}
+    : {
+        '--left': l.docks.left.panels.length ? `${l.docks.left.size}px` : '0px',
+        '--right': l.docks.right.panels.length ? `${l.docks.right.size}px` : '0px',
+        '--bottom': l.docks.bottom.panels.length ? `${l.docks.bottom.size}px` : '0px',
+      };
+  return (
+    <>
+      <div ref={shellRef} class={`shell ${compact ? 'compact' : 'regular'}`} style={vars}>
+        <TopBar compact={compact} />
+        {!compact && (['left', 'right', 'bottom'] as DockId[]).map((d) => <Dock id={d} key={d} shell={shellRef} />)}
+        <div class="center" />
+        <TimeBar compact={compact} />
+        {compact && <NavBar />}
+      </div>
+      <DragLayer />
+      <Tooltip />
+      {compact && S.sheet.value && <Sheet key={S.sheet.value.panel} />}
+      {S.page.value && <Page id={S.page.value} />}
+      {S.helpOpen.value && <Help />}
+      <Toasts />
+      {S.errorText.value && (
+        <div class="error-banner" role="alert">
+          <div class="row" style={{ alignItems: 'flex-start' }}>
+            <div class="grow">{S.errorText.value}</div>
+            <button class="btn small icon" aria-label="Dismiss" onClick={() => (S.errorText.value = null)}><IconClose size={14} /></button>
+          </div>
+        </div>
+      )}
+      {!S.frameStats.value && <div class="boot">Measuring this device and forming a planet…</div>}
+    </>
+  );
+}
+
+function useResponsive(): void {
+  useEffect(() => {
+    const update = () => {
+      S.uiMode.value = window.innerWidth >= 760 && window.innerHeight >= 520 ? 'regular' : 'compact';
+      if (S.uiMode.value === 'regular') {
+        S.sheet.value = null;
+        if (S.page.value) S.page.value = null;
+      }
+    };
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
+}
+
+/** Keeps the globe centred in the area the panels leave free. */
+function useInsets(shell: { current: HTMLDivElement | null }): void {
+  const compact = S.uiMode.value === 'compact';
+  const l = S.layout.value;
+  const sh = S.sheet.value;
+  useEffect(() => {
+    const apply = () => {
+      const g = controller.globe;
+      if (!g) return;
+      if (compact) {
+        const sheetPx = sh ? Math.min(SNAPS[sh.snap], 0.6) * window.innerHeight : 0;
+        g.cam.setInsets(0, 0, TOP_H.compact, Math.max(TIME_H.compact + NAV_H, sheetPx));
+      } else {
+        const left = l.docks.left.panels.length ? l.docks.left.size : 0;
+        const right = l.docks.right.panels.length ? l.docks.right.size : 0;
+        const bottom = (l.docks.bottom.panels.length ? l.docks.bottom.size : 0) + TIME_H.regular;
+        g.cam.setInsets(left, right, TOP_H.regular, bottom);
+      }
+      g.kick();
+    };
+    apply();
+    const id = setInterval(() => controller.globe && (apply(), clearInterval(id)), 200);
+    return () => clearInterval(id);
+  }, [compact, l, sh?.snap, sh?.panel, shell]);
+}
+
+// ------------------------------------------------------------------ top bar
+function TopBar({ compact }: { compact: boolean }) {
+  const info = S.worldInfo.value;
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    const code = controller.shareCode();
+    const url = `${location.origin}${location.pathname}#${code}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      S.toast(`World code: ${code}`);
+    }
+  };
+  const order: PanelId[] = ['world', 'layers', 'inspector', 'events', 'tech', 'saves', 'detail'];
+  return (
+    <header class="topbar">
+      <div class="brand"><IconGlobe size={20} />{!compact && 'Worldgen'}</div>
+      {info && (
+        <div class="planet-name">
+          <b>{info.name}</b>
+        </div>
+      )}
+      {info && (
+        <button class="code-chip" onClick={copy} title="Copy a link to this world" aria-label={`World code ${info.seedCode}. Copy link`}>
+          <IconCopy size={13} /> {copied ? 'Link copied' : compact ? info.seedCode.slice(0, 8) : info.seedCode}
+        </button>
+      )}
+      <div class="spacer" />
+      {!compact && (
+        <nav class="toolbar" aria-label="Panels">
+          {order.map((id) => {
+            const P = PANELS[id];
+            const at = findPanel(S.layout.value, id);
+            const on = !!at && !S.layout.value.docks[at.dock].panels[at.index].collapsed;
+            return (
+              <button class={`btn ghost icon ${on ? 'on' : ''}`} aria-pressed={on} title={`${P.title} (${P.key})`} aria-label={P.title} onClick={() => togglePanelUi(id)}>
+                <P.icon />
+              </button>
+            );
+          })}
+        </nav>
+      )}
+      <button class="btn ghost icon" title="Shortcuts and help (?)" aria-label="Help" onClick={() => (S.helpOpen.value = true)}>
+        <IconHelp />
+      </button>
+      <button class="btn primary" title="New random world (N)" onClick={() => newRandomWorld()}>
+        <IconSpark />
+        {!compact && 'New World'}
+      </button>
+    </header>
+  );
+}
+
+// ------------------------------------------------------------------ time bar
+function TimeBar({ compact }: { compact: boolean }) {
+  const p = S.progress.value;
+  const playing = S.playing.value;
+  return (
+    <footer class="timebar" aria-label="Time controls">
+      {p && (
+        <>
+          <div class="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p.fraction * 100)}>
+            <i style={{ transform: `scaleX(${p.fraction})` }} />
+          </div>
+          <div class="busy-label">{p.label} · {Math.round(p.fraction * 100)}%</div>
+        </>
+      )}
+      <button class="btn icon primary" aria-label={playing ? 'Pause' : 'Play'} title={playing ? 'Pause (Space)' : 'Play (Space)'} onClick={() => controller.togglePlay()}>
+        {playing ? <IconPause /> : <IconPlay />}
+      </button>
+      <button class="btn icon ghost" aria-label="Step one tick" title="Step (.)" onClick={() => controller.step()}>
+        <IconStep />
+      </button>
+      <button class="btn icon ghost" aria-label="Slower" title="Slower (−)" disabled={S.speedIndex.value === 0} onClick={() => controller.setSpeed(S.speedIndex.value - 1)}>
+        <IconSlower />
+      </button>
+      <span class="speed-label" aria-live="polite" title="Simulation speed">{SPEED_LABELS[S.speedIndex.value]}</span>
+      <button class="btn icon ghost" aria-label="Faster" title="Faster (+)" disabled={S.speedIndex.value === SPEEDS.length - 1} onClick={() => controller.setSpeed(S.speedIndex.value + 1)}>
+        <IconFaster />
+      </button>
+      <span class="year" aria-label="Planet age">{S.yearText}</span>
+      <span class="era grow">{S.eraText}</span>
+      {!compact && <span class="rate" title="Achieved simulation speed">{S.rateText}</span>}
+    </footer>
+  );
+}
+
+// ------------------------------------------------------------------ docks
+interface DragState {
+  id: PanelId;
+  x: number;
+  y: number;
+  target: { dock: DockId; index: number } | null;
+}
+let dragState: DragState | null = null;
+let setDragUi: ((d: DragState | null) => void) | null = null;
+
+function zones(): Record<DockId, DOMRect> {
+  const W = window.innerWidth, H = window.innerHeight;
+  const l = S.layout.value;
+  const top = TOP_H.regular, bottomEdge = H - TIME_H.regular;
+  const lw = l.docks.left.panels.length ? l.docks.left.size : 220;
+  const rw = l.docks.right.panels.length ? l.docks.right.size : 220;
+  const bh = l.docks.bottom.panels.length ? l.docks.bottom.size : 170;
+  const lx = l.docks.left.panels.length ? l.docks.left.size : 0;
+  const rx = l.docks.right.panels.length ? l.docks.right.size : 0;
+  return {
+    left: new DOMRect(0, top, lw, bottomEdge - top),
+    right: new DOMRect(W - rw, top, rw, bottomEdge - top),
+    bottom: new DOMRect(lx, bottomEdge - bh, W - lx - rx, bh),
+  };
+}
+
+function dropTarget(x: number, y: number): { dock: DockId; index: number } | null {
+  const z = zones();
+  for (const dock of ['bottom', 'left', 'right'] as DockId[]) {
+    const r = z[dock];
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+      const els = Array.from(document.querySelectorAll<HTMLElement>(`.dock.${dock} [data-panel]`));
+      let index = els.length;
+      for (let i = 0; i < els.length; i++) {
+        const b = els[i].getBoundingClientRect();
+        const mid = dock === 'bottom' ? b.left + b.width / 2 : b.top + b.height / 2;
+        if ((dock === 'bottom' ? x : y) < mid) {
+          index = i;
+          break;
+        }
+      }
+      return { dock, index };
+    }
+  }
+  return null;
+}
+
+function startPanelDrag(id: PanelId, e: PointerEvent): void {
+  e.preventDefault();
+  const el = e.currentTarget as HTMLElement;
+  el.setPointerCapture(e.pointerId);
+  const sx = e.clientX, sy = e.clientY;
+  let started = false;
+  const move = (ev: PointerEvent) => {
+    if (!started && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
+    started = true;
+    dragState = { id, x: ev.clientX, y: ev.clientY, target: dropTarget(ev.clientX, ev.clientY) };
+    setDragUi?.({ ...dragState });
+  };
+  const up = () => {
+    el.removeEventListener('pointermove', move);
+    el.removeEventListener('pointerup', up);
+    el.removeEventListener('pointercancel', up);
+    if (started && dragState?.target) setLayout(movePanel(S.layout.value, id, dragState.target.dock, dragState.target.index));
+    dragState = null;
+    setDragUi?.(null);
+  };
+  el.addEventListener('pointermove', move);
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
+}
+
+function DragLayer() {
+  const [d, setD] = useState<DragState | null>(null);
+  useEffect(() => {
+    setDragUi = setD;
+    return () => (setDragUi = null);
+  }, []);
+  if (!d) return null;
+  const z = zones();
+  let line: { left: number; top: number; width: number; height: number } | null = null;
+  if (d.target) {
+    const els = Array.from(document.querySelectorAll<HTMLElement>(`.dock.${d.target.dock} [data-panel]`));
+    const r = z[d.target.dock];
+    if (d.target.dock === 'bottom') {
+      const x = els[d.target.index]?.getBoundingClientRect().left ?? (els.length ? els[els.length - 1].getBoundingClientRect().right : r.left + 8);
+      line = { left: x - 3, top: r.top + 6, width: 3, height: r.height - 12 };
+    } else {
+      const y = els[d.target.index]?.getBoundingClientRect().top ?? (els.length ? els[els.length - 1].getBoundingClientRect().bottom : r.top + 8);
+      line = { left: r.left + 8, top: y - 3, width: r.width - 16, height: 3 };
+    }
+  }
+  return (
+    <>
+      {(['left', 'right', 'bottom'] as DockId[]).map((k) => {
+        const r = z[k];
+        return <div class={`drop-zone ${d.target?.dock === k ? 'hot' : ''}`} style={{ left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` }} />;
+      })}
+      {line && <div class="drop-line" style={{ left: `${line.left}px`, top: `${line.top}px`, width: `${line.width}px`, height: `${line.height}px` }} />}
+      <div class="drop-ghost" style={{ transform: `translate(${d.x + 12}px, ${d.y + 8}px)` }}>{PANELS[d.id].title}</div>
+    </>
+  );
+}
+
+function Dock({ id, shell }: { id: DockId; shell: { current: HTMLDivElement | null } }) {
+  const dock = S.layout.value.docks[id];
+  const dragging = dragState?.id;
+  if (dock.panels.length === 0) return <div class={`dock ${id} empty`} />;
+  const startResize = (e: PointerEvent) => {
+    e.preventDefault();
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    el.classList.add('active');
+    let size = dock.size;
+    let raf = 0;
+    const move = (ev: PointerEvent) => {
+      const vp = id === 'bottom' ? window.innerHeight : window.innerWidth;
+      size = id === 'left' ? ev.clientX : id === 'right' ? window.innerWidth - ev.clientX : window.innerHeight - TIME_H.regular - ev.clientY;
+      size = clampDock(size, vp);
+      if (!raf)
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          shell.current?.style.setProperty(`--${id}`, `${size}px`);
+        });
+    };
+    const up = () => {
+      el.classList.remove('active');
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+      const l = S.layout.value;
+      setLayout({ ...l, docks: { ...l.docks, [id]: { ...l.docks[id], size } } });
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  };
+  return (
+    <aside class={`dock ${id}`} aria-label={`${id} dock`}>
+      <div class="dock-scroll">
+        {dock.panels.map((slot) => {
+          const P = PANELS[slot.id];
+          return (
+            <section class={`panel ${slot.collapsed ? 'collapsed' : ''} ${dragging === slot.id ? 'dragging' : ''}`} data-panel={slot.id} key={slot.id} aria-label={P.title}>
+              <div class="panel-head">
+                <span class="grip" title="Drag to move" onPointerDown={(e) => startPanelDrag(slot.id, e as unknown as PointerEvent)} aria-hidden="true">
+                  <IconGrip size={16} />
+                </span>
+                <button class="btn ghost icon small" aria-expanded={!slot.collapsed} aria-label={slot.collapsed ? `Expand ${P.title}` : `Collapse ${P.title}`} onClick={() => setLayout(setCollapsed(S.layout.value, slot.id, !slot.collapsed))}>
+                  <span class="chev" style={{ display: 'flex' }}><IconChevron size={16} /></span>
+                </button>
+                <span class="panel-title">{P.title}</span>
+                <button class="btn ghost icon small" aria-label={`Close ${P.title}`} title="Close" onClick={() => setLayout(hidePanel(S.layout.value, slot.id))}>
+                  <IconClose size={15} />
+                </button>
+              </div>
+              {!slot.collapsed && <div class="panel-body"><PanelBody id={slot.id} /></div>}
+            </section>
+          );
+        })}
+      </div>
+      <div class="splitter" role="separator" aria-orientation={id === 'bottom' ? 'horizontal' : 'vertical'} aria-label={`Resize ${id} dock`} onPointerDown={(e) => startResize(e as unknown as PointerEvent)} />
+    </aside>
+  );
+}
+
+// ------------------------------------------------------------------ compact: nav, sheet, page
+function NavBar() {
+  const cur = S.sheet.value?.panel ?? S.page.value;
+  const items: { id: PanelId | 'more'; label: string }[] = [
+    { id: 'world', label: 'World' },
+    { id: 'layers', label: 'Layers' },
+    { id: 'inspector', label: 'Inspect' },
+    { id: 'tech', label: 'Tech' },
+    { id: 'more', label: 'More' },
+  ];
+  const [more, setMore] = useState(false);
+  return (
+    <nav class="navbar" aria-label="Panels">
+      {items.map((it) => {
+        const Icon = it.id === 'more' ? IconMore : PANELS[it.id].icon;
+        const on = it.id === 'more' ? more : cur === it.id;
+        return (
+          <button
+            aria-pressed={on}
+            onClick={() => {
+              if (it.id === 'more') {
+                setMore(!more);
+                if (!more) openSheet('detail', 1);
+                return;
+              }
+              setMore(false);
+              togglePanelUi(it.id);
+            }}
+          >
+            <Icon size={22} />
+            {it.label}
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
+function Sheet() {
+  const sh = S.sheet.value as { panel: PanelId; snap: number };
+  const ref = useRef<HTMLDivElement>(null);
+  const [dragY, setDragY] = useState<number | null>(null);
+  const H = window.innerHeight;
+  const restY = (0.94 - SNAPS[sh.snap]) * H;
+  const y = dragY ?? restY;
+  const onDown = (e: PointerEvent) => {
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    const sy = e.clientY;
+    let last = { y: e.clientY, t: performance.now() };
+    let vel = 0;
+    let cur = restY;
+    const move = (ev: PointerEvent) => {
+      cur = Math.max(0, restY + ev.clientY - sy);
+      const now = performance.now();
+      vel = (ev.clientY - last.y) / Math.max(1, now - last.t);
+      last = { y: ev.clientY, t: now };
+      setDragY(cur);
+    };
+    const up = () => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+      setDragY(null);
+      const visible = 0.94 - cur / H;
+      let snap: number;
+      if (Math.abs(vel) > 0.5) snap = vel > 0 ? sh.snap - 1 : sh.snap + 1;
+      else {
+        snap = 0;
+        for (let i = 1; i < SNAPS.length; i++) if (Math.abs(SNAPS[i] - visible) < Math.abs(SNAPS[snap] - visible)) snap = i;
+        if (visible < SNAPS[0] * 0.55) snap = -1;
+      }
+      if (snap < 0) closeOverlays();
+      else S.sheet.value = { panel: sh.panel, snap: Math.min(SNAPS.length - 1, snap) };
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  };
+  const P = PANELS[sh.panel];
+  const others: PanelId[] = sh.panel === 'detail' || sh.panel === 'events' || sh.panel === 'saves' ? ['detail', 'events', 'saves'] : [];
+  return (
+    <div ref={ref} class={`sheet ${dragY !== null ? 'dragging' : ''}`} style={{ transform: `translateY(${y}px)` }} role="dialog" aria-label={P.title}>
+      <div class="sheet-handle" onPointerDown={(e) => onDown(e as unknown as PointerEvent)} aria-hidden="true" />
+      <div class="sheet-head">
+        <span class="grow">{P.title}</span>
+        {others.length > 0 && (
+          <div class="seg" style={{ fontWeight: 400 }}>
+            {others.map((o) => (
+              <button aria-pressed={o === sh.panel} onClick={() => (PANELS[o].page ? openPage(o) : (S.sheet.value = { panel: o, snap: sh.snap }))}>
+                {PANELS[o].title.split(' ')[0]}
+              </button>
+            ))}
+          </div>
+        )}
+        <button class="btn ghost icon" aria-label="Close" onClick={() => closeOverlays()}>
+          <IconClose />
+        </button>
+      </div>
+      <div class="sheet-body" style={{ height: `${SNAPS[sh.snap] * H - 70}px`, flex: 'none' }}>
+        <PanelBody id={sh.panel} />
+      </div>
+    </div>
+  );
+}
+
+function Page({ id }: { id: PanelId }) {
+  const P = PANELS[id];
+  return (
+    <div class="page" role="dialog" aria-label={P.title}>
+      <div class="page-head">
+        <button class="btn ghost icon" aria-label="Back" onClick={() => closeOverlays()}>
+          <IconBack />
+        </button>
+        <span>{P.title}</span>
+      </div>
+      <div class="page-body">
+        <PanelBody id={id} />
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ help, toasts, tooltip
+const SHORTCUTS: [string, string][] = [
+  ['Space', 'Play / pause'], ['+ / −', 'Faster / slower'], ['.', 'Step one tick'], ['N', 'New random world'],
+  ['W', 'World panel'], ['L', 'Layers panel'], ['I', 'Inspector'], ['T', 'Tech web'], ['D', 'Detail & performance'],
+  ['F', 'Focus the globe'], ['1–7', 'Map modes'], ['O', 'Drain the oceans'], ['E / Shift+E', 'More / less height'],
+  ['Arrows', 'Orbit (globe focused)'], ['PgUp / PgDn', 'Zoom'], ['?', 'This help'], ['Esc', 'Close'],
+];
+const MOUSE: [string, string][] = [
+  ['Drag', 'Orbit'], ['Wheel', 'Zoom toward the cursor'], ['Right-drag or Shift+drag', 'Tilt and turn'], ['Hover', 'Quick info'],
+  ['Click', 'Inspect'], ['Double-click', 'Fly to'],
+];
+const TOUCH: [string, string][] = [
+  ['One finger', 'Orbit'], ['Pinch', 'Zoom'], ['Two fingers up/down', 'Tilt'], ['Two-finger twist', 'Turn'], ['Tap', 'Inspect'], ['Long press', 'Full inspector'],
+];
+
+function Help() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  return (
+    <div class="help-backdrop" onClick={(e) => e.target === e.currentTarget && (S.helpOpen.value = false)}>
+      <div class="help" role="dialog" aria-modal="true" aria-label="Shortcuts and help" tabIndex={-1} ref={ref}>
+        <div class="row">
+          <h2 class="grow">Shortcuts and controls</h2>
+          <button class="btn ghost icon" aria-label="Close help" onClick={() => (S.helpOpen.value = false)}><IconClose /></button>
+        </div>
+        <h3>Keyboard</h3>
+        <div class="help-grid">{SHORTCUTS.map(([k, v]) => <div><span>{v}</span><kbd>{k}</kbd></div>)}</div>
+        <h3>Mouse</h3>
+        <div class="help-grid">{MOUSE.map(([k, v]) => <div><span>{v}</span><span class="muted">{k}</span></div>)}</div>
+        <h3>Touch</h3>
+        <div class="help-grid">{TOUCH.map(([k, v]) => <div><span>{v}</span><span class="muted">{k}</span></div>)}</div>
+        <h3>About</h3>
+        <p class="muted" style={{ margin: 0 }}>
+          Everything on the globe emerges from rules: plates drift and collide, oceans fill, winds carry rain, rivers find the sea. The same world code always
+          grows the same world. Panels can be dragged by their grip, resized from their edge and collapsed; the layout is remembered.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function Toasts() {
+  return (
+    <div class="toasts" aria-live="polite">
+      {S.toasts.value.map((t) => <div class="toast" key={t.id}>{t.text}</div>)}
+    </div>
+  );
+}
+
+function Tooltip() {
+  const h = S.hover.value;
+  const g = controller.globe;
+  if (!h || h.cell < 0 || !g?.lastFrame || S.uiMode.value === 'compact') return null;
+  const fr = g.lastFrame;
+  const o = h.cell * 4;
+  const elev = fr.texA[o];
+  const above = elev - fr.stats.seaLevel;
+  const water = fr.stats.oceansExist && above < 0;
+  const biome = BIOME_NAMES[fr.texC[o]] ?? '';
+  const x = Math.min(h.x + 16, window.innerWidth - 220);
+  const y = Math.min(h.y + 16, window.innerHeight - 90);
+  return (
+    <div class="tooltip" style={{ transform: `translate(${x}px, ${y}px)` }} role="tooltip">
+      <b>{biome}</b>
+      <div class="muted">
+        {water ? `${formatElev(-above)} deep` : `${formatElev(above)} high`} · {fr.texA[o + 1].toFixed(0)} °C · {Math.round(fr.texA[o + 2])} mm
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ keyboard
+function useKeyboard(): void {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) {
+        if (e.key === 'Escape') t.blur();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const g = controller.globe;
+      const k = e.key;
+      let handled = true;
+      if (k === ' ') controller.togglePlay();
+      else if (k === '+' || k === '=') controller.setSpeed(S.speedIndex.value + 1);
+      else if (k === '-' || k === '_') controller.setSpeed(S.speedIndex.value - 1);
+      else if (k === '.') controller.step();
+      else if (k === 'n' || k === 'N') newRandomWorld();
+      else if (k === 'w' || k === 'W') togglePanelUi('world');
+      else if (k === 'l' || k === 'L') togglePanelUi('layers');
+      else if (k === 'i' || k === 'I') togglePanelUi('inspector');
+      else if (k === 't' || k === 'T') togglePanelUi('tech');
+      else if (k === 'd' || k === 'D') togglePanelUi('detail');
+      else if (k === 'v' || k === 'V') togglePanelUi('events');
+      else if (k === 'f' || k === 'F') document.getElementById('globe')?.focus();
+      else if (k === 'o' || k === 'O') S.oceansShown.value = !S.oceansShown.value;
+      else if (k === 'e') S.exaggeration.value = Math.min(50, S.exaggeration.value + (S.exaggeration.value < 10 ? 1 : 5));
+      else if (k === 'E') S.exaggeration.value = Math.max(1, S.exaggeration.value - (S.exaggeration.value <= 10 ? 1 : 5));
+      else if (k === '?') S.helpOpen.value = !S.helpOpen.value;
+      else if (k === 'Escape') {
+        if (S.helpOpen.value) S.helpOpen.value = false;
+        else closeOverlays();
+      } else if (k >= '1' && k <= '9' && MODES[Number(k) - 1]) S.mode.value = MODES[Number(k) - 1].id;
+      else if (g && document.activeElement === document.getElementById('globe') && k.startsWith('Arrow')) {
+        const a = 0.08;
+        g.holdSpin();
+        g.cam.orbitBy(k === 'ArrowLeft' ? -a : k === 'ArrowRight' ? a : 0, k === 'ArrowUp' ? a : k === 'ArrowDown' ? -a : 0);
+      } else if (g && (k === 'PageUp' || k === 'PageDown')) g.cam.zoom(k === 'PageUp' ? 0.8 : 1.25);
+      else handled = false;
+      if (handled) {
+        e.preventDefault();
+        controller.globe?.kick();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+}
+
+// ------------------------------------------------------------------ globe pointer input
+function useGlobeInput(): void {
+  useEffect(() => {
+    const canvas = document.getElementById('globe') as HTMLCanvasElement;
+    const pointers = new Map<number, { x: number; y: number; sx: number; sy: number; t: number }>();
+    let mode: 'none' | 'orbit' | 'tilt' | 'multi' = 'none';
+    let lastMove = 0;
+    let downAt = 0;
+    let moved = 0;
+    let longTimer: ReturnType<typeof setTimeout> | null = null;
+    let longFired = false;
+    let pinch: { d: number; a: number; cx: number; cy: number } | null = null;
+    let hoverRaf = 0;
+    let hoverPos: { x: number; y: number } | null = null;
+
+    const g = () => controller.globe;
+    const inspectAt = (x: number, y: number, full: boolean) => {
+      const p = g()?.pick(x, y);
+      if (!p) return;
+      controller.inspect(p.cell);
+      if (S.uiMode.value === 'compact') openPanel('inspector', full ? 1 : 0);
+      else openPanel('inspector');
+    };
+    const multiState = () => {
+      const pts = Array.from(pointers.values());
+      const dx = pts[1].x - pts[0].x, dy = pts[1].y - pts[0].y;
+      return { d: Math.hypot(dx, dy), a: Math.atan2(dy, dx), cx: (pts[0].x + pts[1].x) / 2, cy: (pts[0].y + pts[1].y) / 2 };
+    };
+    const down = (e: PointerEvent) => {
+      if (!g()) return;
+      canvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now() });
+      g().holdSpin(8000);
+      S.hover.value = null;
+      if (pointers.size === 1) {
+        downAt = performance.now();
+        moved = 0;
+        longFired = false;
+        mode = e.button === 2 || e.shiftKey ? 'tilt' : 'orbit';
+        if (mode === 'orbit') g().cam.startDrag();
+        canvas.classList.add('dragging');
+        if (e.pointerType !== 'mouse') {
+          longTimer = setTimeout(() => {
+            if (moved < 8 && pointers.size === 1) {
+              longFired = true;
+              const p = pointers.values().next().value as { x: number; y: number };
+              inspectAt(p.x, p.y, true);
+            }
+          }, 450);
+        }
+      } else if (pointers.size === 2) {
+        mode = 'multi';
+        g().cam.endDrag(1000);
+        pinch = multiState();
+        if (longTimer) clearTimeout(longTimer);
+      }
+    };
+    const move = (e: PointerEvent) => {
+      const p = pointers.get(e.pointerId);
+      const cam = g()?.cam;
+      if (!p || !cam) {
+        if (e.pointerType === 'mouse' && pointers.size === 0) {
+          hoverPos = { x: e.clientX, y: e.clientY };
+          if (!hoverRaf)
+            hoverRaf = requestAnimationFrame(() => {
+              hoverRaf = 0;
+              if (!hoverPos || !g()) return;
+              const pk = g().pick(hoverPos.x, hoverPos.y);
+              S.hover.value = pk ? { x: hoverPos.x, y: hoverPos.y, cell: pk.cell } : null;
+            });
+        }
+        return;
+      }
+      const dx = e.clientX - p.x, dy = e.clientY - p.y;
+      p.x = e.clientX;
+      p.y = e.clientY;
+      moved = Math.max(moved, Math.hypot(e.clientX - p.sx, e.clientY - p.sy));
+      const now = performance.now();
+      const dt = now - lastMove;
+      lastMove = now;
+      if (mode === 'orbit') cam.drag(dx, dy, dt);
+      else if (mode === 'tilt') {
+        cam.turn(-dx * 0.006);
+        cam.tiltBy(dy * 0.006);
+      } else if (mode === 'multi' && pointers.size >= 2 && pinch) {
+        const m = multiState();
+        if (m.d > 10 && pinch.d > 10) cam.zoom(pinch.d / m.d);
+        let da = m.a - pinch.a;
+        da = Math.atan2(Math.sin(da), Math.cos(da));
+        cam.turn(-da);
+        cam.tiltBy((m.cy - pinch.cy) * 0.005);
+        pinch = m;
+      }
+      g().kick();
+    };
+    const up = (e: PointerEvent) => {
+      const p = pointers.get(e.pointerId);
+      pointers.delete(e.pointerId);
+      if (longTimer) clearTimeout(longTimer);
+      const cam = g()?.cam;
+      if (!cam) return;
+      if (pointers.size === 0) {
+        canvas.classList.remove('dragging');
+        cam.endDrag(performance.now() - lastMove);
+        const quick = performance.now() - downAt < 450;
+        if (p && mode !== 'multi' && moved < 6 && quick && !longFired && e.type === 'pointerup' && (e.button === 0 || e.pointerType !== 'mouse')) inspectAt(e.clientX, e.clientY, false);
+        mode = 'none';
+        pinch = null;
+      } else if (pointers.size === 1) {
+        mode = 'orbit';
+        cam.startDrag();
+        pinch = null;
+      }
+    };
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const gl = g();
+      if (!gl) return;
+      gl.holdSpin(8000);
+      const delta = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY;
+      const f = Math.exp(Math.max(-0.5, Math.min(0.5, delta * 0.0015)));
+      const pk = f < 1 ? gl.pick(e.clientX, e.clientY) : null;
+      gl.cam.zoom(f, pk?.world);
+      gl.kick();
+    };
+    const dbl = (e: MouseEvent) => {
+      const gl = g();
+      const pk = gl?.pick(e.clientX, e.clientY);
+      if (!gl || !pk) return;
+      gl.holdSpin(20000);
+      gl.cam.flyTo(pk.world, Math.max(0.15, gl.cam.target.alt * 0.5));
+    };
+    const leave = () => (S.hover.value = null);
+    const ctx = (e: Event) => e.preventDefault();
+    canvas.addEventListener('pointerdown', down);
+    canvas.addEventListener('pointermove', move);
+    canvas.addEventListener('pointerup', up);
+    canvas.addEventListener('pointercancel', up);
+    canvas.addEventListener('pointerleave', leave);
+    canvas.addEventListener('wheel', wheel, { passive: false });
+    canvas.addEventListener('dblclick', dbl);
+    canvas.addEventListener('contextmenu', ctx);
+    return () => {
+      canvas.removeEventListener('pointerdown', down);
+      canvas.removeEventListener('pointermove', move);
+      canvas.removeEventListener('pointerup', up);
+      canvas.removeEventListener('pointercancel', up);
+      canvas.removeEventListener('pointerleave', leave);
+      canvas.removeEventListener('wheel', wheel);
+      canvas.removeEventListener('dblclick', dbl);
+      canvas.removeEventListener('contextmenu', ctx);
+    };
+  }, []);
+}

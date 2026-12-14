@@ -1,0 +1,364 @@
+// Wires the workers, the globe and the signals together. The only module that talks to
+// the simulation worker.
+import { effect } from '@preact/signals';
+import { SIZE_FREQ, parseWorldCode, worldCode, type WorldSettings } from '../sim/settings.ts';
+import { FORMAT_VERSION } from '../sim/serialize.ts';
+import { Globe } from '../render/globe.ts';
+import type { FramePayload, FromSim, MeshRequest, MeshResult, ToSim } from '../worker/protocol.ts';
+import { SPEEDS } from '../worker/protocol.ts';
+import * as S from './store.ts';
+import { effectiveConfig, type Overrides } from './tiers.ts';
+import { probeDevice } from './probe.ts';
+import { getPref, newWorldId, saveWorld, setPref, loadSnapshot, type WorldRecord } from './storage.ts';
+import { MAJOR_EVENTS } from '../sim/events.ts';
+import { TemplateNarrator } from './interfaces.ts';
+
+export class Controller {
+  globe!: Globe;
+  private sim!: Worker;
+  private helpers: Worker[] = [];
+  private meshWorker!: Worker;
+  private meshCache = new Map<string, Promise<MeshResult>>();
+  private meshKey = '';
+  private reqId = 1;
+  private waiting = new Map<number, (msg: FromSim) => void>();
+  private lastFrameAt = 0;
+  private statusAt = 0;
+  private statusClock = 0;
+  private narrator = new TemplateNarrator();
+  private currentWorldId: string | null = null;
+  private currentCreatedAt: number | undefined;
+  private t0 = performance.now();
+  private firstFrameDone = false;
+  private cpuScore = 1;
+  private cpuMs = 0;
+
+  async boot(canvas: HTMLCanvasElement): Promise<void> {
+    S.reducedMotion.value = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    this.sim = new Worker(new URL('../worker/sim.worker.ts', import.meta.url), { type: 'module', name: 'sim' });
+    this.sim.onmessage = (e: MessageEvent<FromSim>) => this.onSim(e.data);
+    this.sim.onerror = (e) => (S.errorText.value = `Simulation worker failed: ${e.message}`);
+    this.meshWorker = new Worker(new URL('../worker/mesh.worker.ts', import.meta.url), { type: 'module', name: 'mesh' });
+
+    // CPU benchmark runs in the sim worker while the GPU benchmark runs here.
+    const bench = new Promise<{ cpuScore: number; ms: number }>((r) => (this.benchResolve = r));
+    this.post({ type: 'bench' });
+    const ov = (await getPref<Overrides>('overrides')) ?? {};
+    S.overrides.value = ov;
+    const b = await bench;
+    this.cpuScore = b.cpuScore;
+    this.cpuMs = b.ms;
+    const p = probeDevice(this.cpuScore);
+    S.probe.value = { ...p, cpuMs: this.cpuMs };
+    S.bootMs.value = { ...S.bootMs.value, probe: performance.now() - this.t0 };
+    const cfg = effectiveConfig(p, ov);
+    S.tier.value = cfg;
+
+    this.startHelpers(cfg.helpers);
+    this.globe = new Globe(canvas, { maxDpr: cfg.maxDpr, antialias: cfg.maxDpr < 1.6 });
+    this.globe.reducedMotion = S.reducedMotion.value;
+    this.globe.cam.reducedMotion = S.reducedMotion.value;
+    this.globe.setDetail(cfg.detail);
+    this.globe.onStats = (s) => (S.globeStats.value = s);
+    this.globe.onBeforeRender = () => this.tickDisplayYear();
+    await this.globe.start();
+
+    effect(() => this.globe.setMode(S.mode.value));
+    effect(() => this.globe.setExaggeration(S.exaggeration.value));
+    effect(() => this.globe.setOceansShown(S.oceansShown.value));
+    effect(() => this.globe.setRiversVisible(S.riversShown.value));
+    effect(() => {
+      this.globe.spinEnabled = S.autoSpin.value;
+    });
+
+    // world from the URL (#code) or a fresh one
+    const fromHash = this.codeFromHash();
+    const settings: WorldSettings = fromHash ?? { ...S.draft.value, size: cfg.worldSize };
+    S.draft.value = settings;
+    this.newWorld(settings);
+  }
+
+  private codeFromHash(): WorldSettings | null {
+    const h = decodeURIComponent(location.hash.replace(/^#/, ''));
+    if (!h) return null;
+    try {
+      return parseCode(h);
+    } catch {
+      S.toast('That world code in the link is not valid; starting a new world instead.');
+      return null;
+    }
+  }
+
+  private startHelpers(n: number): void {
+    for (const h of this.helpers) h.terminate();
+    this.helpers = [];
+    const ports: MessagePort[] = [];
+    for (let i = 0; i < n; i++) {
+      const w = new Worker(new URL('../worker/helper.worker.ts', import.meta.url), { type: 'module', name: `helper${i}` });
+      const ch = new MessageChannel();
+      w.postMessage({ type: 'port', port: ch.port2 }, [ch.port2]);
+      ports.push(ch.port1);
+      this.helpers.push(w);
+    }
+    this.post({ type: 'init', helpers: ports }, ports);
+  }
+
+  post(msg: ToSim, transfer: Transferable[] = []): void {
+    this.sim.postMessage(msg, transfer);
+  }
+
+  private mesh(f: number, k: number): Promise<MeshResult> {
+    const key = `${f}:${k}`;
+    let p = this.meshCache.get(key);
+    if (!p) {
+      p = new Promise<MeshResult>((resolve) => {
+        const handler = (e: MessageEvent<MeshResult>) => {
+          if (e.data.f === f && e.data.k === k) {
+            this.meshWorker.removeEventListener('message', handler);
+            resolve(e.data);
+          }
+        };
+        this.meshWorker.addEventListener('message', handler);
+        const req: MeshRequest = { type: 'mesh', f, k };
+        this.meshWorker.postMessage(req);
+      });
+      // keep only the most recent mesh: they are large and transferred
+      this.meshCache.clear();
+      this.meshCache.set(key, p);
+    }
+    return p;
+  }
+
+  private onSim(msg: FromSim): void {
+    switch (msg.type) {
+      case 'ready':
+        S.simHelpers.value = msg.helpers;
+        return;
+      case 'bench':
+        this.benchResolve?.(msg);
+        this.benchResolve = null;
+        return;
+      case 'progress':
+        S.progress.value = msg.fraction >= 1 ? null : { label: msg.label, fraction: msg.fraction };
+        return;
+      case 'world': {
+        S.worldInfo.value = msg.info;
+        S.events.value = [];
+        S.selectedCell.value = -1;
+        S.cellInfo.value = null;
+        this.globe.setWorld(msg.info);
+        const key = `${msg.info.f}:${this.renderK()}`;
+        if (key !== this.meshKey) {
+          this.meshKey = key;
+          const t = performance.now();
+          this.mesh(msg.info.f, this.renderK()).then((m) => {
+            S.meshMs.value = performance.now() - t;
+            this.globe.setMesh(m);
+            if (this.pendingFrame) {
+              this.globe.setFrame(this.pendingFrame, 0);
+              this.pendingFrame = null;
+            }
+          });
+        }
+        const code = msg.info.seedCode;
+        if (location.hash.replace(/^#/, '') !== code) history.replaceState(history.state, '', `#${code}`);
+        document.title = `${msg.info.name} · Worldgen`;
+        return;
+      }
+      case 'frame': {
+        const now = performance.now();
+        const s = msg.frame.stats;
+        S.frameStats.value = s;
+        S.simYear.value = s.year;
+        if (!S.playing.value) S.displayYear.value = s.year;
+        const speed = SPEEDS[S.speedIndex.value];
+        const interval = this.lastFrameAt > 0 ? now - this.lastFrameAt : 0;
+        const blend = S.playing.value && isFinite(speed) ? Math.min(900, Math.max(120, interval)) : 250;
+        this.lastFrameAt = now;
+        if (this.meshReady()) this.globe.setFrame(msg.frame, blend);
+        else this.pendingFrame = msg.frame;
+        if (!this.firstFrameDone && this.meshReady()) {
+          this.firstFrameDone = true;
+          requestAnimationFrame(() => requestAnimationFrame(() => (S.bootMs.value = { ...S.bootMs.value, firstFrame: performance.now() - this.t0 })));
+        }
+        if (S.selectedCell.value >= 0 && now - this.inspectAt > 400) this.inspect(S.selectedCell.value);
+        return;
+      }
+      case 'status':
+        S.playing.value = msg.playing;
+        S.achievedRate.value = msg.yearsPerSecond;
+        this.statusAt = performance.now();
+        this.statusClock = msg.clockYear;
+        if (!msg.playing) S.displayYear.value = msg.year;
+        return;
+      case 'events': {
+        S.events.value = [...S.events.value, ...msg.events];
+        const name = S.worldInfo.value?.name ?? 'the world';
+        for (const e of msg.events) {
+          if (MAJOR_EVENTS.has(e.type) && e.type !== 'world_created') {
+            this.narrator.narrateEvent(e, { worldName: name, nameOf: () => '' }).then((t) => S.toast(t, 6000));
+          }
+        }
+        return;
+      }
+      case 'saved':
+      case 'cell':
+      case 'fingerprint': {
+        const r = this.waiting.get(msg.reqId);
+        this.waiting.delete(msg.reqId);
+        if (msg.type === 'cell') S.cellInfo.value = msg.info;
+        r?.(msg);
+        return;
+      }
+      case 'error':
+        S.errorText.value = msg.message;
+        console.error(msg.message);
+        return;
+    }
+  }
+
+  private pendingFrame: FramePayload | null = null;
+  private benchResolve: ((m: { cpuScore: number; ms: number }) => void) | null = null;
+  private meshReady(): boolean {
+    return this.globe.meshKey !== '' && this.globe.meshKey === this.meshKey;
+  }
+
+  private renderK(): number {
+    return S.tier.value?.renderK ?? 3;
+  }
+
+  /** Smoothly advances the displayed year between sim status messages. */
+  private tickDisplayYear(): void {
+    if (!S.playing.value) return;
+    const speed = SPEEDS[S.speedIndex.value];
+    const rate = isFinite(speed) ? Math.min(speed, Math.max(S.achievedRate.value, speed * 0.25)) : S.achievedRate.value;
+    const est = this.statusClock + (rate * (performance.now() - this.statusAt)) / 1000;
+    const shown = Math.max(S.simYear.value, Math.min(est, S.simYear.value + 5e6));
+    if (Math.abs(shown - S.displayYear.value) > 1) S.displayYear.value = shown;
+  }
+
+  newWorld(settings: WorldSettings): void {
+    S.playing.value = false;
+    this.currentWorldId = null;
+    this.currentCreatedAt = undefined;
+    this.post({ type: 'newWorld', settings });
+    this.post({ type: 'setSpeed', yearsPerSecond: SPEEDS[S.speedIndex.value] });
+    if (!S.reducedMotion.value) this.play();
+  }
+
+  play(): void {
+    this.post({ type: 'play' });
+    S.playing.value = true;
+  }
+
+  pause(): void {
+    this.post({ type: 'pause' });
+    S.playing.value = false;
+  }
+
+  togglePlay(): void {
+    if (S.playing.value) this.pause();
+    else this.play();
+  }
+
+  step(): void {
+    this.pause();
+    this.post({ type: 'step' });
+  }
+
+  setSpeed(i: number): void {
+    S.speedIndex.value = Math.max(0, Math.min(SPEEDS.length - 1, i));
+    this.post({ type: 'setSpeed', yearsPerSecond: SPEEDS[S.speedIndex.value] });
+  }
+
+  private inspectAt = 0;
+  inspect(cell: number): void {
+    this.inspectAt = performance.now();
+    S.selectedCell.value = cell;
+    this.post({ type: 'inspect', reqId: this.reqId++, cell });
+  }
+
+  async fingerprint(): Promise<{ year: number; fingerprint: string }> {
+    const reqId = this.reqId++;
+    const p = new Promise<FromSim>((r) => this.waiting.set(reqId, r));
+    this.post({ type: 'fingerprint', reqId });
+    const m = (await p) as Extract<FromSim, { type: 'fingerprint' }>;
+    return { year: m.year, fingerprint: m.fingerprint };
+  }
+
+  async exportBytes(): Promise<Extract<FromSim, { type: 'saved' }>> {
+    const reqId = this.reqId++;
+    const p = new Promise<FromSim>((r) => this.waiting.set(reqId, r));
+    this.post({ type: 'save', reqId });
+    return (await p) as Extract<FromSim, { type: 'saved' }>;
+  }
+
+  /** Saves the current world to IndexedDB. */
+  async save(): Promise<WorldRecord | null> {
+    const info = S.worldInfo.value;
+    if (!info) return null;
+    const m = await this.exportBytes();
+    const id = this.currentWorldId ?? newWorldId(info.seedCode);
+    try {
+      const rec = await saveWorld(
+        { id, name: info.name, seedCode: m.seedCode, settings: info.settings, year: m.year, era: S.frameStats.value?.era ?? '', fingerprint: m.fingerprint, formatVersion: FORMAT_VERSION, createdAt: this.currentCreatedAt },
+        m.bytes,
+      );
+      this.currentWorldId = id;
+      this.currentCreatedAt = rec.createdAt;
+      S.toast(`Saved ${info.name} at ${(m.year / 1e6).toFixed(0)} Myr.`);
+      return rec;
+    } catch (err) {
+      S.toast(`Could not save: ${(err as Error).message}`);
+      return null;
+    }
+  }
+
+  async loadSaved(rec: WorldRecord): Promise<void> {
+    const snap = await loadSnapshot(rec.id);
+    if (!snap) {
+      S.toast('That save has no snapshot.');
+      return;
+    }
+    this.loadBytes(snap.bytes);
+    this.currentWorldId = rec.id;
+    this.currentCreatedAt = rec.createdAt;
+  }
+
+  loadBytes(bytes: ArrayBuffer): void {
+    S.playing.value = false;
+    this.post({ type: 'load', bytes }, [bytes]);
+  }
+
+  async setOverrides(o: Overrides): Promise<void> {
+    S.overrides.value = o;
+    await setPref('overrides', o);
+    const p = S.probe.value;
+    if (!p) return;
+    const cfg = effectiveConfig(p, o);
+    const prev = S.tier.value;
+    S.tier.value = cfg;
+    this.globe.setMaxDpr(cfg.maxDpr);
+    this.globe.setDetail(cfg.detail);
+    if (!prev || prev.helpers !== cfg.helpers) this.startHelpers(cfg.helpers);
+  }
+
+  shareCode(): string {
+    const info = S.worldInfo.value;
+    return info ? worldCode(info.settings) : '';
+  }
+
+  defaultSize(): string {
+    return S.tier.value?.worldSize ?? 'M';
+  }
+
+  sizeFreq(): number {
+    return SIZE_FREQ[(S.tier.value?.worldSize ?? 'M') as keyof typeof SIZE_FREQ];
+  }
+}
+
+function parseCode(code: string): WorldSettings {
+  return parseWorldCode(code);
+}
+
+export const controller = new Controller();

@@ -141,6 +141,8 @@ export interface TectonicStats {
   subducted: number;
   collisions: number;
   rifts: number;
+  contConsumed: number; // continental particles lost in collisions
+  contAccreted: number; // oceanic particles converted to continental crust
 }
 
 /** One tectonic tick of dtMyr million years. Updates particles and rasterizes cell fields. */
@@ -150,7 +152,7 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
   const T = w.tect;
   const P = g.pos;
   ensureScratch(N, T.cap + N);
-  const stats: TectonicStats = { newCrustCells: 0, subducted: 0, collisions: 0, rifts: 0 };
+  const stats: TectonicStats = { newCrustCells: 0, subducted: 0, collisions: 0, rifts: 0, contConsumed: 0, contAccreted: 0 };
 
   // 1. rotate plates
   for (let p = 0; p < T.Pcap; p++) {
@@ -221,6 +223,7 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
         else arcOcean[kw] = 1;
         boundary[c] = BOUNDARY.convergent;
       } else {
+        stats.contConsumed++;
         const add = 0.5 * T.pThick[kl];
         if (add > collAdd[kw]) collAdd[kw] = add;
         boundary[c] = BOUNDARY.collision;
@@ -230,12 +233,12 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
   for (let k = 0; k < T.hi; k++) {
     if (T.pPlate[k] < 0 || dead[k]) continue;
     if (collAdd[k] > 0) {
-      T.pThick[k] = Math.min(80, T.pThick[k] + collAdd[k]);
+      T.pThick[k] = Math.min(MAX_CONT_THICK, T.pThick[k] + collAdd[k]);
       T.pOrog[k] = 1;
       stats.collisions++;
     }
     if (arcCont[k]) {
-      T.pThick[k] = Math.min(80, T.pThick[k] + 1.2 * dtMyr);
+      T.pThick[k] = Math.min(MAX_CONT_THICK, T.pThick[k] + 1.2 * dtMyr);
       if (T.pOrog[k] < 0.6) T.pOrog[k] = 0.6;
       T.pVolc[k] = Math.min(1, T.pVolc[k] + 0.5);
     } else if (arcOcean[k]) {
@@ -292,9 +295,11 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
       plateCount[0] = 1;
       nc = 1;
     }
-    // ascending plate order for the backward lookups
+    // most common neighbouring plate first (ties: lower plate id) for the backward lookups
     for (let a = 1; a < nc; a++) {
-      for (let b2 = a; b2 > 0 && candPlate[b2] < candPlate[b2 - 1]; b2--) {
+      for (let b2 = a; b2 > 0; b2--) {
+        const before = plateCount[b2] > plateCount[b2 - 1] || (plateCount[b2] === plateCount[b2 - 1] && candPlate[b2] < candPlate[b2 - 1]);
+        if (!before) break;
         const tp = candPlate[b2];
         candPlate[b2] = candPlate[b2 - 1];
         candPlate[b2 - 1] = tp;
@@ -306,10 +311,8 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
     const cx = P[c * 3], cy = P[c * 3 + 1], cz = P[c * 3 + 2];
     let found = -1;
     let foundPlate = -1;
-    let bestJ = 0;
     for (let j = 0; j < nc; j++) {
       const p = candPlate[j];
-      if (plateCount[j] > plateCount[bestJ]) bestJ = j;
       if (!T.alive[p]) continue;
       plateMatrix(T, p, mat);
       // inverse rotation = transpose
@@ -324,9 +327,56 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
         break;
       }
     }
+    if (found < 0 && plateCount[0] >= 4 && T.alive[candPlate[0]]) {
+      // A gap inside a plate (aliasing, or a frame cell lost earlier), not a rift: at least
+      // four neighbours belong to one plate. Heal it with crust like those neighbours.
+      const p = candPlate[0];
+      let nCont = 0, nAll = 0, thick = 0, age = 0, orog = 0;
+      for (let q = g.nbrStart[c]; q < g.nbrStart[c + 1]; q++) {
+        const n = g.nbr[q];
+        if (isHole[n] || winnerPlate[n] !== p) continue;
+        const kn = cellPart[n];
+        nAll++;
+        if (T.pType[kn] === 1) nCont++;
+      }
+      const type = nCont * 2 > nAll ? 1 : 0;
+      let m = 0;
+      for (let q = g.nbrStart[c]; q < g.nbrStart[c + 1]; q++) {
+        const n = g.nbr[q];
+        if (isHole[n] || winnerPlate[n] !== p) continue;
+        const kn = cellPart[n];
+        if (T.pType[kn] !== type) continue;
+        thick += T.pThick[kn];
+        age += T.pAge[kn];
+        orog += T.pOrog[kn];
+        m++;
+      }
+      plateMatrix(T, p, mat);
+      const x = mat[0] * cx + mat[3] * cy + mat[6] * cz;
+      const y = mat[1] * cx + mat[4] * cy + mat[7] * cz;
+      const z = mat[2] * cx + mat[5] * cy + mat[8] * cz;
+      const s = locate(g, x, y, z);
+      const existing = T.frameMap[p * N + s];
+      if (existing >= 0 && T.pPlate[existing] === p) {
+        found = existing;
+      } else {
+        const k = allocParticle(T);
+        if (T.cap > scratchCap) ensureScratch(N, T.cap + N);
+        T.pPlate[k] = p;
+        T.pFrame[k] = s;
+        T.pType[k] = type;
+        T.pThick[k] = thick / m;
+        T.pAge[k] = age / m;
+        T.pOrog[k] = orog / m;
+        T.pVolc[k] = 0;
+        T.frameMap[p * N + s] = k;
+        found = k;
+      }
+      foundPlate = p;
+    }
     if (found < 0) {
       // divergent gap: new oceanic crust on the plate owning most neighbours
-      let p = candPlate[bestJ];
+      let p = candPlate[0];
       if (!T.alive[p]) {
         p = -1;
         for (let q = 0; q < T.Pcap; q++) if (T.alive[q]) { p = q; break; }
@@ -382,6 +432,7 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
   const plateCells = new Int32Array(T.Pcap);
   const plateCont = new Int32Array(T.Pcap);
   const plateSub = new Int32Array(T.Pcap);
+  const plateColl = new Int32Array(T.Pcap);
   const plateArea = new Float64Array(T.Pcap);
   const plateContArea = new Float64Array(T.Pcap);
   for (let c = 0; c < N; c++) {
@@ -393,6 +444,7 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
       plateContArea[p] += g.area[c];
     }
     if (boundary[c] === BOUNDARY.convergent) plateSub[p]++;
+    else if (boundary[c] === BOUNDARY.collision) plateColl[p]++;
   }
   for (let p = 0; p < T.Pcap; p++) {
     if (!T.alive[p]) continue;
@@ -404,9 +456,13 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
     }
     const contFrac = plateCont[p] / plateCells[p];
     const subFrac = plateSub[p] / plateCells[p];
+    // share of the plate's rim locked in continental collision (rim ~ 3.5 sqrt(cells))
+    const collFrac = Math.min(1, plateColl[p] / (3.5 * dsqrt(plateCells[p])));
     let om = T.omega[p] / DEG;
     om = om * (1 - 0.02 * dtMyr * contFrac) + 0.25 * dtMyr * subFrac + 0.02 * dtMyr * (0.6 - om);
-    T.omega[p] = clamp(om, 0.1, 1.6) * DEG;
+    // collisions resist convergence strongly: colliding plates grind almost to a halt
+    om *= dexp(-1.2 * dtMyr * collFrac);
+    T.omega[p] = clamp(om, 0.02, 1.6) * DEG;
     const h1 = hash32(w.seed.lo, p, w.geoTicks, 0x5a17);
     const h2 = hash32(w.seed.lo, p, w.geoTicks, 0x5a18);
     const h3 = hash32(w.seed.lo, p, w.geoTicks, 0x5a19);
@@ -437,6 +493,9 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
     }
   }
 
+  // 6b. gravitational spreading of thick crust and margin outbuilding
+  spreadCrust(w, dtMyr);
+
   // 7. continental growth: thick island arcs become continental crust
   let contArea = 0;
   for (let c = 0; c < N; c++) if (T.pType[cellPart[c]] === 1) contArea += g.area[c];
@@ -447,10 +506,11 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
       T.pType[k] = 1;
       T.pThick[k] = Math.max(15, 35 + (e - 300) / 150);
       contArea += g.area[c];
+      stats.contAccreted++;
     }
   }
 
-  if (withErosion) erode(w, dtMyr);
+  if (withErosion) depositSediment(w, erode(w, dtMyr));
   rasterize(w, winnerPlate);
   return stats;
 }
@@ -565,20 +625,123 @@ export function rasterize(w: World, winners?: Int16Array): void {
   w.contArea = contArea;
 }
 
-/** Continental erosion toward base thickness (DESIGN.md §3.1, session-1 form). */
-export function erode(w: World, dtMyr: number): void {
+/** Thickest continental crust (km), as under Tibet. */
+export const MAX_CONT_THICK = 70;
+
+/** Lateral crustal flow: km² of thickness diffusion per Myr (orogenic collapse, sediment spreading). */
+export const CRUST_DIFFUSIVITY = 1500;
+
+/** Height above sea level (m) that eroding continents relax toward. */
+export const BASE_LEVEL_M = 150;
+
+/**
+ * Continental crust spreads under its own weight: thickness diffuses between neighbouring
+ * continental cells, and thick crust sheds material onto oceanic neighbours of the same plate
+ * (passive-margin outbuilding). Volume-conserving and independent of iteration order
+ * (Jacobi update from a snapshot).
+ */
+export function spreadCrust(w: World, dtMyr: number): void {
+  const g = w.grid;
+  const T = w.tect;
+  const N = g.N;
+  const Lkm = g.spacing * w.params.radiusKm;
+  const a = Math.min(0.6, (CRUST_DIFFUSIVITY * dtMyr) / (Lkm * Lkm)) / 6;
+  const delta = new Float64Array(N);
+  const cp = T.cellPart;
+  for (let c = 0; c < N; c++) {
+    const kc = cp[c];
+    const tc = T.pThick[kc];
+    const cont = T.pType[kc] === 1;
+    for (let q = g.nbrStart[c]; q < g.nbrStart[c + 1]; q++) {
+      const n = g.nbr[q];
+      const kn = cp[n];
+      const tn = T.pThick[kn];
+      const contN = T.pType[kn] === 1;
+      if (cont && contN) {
+        if (n < c) continue; // each continental pair once
+        const flux = a * (tc - tn);
+        delta[c] -= flux;
+        delta[n] += flux;
+      } else if (cont && !contN && tc > 35 && T.pPlate[kc] === T.pPlate[kn]) {
+        const flux = a * 0.5 * (tc - 35);
+        delta[c] -= flux;
+        delta[n] += flux;
+      }
+    }
+  }
+  for (let c = 0; c < N; c++) {
+    if (delta[c] === 0) continue;
+    const k = cp[c];
+    const t = T.pThick[k] + delta[c];
+    T.pThick[k] = t > MAX_CONT_THICK ? MAX_CONT_THICK : t < 5 ? 5 : t;
+  }
+}
+
+/**
+ * Wears down continental crust thicker than 35 km (rate grows with rainfall). Returns the
+ * eroded crustal volume (km·sr), which depositSediment puts back on continental margins.
+ */
+export function erode(w: World, dtMyr: number): number {
   const T = w.tect;
   const f = w.f;
-  const N = w.grid.N;
+  const g = w.grid;
+  const N = g.N;
   const L = w.seaLevel;
+  // Erosion base level: the thickness whose isostatic surface stands BASE_LEVEL_M above sea
+  // level (before oceans exist, the 35 km reference). Kept within 28-40 km.
+  const base = w.oceansExist
+    ? clamp(35 + ((L + BASE_LEVEL_M) * w.params.gravity - 300) / 150, 28, 40)
+    : 35;
   const eroded = new Uint8Array(T.hi);
+  let volume = 0;
   for (let c = 0; c < N; c++) {
     const k = T.cellPart[c];
-    if (T.pType[k] !== 1 || f.elev[c] <= L || T.pThick[k] <= 35) continue;
+    if (T.pType[k] !== 1 || f.elev[c] <= L || T.pThick[k] <= base) continue;
     if (eroded[k]) continue;
     eroded[k] = 1;
-    const tau = 150 / (0.5 + f.precip[c] / 2000);
-    T.pThick[k] = 35 + (T.pThick[k] - 35) * dexp(-dtMyr / tau);
+    // relaxation time (Myr) toward base level: wet mountains wear down faster
+    const tau = 30 / (0.3 + f.precip[c] / 1500);
+    const before = T.pThick[k];
+    T.pThick[k] = base + (before - base) * dexp(-dtMyr / tau);
+    volume += (before - T.pThick[k]) * g.area[c];
+  }
+  return volume;
+}
+
+/**
+ * Sediment from erosion builds out continental margins: the eroded volume is spread evenly
+ * (by area) over oceanic cells that touch continental crust of their own plate. Thick enough
+ * margins later convert to continental crust (step 7), so continents grow by accretion.
+ */
+export function depositSediment(w: World, volume: number): void {
+  if (!(volume > 0)) return;
+  const g = w.grid;
+  const T = w.tect;
+  const N = g.N;
+  const cp = T.cellPart;
+  const margin = new Uint8Array(N);
+  let area = 0;
+  for (let c = 0; c < N; c++) {
+    const k = cp[c];
+    if (T.pType[k] !== 0) continue;
+    for (let q = g.nbrStart[c]; q < g.nbrStart[c + 1]; q++) {
+      const kn = cp[g.nbr[q]];
+      if (T.pType[kn] === 1 && T.pPlate[kn] === T.pPlate[k]) {
+        margin[c] = 1;
+        area += g.area[c];
+        break;
+      }
+    }
+  }
+  if (area <= 0) return;
+  const add = volume / area;
+  const done = new Uint8Array(T.hi);
+  for (let c = 0; c < N; c++) {
+    if (!margin[c]) continue;
+    const k = cp[c];
+    if (done[k]) continue;
+    done[k] = 1;
+    T.pThick[k] = Math.min(40, T.pThick[k] + add);
   }
 }
 

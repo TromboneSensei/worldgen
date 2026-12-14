@@ -1,0 +1,142 @@
+// Messages between the main thread and the simulation / mesh workers.
+// Large data always travels as transferable ArrayBuffers (no SharedArrayBuffer).
+
+import type { WorldEvent } from '../sim/events.ts';
+import type { WorldSettings } from '../sim/settings.ts';
+
+export const TEX_WIDTH = 1024;
+
+export function texHeight(count: number): number {
+  return Math.max(1, Math.ceil(count / TEX_WIDTH));
+}
+
+/** Year-per-second speed ladder used by the time controls. `Infinity` = as fast as possible. */
+export const SPEEDS = [1e5, 1e6, 5e6, 2e7, 5e7, 1e8, Infinity] as const;
+export const SPEED_LABELS = ['100 kyr/s', '1 Myr/s', '5 Myr/s', '20 Myr/s', '50 Myr/s', '100 Myr/s', 'Max'];
+export const DEFAULT_SPEED_INDEX = 3;
+
+export interface WorldInfo {
+  name: string;
+  seedCode: string;
+  settings: WorldSettings;
+  f: number;
+  N: number;
+  T: number;
+  radiusKm: number;
+  gravity: number;
+  tiltDeg: number;
+  dayHours: number;
+  suns: number;
+  moons: number;
+  magic: number;
+}
+
+export interface FrameStats {
+  year: number;
+  ticks: number;
+  era: string;
+  seaLevel: number;
+  surfaceTempK: number;
+  crustSolid: boolean;
+  oceansExist: boolean;
+  vegetated: boolean;
+  landFraction: number;
+  plates: number;
+  meanTempC: number;
+  fingerprint: string;
+  tickMs: number; // mean wall time per tick over the last second (driver measurement)
+  yearsPerSecond: number; // achieved rate
+}
+
+/** One rendered state of the world. Arrays are texture-ready (TEX_WIDTH-wide, RGBA). */
+export interface FramePayload {
+  stats: FrameStats;
+  texA: Float32Array; // elev, tempMean, precip, tempAmp
+  texB: Float32Array; // gradient (tangent, unit-sphere xyz, m/m), roughness
+  texC: Uint8Array; // biome, ice*255, plate, flags (bit0 continental, bit1 lake, bit2 river)
+  rivers: Uint32Array; // (from, to) cell pairs
+  riverQ: Float32Array; // discharge (m^3/s) per river segment
+  extra: Float32Array; // N4: cloud, mana, windE, windN (layers)
+}
+
+export interface CellInfo {
+  cell: number;
+  latDeg: number;
+  lonDeg: number;
+  elev: number;
+  seaLevel: number;
+  tempMeanC: number;
+  tempAmpC: number;
+  precipMm: number;
+  biome: string;
+  plate: number;
+  crust: 'continental' | 'oceanic';
+  crustAgeMyr: number;
+  thicknessKm: number;
+  discharge: number;
+  lakeDepth: number;
+  ice: number;
+  windE: number;
+  windN: number;
+  mana: number;
+  boundary: string;
+}
+
+export type ToSim =
+  | { type: 'init'; helpers: MessagePort[] }
+  | { type: 'bench' }
+  | { type: 'newWorld'; settings: WorldSettings }
+  | { type: 'play' }
+  | { type: 'pause' }
+  | { type: 'setSpeed'; yearsPerSecond: number }
+  | { type: 'step' }
+  | { type: 'advanceTo'; year: number }
+  | { type: 'save'; reqId: number }
+  | { type: 'load'; bytes: ArrayBuffer }
+  | { type: 'inspect'; reqId: number; cell: number }
+  | { type: 'fingerprint'; reqId: number };
+
+export type FromSim =
+  | { type: 'ready'; helpers: number }
+  | { type: 'bench'; cpuScore: number; ms: number }
+  | { type: 'progress'; label: string; fraction: number }
+  | { type: 'world'; info: WorldInfo }
+  | { type: 'frame'; frame: FramePayload }
+  | { type: 'status'; year: number; clockYear: number; playing: boolean; yearsPerSecond: number; busy: boolean }
+  | { type: 'events'; events: WorldEvent[] }
+  | { type: 'saved'; reqId: number; bytes: ArrayBuffer; year: number; fingerprint: string; name: string; seedCode: string }
+  | { type: 'cell'; reqId: number; info: CellInfo }
+  | { type: 'fingerprint'; reqId: number; year: number; fingerprint: string }
+  | { type: 'error'; message: string };
+
+export interface MeshRequest {
+  type: 'mesh';
+  f: number;
+  k: number;
+}
+
+export interface MeshResult {
+  type: 'mesh';
+  f: number;
+  k: number;
+  N: number;
+  T: number;
+  // grid data the main thread needs (picking, textures)
+  pos: Float64Array;
+  nbrStart: Int32Array;
+  nbr: Int32Array;
+  hintRes: number;
+  hintCell: Int32Array;
+  lat: Float32Array;
+  lon: Float32Array;
+  texPos: Float32Array; // TEX_WIDTH-wide RGBA32F, cell positions
+  texTri: Uint32Array; // TEX_WIDTH-wide RGBA32UI, triangle corner cells
+  // mesh
+  vertexCount: number;
+  codes: Uint32Array;
+  index: Uint32Array;
+  chunkStart: Int32Array;
+  chunkCenter: Float32Array;
+  chunkRadius: Float32Array;
+  ms: number;
+}

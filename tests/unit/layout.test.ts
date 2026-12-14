@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest';
+import { PANEL_IDS, clampDock, defaultLayout, findPanel, hidePanel, movePanel, setCollapsed, togglePanel, validateLayout } from '../../src/app/layout.ts';
+
+function allIds(l: ReturnType<typeof defaultLayout>): string[] {
+  return [...l.docks.left.panels, ...l.docks.right.panels, ...l.docks.bottom.panels].map((p) => p.id).concat(l.hidden).sort();
+}
+
+describe('dock layout model', () => {
+  it('every panel appears exactly once', () => {
+    expect(allIds(defaultLayout())).toEqual([...PANEL_IDS].sort());
+  });
+  it('moving, hiding and toggling keep panels unique', () => {
+    let l = defaultLayout();
+    l = movePanel(l, 'world', 'right', 1);
+    expect(findPanel(l, 'world')).toEqual({ dock: 'right', index: 1 });
+    l = movePanel(l, 'tech', 'bottom', 0);
+    expect(l.hidden).not.toContain('tech');
+    l = hidePanel(l, 'layers');
+    expect(findPanel(l, 'layers')).toBeNull();
+    l = togglePanel(l, 'layers', 'left');
+    expect(findPanel(l, 'layers')?.dock).toBe('left');
+    l = setCollapsed(l, 'layers', true);
+    l = togglePanel(l, 'layers', 'left'); // collapsed -> expanded, not hidden
+    expect(l.docks.left.panels.find((p) => p.id === 'layers')?.collapsed).toBe(false);
+    expect(allIds(l)).toEqual([...PANEL_IDS].sort());
+  });
+  it('reordering within a dock lands at the drop index', () => {
+    let l = defaultLayout();
+    l = movePanel(l, 'world', 'left', 2); // after layers
+    expect(l.docks.left.panels.map((p) => p.id)).toEqual(['layers', 'world']);
+  });
+  it('rejects malformed stored layouts and repairs missing panels', () => {
+    expect(validateLayout('nope')).toEqual(defaultLayout());
+    expect(validateLayout({ v: 2 })).toEqual(defaultLayout());
+    const l = validateLayout({ v: 1, docks: { left: { size: 99999, panels: [{ id: 'world' }, { id: 'world' }, { id: 'bogus' }] }, right: { size: 300, panels: [] }, bottom: { size: 200, panels: [] } }, hidden: [] });
+    expect(l.docks.left.panels.map((p) => p.id)).toEqual(['world']);
+    expect(l.docks.left.size).toBe(1600);
+    expect(allIds(l)).toEqual([...PANEL_IDS].sort());
+  });
+  it('dock sizes clamp between 260 px and 46% of the viewport', () => {
+    expect(clampDock(100, 1920)).toBe(260);
+    expect(clampDock(2000, 1920)).toBe(Math.round(1920 * 0.46));
+  });
+});

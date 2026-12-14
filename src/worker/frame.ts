@@ -1,0 +1,148 @@
+// Packs a World into texture-ready arrays for the renderer (runs in the sim worker).
+// Not simulation code: nothing here feeds back into the world state.
+
+import { BIOME_NAMES } from '../sim/climate.ts';
+import { RIVER_THRESHOLD } from '../sim/hydrology.ts';
+import type { World } from '../sim/world.ts';
+import { BOUNDARY } from '../sim/world.ts';
+import { era } from '../sim/world.ts';
+import { fingerprint } from '../sim/fingerprint.ts';
+import { TEX_WIDTH, texHeight, type CellInfo, type FramePayload, type FrameStats } from './protocol.ts';
+
+export function buildFrame(w: World, perf: { tickMs: number; yearsPerSecond: number }): FramePayload {
+  const g = w.grid;
+  const N = g.N;
+  const f = w.f;
+  const size = TEX_WIDTH * texHeight(N) * 4;
+  const texA = new Float32Array(size);
+  const texB = new Float32Array(size);
+  const texC = new Uint8Array(size);
+  const extra = new Float32Array(size);
+  const R = w.params.radiusKm * 1000;
+  const P = g.pos;
+  let tSum = 0;
+  let aSum = 0;
+  let alive = 0;
+  for (let p = 0; p < w.tect.Pcap; p++) if (w.tect.alive[p]) alive++;
+  for (let c = 0; c < N; c++) {
+    const o = c * 4;
+    const h = f.elev[c];
+    texA[o] = h;
+    texA[o + 1] = f.tempMean[c];
+    texA[o + 2] = f.precip[c];
+    texA[o + 3] = f.tempAmp[c];
+    tSum += f.tempMean[c] * g.area[c];
+    aSum += g.area[c];
+
+    // least-squares tangent gradient of elevation (m per m)
+    const px = P[c * 3], py = P[c * 3 + 1], pz = P[c * 3 + 2];
+    let sxx = 0, sxy = 0, syy = 0, bx = 0, by = 0;
+    const ex = g.east[c * 3], ey = g.east[c * 3 + 1], ez = g.east[c * 3 + 2];
+    const nx = g.north[c * 3], ny = g.north[c * 3 + 1], nz = g.north[c * 3 + 2];
+    for (let q = g.nbrStart[c]; q < g.nbrStart[c + 1]; q++) {
+      const n = g.nbr[q];
+      const dx = P[n * 3] - px, dy = P[n * 3 + 1] - py, dz = P[n * 3 + 2] - pz;
+      const u = dx * ex + dy * ey + dz * ez;
+      const v = dx * nx + dy * ny + dz * nz;
+      const dh = f.elev[n] - h;
+      sxx += u * u;
+      sxy += u * v;
+      syy += v * v;
+      bx += u * dh;
+      by += v * dh;
+    }
+    const det = sxx * syy - sxy * sxy;
+    let ge = 0, gn = 0;
+    if (det > 0) {
+      ge = (syy * bx - sxy * by) / det / R;
+      gn = (sxx * by - sxy * bx) / det / R;
+    }
+    texB[o] = ge * ex + gn * nx;
+    texB[o + 1] = ge * ey + gn * ny;
+    texB[o + 2] = ge * ez + gn * nz;
+    const above = h - w.seaLevel;
+    texB[o + 3] = Math.min(1, Math.max(0, 0.15 + 0.6 * f.orogeny[c] + 0.4 * f.volcanism[c] + (above > 0 ? above / 6000 : 0)));
+
+    texC[o] = f.biome[c];
+    texC[o + 1] = Math.round(Math.min(1, Math.max(0, f.ice[c])) * 255);
+    texC[o + 2] = f.plate[c];
+    texC[o + 3] = (f.crustType[c] === 1 ? 1 : 0) | (f.lake[c] > 0.5 ? 2 : 0) | (f.discharge[c] >= RIVER_THRESHOLD ? 4 : 0);
+
+    extra[o] = f.cloud[c];
+    extra[o + 1] = f.mana[c];
+    extra[o + 2] = f.windE[c];
+    extra[o + 3] = f.windN[c];
+  }
+
+  // river segments: land cells with enough discharge, to their downstream cell
+  const from: number[] = [];
+  const q: number[] = [];
+  if (w.oceansExist) {
+    for (let c = 0; c < N; c++) {
+      const d = f.discharge[c];
+      const to = f.flowTo[c];
+      if (d >= RIVER_THRESHOLD && to >= 0 && f.elev[c] > w.seaLevel && f.lake[c] <= 0.5) {
+        from.push(c, to);
+        q.push(d);
+      }
+    }
+  }
+
+  const stats: FrameStats = {
+    year: w.t,
+    ticks: w.geoTicks,
+    era: era(w),
+    seaLevel: w.seaLevel,
+    surfaceTempK: w.surfaceTempK,
+    crustSolid: w.crustSolid,
+    oceansExist: w.oceansExist,
+    vegetated: w.vegetated,
+    landFraction: w.landFraction,
+    plates: alive,
+    meanTempC: tSum / aSum,
+    fingerprint: fingerprint(w),
+    tickMs: perf.tickMs,
+    yearsPerSecond: perf.yearsPerSecond,
+  };
+  return { stats, texA, texB, texC, extra, rivers: new Uint32Array(from), riverQ: new Float32Array(q) };
+}
+
+export function frameTransferables(fr: FramePayload): ArrayBuffer[] {
+  return [fr.texA.buffer, fr.texB.buffer, fr.texC.buffer, fr.extra.buffer, fr.rivers.buffer, fr.riverQ.buffer] as ArrayBuffer[];
+}
+
+const BOUNDARY_NAMES: Record<number, string> = {
+  [BOUNDARY.none]: 'plate interior',
+  [BOUNDARY.divergent]: 'divergent (rift / ridge)',
+  [BOUNDARY.convergent]: 'convergent (subduction)',
+  [BOUNDARY.transform]: 'transform fault',
+  [BOUNDARY.collision]: 'continental collision',
+};
+
+export function cellInfo(w: World, c: number): CellInfo {
+  const g = w.grid;
+  const f = w.f;
+  const k = w.tect.cellPart[c];
+  return {
+    cell: c,
+    latDeg: (g.lat[c] * 180) / Math.PI,
+    lonDeg: (g.lon[c] * 180) / Math.PI,
+    elev: f.elev[c],
+    seaLevel: w.seaLevel,
+    tempMeanC: f.tempMean[c],
+    tempAmpC: f.tempAmp[c],
+    precipMm: f.precip[c],
+    biome: BIOME_NAMES[f.biome[c]] ?? 'Unknown',
+    plate: f.plate[c],
+    crust: f.crustType[c] === 1 ? 'continental' : 'oceanic',
+    crustAgeMyr: k >= 0 ? w.tect.pAge[k] : 0,
+    thicknessKm: f.thick[c],
+    discharge: f.discharge[c],
+    lakeDepth: f.lake[c],
+    ice: f.ice[c],
+    windE: f.windE[c],
+    windN: f.windN[c],
+    mana: f.mana[c],
+    boundary: BOUNDARY_NAMES[f.boundary[c]] ?? 'unknown',
+  };
+}

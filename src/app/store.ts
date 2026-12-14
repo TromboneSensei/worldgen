@@ -1,0 +1,74 @@
+// Application state as signals. Components read `.value`; high-frequency text binds
+// directly through computed signals so panels never re-render for a year tick.
+import { computed, signal } from '@preact/signals';
+import type { WorldEvent } from '../sim/events.ts';
+import { PRESET_SLIDERS, defaultSettings, seedFromEntropy, type WorldSettings } from '../sim/settings.ts';
+
+import type { GlobeStats } from '../render/globe.ts';
+import type { ModeName } from '../render/shaders.ts';
+import type { CellInfo, FrameStats, WorldInfo } from '../worker/protocol.ts';
+import { DEFAULT_SPEED_INDEX } from '../worker/protocol.ts';
+import { eraLabel, formatRate, formatYear } from './format.ts';
+import { loadLayout, type Layout, type PanelId } from './layout.ts';
+import type { Overrides, Probe, TierConfig } from './tiers.ts';
+
+export const worldInfo = signal<WorldInfo | null>(null);
+export const frameStats = signal<FrameStats | null>(null);
+export const simYear = signal(0);
+export const displayYear = signal(0);
+export const playing = signal(false);
+export const speedIndex = signal(DEFAULT_SPEED_INDEX);
+export const achievedRate = signal(0);
+export const progress = signal<{ label: string; fraction: number } | null>(null);
+export const events = signal<WorldEvent[]>([]);
+export const selectedCell = signal(-1);
+export const cellInfo = signal<CellInfo | null>(null);
+export const hover = signal<{ x: number; y: number; cell: number } | null>(null);
+export const mode = signal<ModeName>('natural');
+export const exaggeration = signal(18);
+export const oceansShown = signal(true);
+export const riversShown = signal(true);
+export const autoSpin = signal(true);
+export const reducedMotion = signal(false);
+export const probe = signal<(Probe & { gpuMs: number; gpuRaw: number; cpuMs: number }) | null>(null);
+export const overrides = signal<Overrides>({});
+export const tier = signal<(TierConfig & { auto: string }) | null>(null);
+export const globeStats = signal<GlobeStats | null>(null);
+export const simHelpers = signal(0);
+export const meshMs = signal(0);
+export const layout = signal<Layout>(loadLayout());
+export const uiMode = signal<'regular' | 'compact'>('regular');
+export const sheet = signal<{ panel: PanelId; snap: number } | null>(null);
+export const page = signal<PanelId | null>(null);
+export const helpOpen = signal(false);
+export const toasts = signal<{ id: number; text: string }[]>([]);
+export const errorText = signal<string | null>(null);
+export const bootMs = signal<{ firstFrame?: number; probe?: number }>({});
+
+/** A fresh random seed (UI only; the simulation never draws entropy). */
+export function randomSeed(): string {
+  const a = new Uint32Array(2);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(a);
+  else {
+    a[0] = Math.floor(Math.random() * 2 ** 32);
+    a[1] = Math.floor(Math.random() * 256);
+  }
+  return seedFromEntropy(a[0], a[1]);
+}
+
+const initialSeed = randomSeed();
+export const draft = signal<WorldSettings>({ ...defaultSettings(initialSeed, 'M'), ...PRESET_SLIDERS.realistic });
+
+export const yearText = computed(() => formatYear(displayYear.value));
+export const rateText = computed(() => (playing.value ? formatRate(achievedRate.value) : 'paused'));
+export const eraText = computed(() => {
+  const s = frameStats.value;
+  return s ? eraLabel(s.era, s.surfaceTempK, s.oceansExist) : '';
+});
+
+let toastId = 0;
+export function toast(text: string, ms = 4000): void {
+  const id = ++toastId;
+  toasts.value = [...toasts.value.slice(-3), { id, text }];
+  setTimeout(() => (toasts.value = toasts.value.filter((t) => t.id !== id)), ms);
+}

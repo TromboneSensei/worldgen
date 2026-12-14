@@ -216,7 +216,7 @@ The **scheduler** keeps a `nextTick` per system and processes the earliest due t
 
 **Surface temperature during formation:** `Ts(t) = Teq + (1800 − Teq) · exp(−t / 30 Myr)` (K), where `Teq` is the radiative equilibrium from the suns. The surface is a magma ocean while Ts > 1300 K (shown as glowing lava). Oceans condense once Ts < 400 K; until then sea level is −∞ and there is no hydrology.
 
-**Initial plates.** P₀ = round(9 + 5·size + 4·u) plates, with u from the `tectonics` stream. Seeds are drawn uniformly over cells. Plates grow from the seeds by randomized multi-source flood fill: a priority queue keyed by `distance + 0.6·noise(cell)`, ties broken by cell index. Each plate gets an Euler axis (uniform on the sphere) and ω ~ U(0.25°, 1.1°) per Myr (tune). Initial crust is oceanic everywhere: thick 7 km, age U(0, 60) Myr. In addition, C = round(3 + 3u) cratons, together half of the continental target area (Archean-style early nuclei), are continental with thickness 35 km. The continental target is `clamp((1 − o)·1.08, 0, 0.95)·4π` sr.
+**Initial plates.** P₀ = round(9 + 5·size + 4·u) plates, with u from the `tectonics` stream. Seeds are drawn uniformly over cells. Plates grow from the seeds by randomized multi-source flood fill: a priority queue keyed by `distance + 0.6·noise(cell)`, ties broken by cell index. Each plate gets an Euler axis (uniform on the sphere) and ω ~ U(0.25°, 1.1°) per Myr (tune). Initial crust is oceanic everywhere: thick 7 km, age U(0, 60) Myr. In addition, C = round(3 + 3u) cratons, together half of the continental target area (Archean-style early nuclei), are continental with thickness 35 km. The continental target is `clamp((1 − o)·1.4, 0, 0.95)·4π` sr (Earth has 29 % land but about 41 % continental crust: shelves and slopes are flooded continent).
 
 **Plate frames (no numerical diffusion).** Each plate's crust is stored as particles at fixed *frame cells* in that plate's own rotating frame. `frameMap[p][s] = particle | −1`. The plate's orientation is a float64 unit quaternion Q_p. A particle at frame cell s is at world position `Q_p · pos[s]`. Plates rotate; particles never get resampled. This avoids the blurring that per-step interpolation causes.
 
@@ -225,15 +225,18 @@ The **scheduler** keeps a `nextTick` per system and processes the earliest due t
 1. *Rotate:* `Q_p ← quat(axis_p, ω_p·dt) ⊗ Q_p`, then renormalize (dmath sin/cos).
 2. *Forward splat:* for each plate in id order and each frame cell s in index order with a particle k: `x = Q_p·pos[s]`, `c = locate(x, hint)`, and record a claim (c, p, k, d = x·pos[c]).
 3. *Resolve each cell c:*
-   - **No claims:** find the plates among neighbouring cells' winners. For each, in ascending id, try the backward lookup `s = locate(Q_p⁻¹·pos[c])`. If `frameMap[p][s] ≥ 0`, that particle fills the cell (a discretization hole). Otherwise this is a **divergent gap**: create a new oceanic particle (thick 7, age 0, orogeny 0) in the plate that owns the most neighbours (ties to the lower id), at frame cell s of that plate, and mark the cell `boundary = divergent`.
+   - **No claims:** list the plates among neighbouring cells' winners, sorted by how many neighbours each owns (descending, ties to the lower id). For each, try the backward lookup `s = locate(Q_p⁻¹·pos[c])`. If `frameMap[p][s] ≥ 0`, that particle fills the cell (a discretization hole). Otherwise:
+     - *in-plate heal:* if the top plate owns at least 4 of the neighbours, the hole is inside that plate (a rasterization gap, not a rift). Create a particle in its frame whose type is the majority type of those neighbours and whose thickness, age and orogeny are their averages (volcanism 0).
+     - *divergent gap:* otherwise create a new oceanic particle (thick 7, age 0, volcanism 0.3) in the top plate at frame cell s, and mark the cell `boundary = divergent`.
    - **Claims from one plate:** the claim with the largest d wins. Duplicates are hidden, not destroyed.
    - **Claims from several plates (convergence):** take each plate's best particle. Rank them by buoyancy: continental beats oceanic, and then thicker continental or younger oceanic wins. The top particle keeps the cell. Each loser:
-     - *oceanic loser → subduction:* the particle is destroyed (its frame map entry is cleared and it goes on the free list). The winner gets an **arc**: `volc += 0.5`. If the winner is continental: `thick += 1.2 km · dt_Myr`, `orogeny = max(orogeny, 0.6)`. If the winner is oceanic (island arc): `thick += 0.9 km · dt_Myr`. When thickness reaches 18 km and the global continental area is below its target A_c*, the type becomes continental (crust growth).
-     - *continental loser → collision:* `winner.thick = min(winner.thick + 0.5 · loser.thick, 80)`, `orogeny = 1`, and the loser is destroyed (crustal shortening). The pair (p_w, p_l) adds the cell's area to `collisionArea[p_w][p_l]`.
+     - *oceanic loser → subduction:* the particle is destroyed (its frame map entry is cleared and it goes on the free list). The winner gets an **arc**: `volc += 0.5`. If the winner is continental: `thick = min(thick + 1.2 km · dt_Myr, 70)`, `orogeny = max(orogeny, 0.6)`. If the winner is oceanic (island arc): `thick += 0.9 km · dt_Myr`. When thickness reaches 18 km and the global continental area is below its target A_c*, the type becomes continental (crust growth).
+     - *continental loser → collision:* `winner.thick = min(winner.thick + 0.5 · loser.thick, 70)` (MAX_CONT_THICK, as under Tibet), `orogeny = 1`, and the loser is destroyed (crustal shortening). The pair (p_w, p_l) adds the cell's area to `collisionArea[p_w][p_l]`.
      - `boundary = convergent` (or `collision`).
 4. *Hotspots:* H = round(3 + 4u) fixed world-frame points (the mantle frame). The particle currently over a hotspot gets `thick += 1.5 km · dt_Myr` (capped at 30 km oceanic) and `volc = 1`. This builds island chains as plates slide over them.
 5. *Aging and decay:* `age += dt`; `orogeny ← orogeny · exp(−dt / 60 Myr)`; `volc ← volc · exp(−dt / 5 Myr)`.
-6. *Kinematics:* `ω_p ← clamp(ω_p · (1 − 0.02·dt·contFrac_p) + 0.004·dt·subductFrac_p, 0.1°, 1.6°)/Myr` (tune), where `subductFrac_p` is the fraction of the plate's boundary cells where its oceanic crust is being consumed. The axis random-walks by `0.05·dt` radians, using a hash keyed by (plate, tick).
+6. *Kinematics* (ω in °/Myr): `ω ← ω·(1 − 0.02·dt·contFrac) + 0.25·dt·subFrac + 0.02·dt·(0.6 − ω)`, then **collision drag** `ω ← ω·exp(−1.2·dt·collFrac)`, clamped to [0.02°, 1.6°]. `contFrac` is the plate's continental fraction, `subFrac` the fraction of its boundary where its oceanic crust is consumed (slab pull), and `collFrac = min(1, collisionCells / (3.5·√plateCells))`, so continents that have collided lock up instead of grinding each other away. The axis random-walks by `0.05·dt` radians, using a hash keyed by (plate, tick).
+6b. *Crustal spreading:* continental thickness diffuses between continental neighbours (Jacobi, from a snapshot, so order-independent and volume-conserving) with κ = 1500 km²/Myr, factor `a = min(0.6, κ·dt/ℓ²)/6` with ℓ the cell spacing. Continental crust thicker than 35 km also sheds `a·0.5·(thick − 35)` onto oceanic neighbours of the same plate (passive margins build out). This is orogenic collapse plus sediment spreading, and it keeps continents coherent instead of spiky.
 7. *Suture* (from session 2): if `collisionArea[p][q] > 0.35 · area(smaller plate)` for 3 consecutive ticks, merge the smaller plate into the larger. Each particle moves to frame cell `locate(Q_larger⁻¹·Q_smaller·pos[s])` of the larger plate; a collision keeps the thicker particle. Record the event `suture`.
 8. *Rift* (from session 2): `heat_p += dt · (contArea_p / A − 0.08)` and `heat ≥ 0`. When `heat_p > 22·(1 − 0.5h)` Myr (tune) and the plate holds more than 12 % of the sphere, split it. The split is the great circle through the plate's area-weighted centroid, with its normal drawn from the plate's random stream. One half becomes a new plate id with the same Q_p and the same frame cells. The two halves get axes chosen so they diverge: the new Euler axis is the old axis rotated by 90° about the centroid. `heat` resets. Record the event `rift`.
 
@@ -243,9 +246,11 @@ The **scheduler** keeps a `nextTick` per system and processes the earliest due t
    - continental: `e = 300 + 150·(thick − 35)` m
    - then `e = e_sea_relative / g` for positive relief (lower gravity, higher mountains), clamped to `[−11000, 9000/g]`.
 
-**Erosion (every tectonic tick, once oceans exist):** for continental cells above sea level, `thick ← 35 + (thick − 35)·exp(−dt / τ_e)` with `τ_e = 150 Myr / (0.5 + P/2000)`. From session 2 this is mass-conserving: the removed volume is carried along `flowTo` and deposited in the first ocean cell, building continental shelves and deltas (`thick += vol/area`; `crustType` becomes continental above 25 km). Thermal diffusion also applies: `e += κ·∇²e·dt` with κ = 0.02 cell²/Myr (tune).
+**Erosion (every tectonic tick, once oceans exist):** each continental particle above sea level relaxes toward the **base level** thickness `b = clamp(35 + ((L + 150 m)·g − 300)/150, 28, 40)` km, the thickness whose isostatic surface stands 150 m above sea level: `thick ← b + (thick − b)·exp(−dt / τ_e)` with `τ_e = 30 Myr / (0.3 + P/1500)` (wet mountains wear down faster). Erosion is **mass-conserving**: the removed volume (thickness × area) is spread by area over the oceanic cells that touch continental crust of their own plate (sediment on the margins, thickness capped at 40 km), and margins that grow thick enough convert to continental crust in the arc-growth rule while the continental area is below target. From session 2 the volume follows `flowTo` to river mouths instead, building deltas.
 
-**Sea level.** The water inventory is set when the oceans condense: `W = o · 3.7 km · A_sphere / g^0.5`, minus the ice volume. The sea level L solves `Σ_c area_c · max(0, L − e_c) = W` by 50 iterations of bisection on [−12 km, +12 km], with fixed-block sums. The continental area target is `A_c* = clamp((1 − o)·1.08, 0.02, 0.95)·A`; arc conversion stops above it.
+Measured on the test seed at size M (session 1): continental area holds at 0.41 (target 0.41), land 0.25–0.30, and the land hypsometry at 1.2 Gyr is 11 % below 200 m, 48 % at 0.2–1 km, 33 % at 1–3 km, 7 % at 3–5 km and 1 % above 5 km (Earth: about 25/40/26/8/1).
+
+**Sea level.** The water inventory is set when the oceans condense: `W = o · 3.7 km · A_sphere / g` (from session 2, minus the ice volume). The sea level L solves `Σ_c area_c · max(0, L − e_c) = W` exactly: cells are sorted by elevation (ties by index) and the piecewise-linear volume function is solved in one pass. The continental area target is `A_c* = clamp((1 − o)·1.4, 0, 0.95)·A`; arc and margin conversion stop above it.
 
 **Ice ages (Biologic and later).** Orbital forcing `m(t) = a₁·sin(2πt/100 kyr) + a₂·sin(2πt/41 kyr) + a₃·sin(2πt/23 kyr)` with `a = (0.018, 0.012·(moons = 0 ? 3 : 1), 0.008)` (tune). This multiplies insolation in the energy balance model (3.2). The ice-albedo feedback turns it into glacial cycles. The ice volume lowers sea level: 70 m of sea-level fall per 1 % of the sphere glaciated.
 
@@ -257,8 +262,8 @@ Inputs: per-cell latitude φ, elevation, ocean or land, ice, the suns, tilt ε, 
 
 **Insolation.** For declination δ (k = 0..11 months, `δ = ε·sin(2πk/12)`), daily-mean insolation is `Q(φ,δ) = (S/π)·(h₀ sinφ sinδ + cosφ cosδ sin h₀)` with `cos h₀ = clamp(−tanφ·tanδ, −1, 1)`, where `S = 1361 W/m² · ΣLᵢ`. The annual mean and seasonal amplitude are computed for 180 latitude bands and linearly interpolated per cell. Two suns sum their luminosity; a distant companion adds a second annual cycle used only for rendering.
 
-**Energy balance model** (North 1975) on the 180 bands, relaxed to steady state by 400 Jacobi iterations:
-`0 = Q(φ)·(1−α(T)) − (A + B·T) + D·∂/∂x((1−x²)∂T/∂x)` with x = sin φ, A = 203.3 W/m², B = 2.09 W/m²/°C, and `D = 0.55 · (24/D_h)^0.5 · size^−1` (faster spin and a bigger planet mean less heat transport). Albedo: α = 0.62 where T < −10 °C, α = 0.30 otherwise, with a smooth step 4 °C wide. Greenhouse: `A − 20·log₂(CO₂/280)`. CO₂ evolves from 280 ppm, raised by volcanism and lowered by plant cover (session 4).
+**Energy balance model** (North 1975) on the 180 bands, relaxed to steady state by 700 SOR sweeps (ω = 1.8, fixed band order):
+`0 = Q(φ)·(1−α(T)) − (A + B·T) + D·∂/∂x((1−x²)∂T/∂x)` with x = sin φ, A = 203.3 W/m², B = 2.09 W/m²/°C, and `D = 0.55 · (24/D_h)^0.5 / R` (R in Earth radii; faster spin and a bigger planet mean less heat transport). Albedo: α = 0.62 where T < −10 °C, otherwise the ice-free `α = 0.31 + 0.08·P₂(x)` (`P₂ = 1.5x² − 0.5`, brighter at high latitude from low sun and cloud), with a smooth step 4 °C wide. Measured: Earth settings give a global mean of 16.3 °C, equator 28.7 °C and pole −8.5 °C; luminosity 0.85 freezes into a snowball. Greenhouse: `A − 20·log₂(CO₂/280)`. CO₂ evolves from 280 ppm, raised by volcanism and lowered by plant cover (session 4).
 
 **Per cell:**
 - `tempMean = T_band(φ) − Γ·max(0, e − L)/1000 + continentality + currentAnomaly`, where Γ = 6.5 °C/km · g.
@@ -455,14 +460,18 @@ Code: `src/sim/decisions/types.ts`, `broker.ts`, `utilityAgent.ts`, `replayAgent
 
 **Scene:** stars (a static point cloud), sun discs, the planet (terrain plus ocean in one pass), the cloud shell, the atmosphere shell, overlays (river lines, routes, borders, markers), and later instanced satellites and cities. Planet radius is 1 in render units.
 
-**Terrain vertex data** (per render vertex): `position` vec3 f32 (unit sphere), `simTri` uint, `bary` vec2 f32. The mesh is split into 20 chunks, one per top-level icosahedron face, each with a bounding sphere. Chunks facing away from the camera (`dot(chunkCenter, camDir) < −0.35` plus a margin) are skipped, and chunks upload over 20 frames so the main thread never blocks.
+**Terrain vertex data:** one `uint32` per render vertex, `code = simTri<<10 | i<<5 | j` (k ≤ 31). The vertex shader fetches the triangle's three cell ids from `texTri`, their unit positions from `texPos`, and uses the weights `((k−i−j)/k, i/k, j/k)`. Vertices are shared: first the N cell vertices, then k−1 per grid edge, then the interior points of each triangle, so the mesh is watertight and 4 bytes per vertex. The mesh is built in a worker (`mesh.worker.ts`). It is split into 20 chunks, each triangle going to the nearest icosahedron face centre, each with a bounding sphere. Chunks behind the horizon (by the angle between chunk centre and camera, plus the chunk radius) are skipped, and chunks upload 2 per frame so the main thread never blocks.
 
 **Data textures** (width 1024, height ⌈N/1024⌉):
 - `texTri` (RGBA32UI): triangle → cell ids
+- `texPos` (RGBA32F): cell unit position
 - `texA` (RGBA32F): elev, tempMean, precip, tempAmp
-- `texB` (RGBA32F): gradient (tangent 3D, m/m), roughness
-- `texC` (RGBA8): biome, ice, river, plate (or overlay category)
-- `texOverlay` (RGBA8): per-cell overlay colour from the active layer
+- `texB` (RGBA32F): gradient (tangent 3D, m/m, least-squares over neighbours), roughness
+- `texC` (RGBA8): biome, ice·255, plate, flags (bit 0 continental, bit 1 lake, bit 2 river)
+- `texX` (RGBA32F): cloud, mana, wind u, wind v
+- `texOverlay` (RGBA8, session 3): per-cell overlay colour from the active layer
+
+`texA` and `texB` are double-buffered: a new frame goes into the back pair and `uBlend` cross-fades over 0.25 s, so a sim tick never pops.
 
 A new sim frame is a `texSubImage2D` of changed textures (about 1.3 MB at size M), under 1 ms.
 
@@ -642,3 +651,4 @@ interface SnapshotStore { put(year, bytes): Promise<void>; nearestBefore(year): 
 ## Change log
 
 - Session 1: initial design.
+- Session 1 (late): tectonics retuned after seeing the first globe. Continental target 1.08 → 1.4, oceanic freeboard 350 → 120 m/km, collision cap 80 → 70 km, in-plate hole healing, crustal spreading (6b), collision drag, erosion toward sea-level base level with sediment deposition on margins. Climate EBM retuned (700 SOR sweeps, ice albedo 0.62, ice-free albedo with a P₂ term, D ∝ √(24/day)/R). Render mesh changed to 4-byte encoded vertices.

@@ -199,7 +199,8 @@ export function createWorld(settings: WorldSettings): World {
   }
 
   // --- cratons (initial continental nuclei) ---
-  const contTarget = clamp((1 - params.oceanFraction) * 1.08, 0, 0.95) * 4 * Math.PI;
+  // Continental crust includes submerged shelves: Earth has 29% land but 41% continental crust.
+  const contTarget = clamp((1 - params.oceanFraction) * 1.4, 0, 0.95) * 4 * Math.PI;
   // Early (Archean-style) nuclei hold about half of the final continental area.
   const cratonTotal = 0.5 * contTarget;
   const isCont = new Uint8Array(N);
