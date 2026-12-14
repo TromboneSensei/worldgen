@@ -1,0 +1,385 @@
+// Climate (DESIGN.md §3.2) and biomes (§3.4). Pure functions of their inputs.
+
+import { DEG, PI, clamp, dacos, dcos, dlog, dsin, dsqrt, smoothstep } from './dmath.ts';
+import type { Grid } from './grid.ts';
+
+export interface ClimateParams {
+  tiltDeg: number;
+  dayHours: number;
+  luminosity: number;
+  radiusEarth: number;
+  gravity: number;
+  oceanFraction: number;
+  co2: number;
+  forcing: number; // multiplicative insolation forcing (orbital), 0 = none
+  aerosolC: number; // global temperature offset from aerosols / impacts (°C)
+}
+
+export interface ClimateInput {
+  elev: Float32Array;
+  seaLevel: number;
+  oceansExist: boolean;
+  surfaceTempK: number;
+  orogeny: Float32Array;
+  params: ClimateParams;
+}
+
+export interface ClimateOutput {
+  tempMean: Float32Array;
+  tempAmp: Float32Array;
+  precip: Float32Array;
+  windE: Float32Array;
+  windN: Float32Array;
+  cloud: Float32Array;
+  ice: Float32Array;
+  bandT: Float64Array; // diagnostic: EBM band temperatures (°C)
+}
+
+export const BANDS = 180;
+const S0 = 1361;
+
+/** Daily-mean insolation at latitude phi (rad) and declination delta (rad), W/m². */
+export function dailyInsolation(S: number, phi: number, delta: number): number {
+  const sp = dsin(phi), cp = dcos(phi), sd = dsin(delta), cd = dcos(delta);
+  let cosH = cp * cd === 0 ? (sp * sd > 0 ? -1 : 1) : -(sp / cp) * (sd / cd);
+  cosH = clamp(cosH, -1, 1);
+  const h0 = dacos(cosH);
+  const q = (S / PI) * (h0 * sp * sd + cp * cd * dsin(h0));
+  return q > 0 ? q : 0;
+}
+
+export interface BandClimate {
+  T: Float64Array; // annual mean °C per band
+  amp: Float64Array; // seasonal half-range of insolation-driven temperature (°C, land)
+  Qmean: Float64Array;
+}
+
+/** North (1975)-style 1-D energy balance model on latitude bands, relaxed to steady state. */
+const EBM_ITERATIONS = 700;
+const ICE_ALBEDO = 0.62;
+
+export function energyBalance(p: ClimateParams): BandClimate {
+  const S = S0 * p.luminosity * (1 + p.forcing);
+  const eps = p.tiltDeg * DEG;
+  const Qmean = new Float64Array(BANDS);
+  const Qmax = new Float64Array(BANDS);
+  const Qmin = new Float64Array(BANDS);
+  const MONTHS = 24;
+  for (let b = 0; b < BANDS; b++) {
+    const phi = (-89.5 + b) * DEG;
+    let sum = 0;
+    let mx = -1;
+    let mn = 1e9;
+    for (let m = 0; m < MONTHS; m++) {
+      const delta = eps * dsin((2 * PI * (m + 0.5)) / MONTHS);
+      const q = dailyInsolation(S, phi, delta);
+      sum += q;
+      if (q > mx) mx = q;
+      if (q < mn) mn = q;
+    }
+    Qmean[b] = sum / MONTHS;
+    Qmax[b] = mx;
+    Qmin[b] = mn;
+  }
+  const A = 203.3 - 20 * log2Approx(p.co2 / 280);
+  const B = 2.09;
+  // Meridional heat diffusion: weaker on fast rotators' opposite (slow rotators mix
+  // more), weaker on big planets. Tuned so Earth gives ~16 C mean, ~29 C equator, ~-9 C at 85 deg.
+  const D = (0.55 * dsqrt(24 / p.dayHours)) / p.radiusEarth;
+  const dphi = DEG;
+  const cosC = new Float64Array(BANDS);
+  const cosE = new Float64Array(BANDS + 1);
+  const albFree = new Float64Array(BANDS);
+  for (let b = 0; b < BANDS; b++) {
+    cosC[b] = dcos((-89.5 + b) * DEG);
+    const x = dsin((-89.5 + b) * DEG);
+    // ice-free albedo rises toward the poles (low sun angle, cloudier): 0.31 + 0.08 P2(x)
+    albFree[b] = 0.31 + 0.08 * (1.5 * x * x - 0.5);
+  }
+  for (let b = 0; b <= BANDS; b++) cosE[b] = dcos((-90 + b) * DEG);
+  const kPs = new Float64Array(BANDS);
+  const kMs = new Float64Array(BANDS);
+  for (let b = 0; b < BANDS; b++) {
+    kPs[b] = b < BANDS - 1 ? (D * cosE[b + 1]) / (dphi * dphi * cosC[b]) : 0;
+    kMs[b] = b > 0 ? (D * cosE[b]) / (dphi * dphi * cosC[b]) : 0;
+  }
+  // Successive over-relaxation; the ice-albedo switch makes it nonlinear, so relax
+  // toward each band's Gauss-Seidel value. A fixed iteration count keeps it deterministic.
+  const T = new Float64Array(BANDS).fill(15);
+  const OMEGA = 1.8;
+  for (let it = 0; it < EBM_ITERATIONS; it++) {
+    for (let b = 0; b < BANDS; b++) {
+      const tb = T[b];
+      const a0 = albFree[b];
+      const albedo = a0 + (ICE_ALBEDO - a0) * (1 - smoothstep(-12, -8, tb));
+      const kP = kPs[b];
+      const kM = kMs[b];
+      const tp = b < BANDS - 1 ? T[b + 1] : 0;
+      const tm = b > 0 ? T[b - 1] : 0;
+      const gs = (Qmean[b] * (1 - albedo) - A + kP * tp + kM * tm) / (B + kP + kM);
+      T[b] = tb + OMEGA * (gs - tb);
+    }
+  }
+  const amp = new Float64Array(BANDS);
+  for (let b = 0; b < BANDS; b++) amp[b] = 0.07 * 0.5 * (Qmax[b] - Qmin[b]);
+  for (let b = 0; b < BANDS; b++) T[b] += p.aerosolC;
+  return { T, amp, Qmean };
+}
+
+function log2Approx(x: number): number {
+  // log2 via the deterministic natural log
+  return x > 0 ? dlog(x) / 0.6931471805599453 : 0;
+}
+
+function bandValue(arr: Float64Array, latRad: number): number {
+  const x = latRad / DEG + 89.5;
+  if (x <= 0) return arr[0];
+  if (x >= BANDS - 1) return arr[BANDS - 1];
+  const i = Math.floor(x);
+  const t = x - i;
+  return arr[i] * (1 - t) + arr[i + 1] * t;
+}
+
+/** Number of atmospheric circulation cells per hemisphere for a day length. */
+export function circulationCells(dayHours: number): number {
+  return clamp(Math.round(3 * dsqrt(24 / dayHours)), 1, 7);
+}
+
+/**
+ * Prevailing surface wind (m/s, east/north) and the ascending-air factor A in [0,1]
+ * (1 at rainy convergence latitudes, 0 at dry subsidence latitudes).
+ */
+export function windAt(latRad: number, nCells: number, out: number[]): void {
+  const latDeg = latRad / DEG;
+  const a = latDeg < 0 ? -latDeg : latDeg;
+  const w = 90 / nCells;
+  const u = a / w;
+  let j = Math.floor(u);
+  if (j >= nCells) j = nCells - 1;
+  const frac = u - j;
+  const speed = 8 * dsin(PI * clamp(frac, 0, 1));
+  const easterly = j % 2 === 0;
+  const zonal = easterly ? -speed : speed;
+  const poleward = j % 2 === 1;
+  const hemi = latDeg < 0 ? -1 : 1;
+  out[0] = zonal;
+  out[1] = hemi * (poleward ? 1 : -1) * 0.35 * speed;
+  const c = dcos(PI * u);
+  out[2] = 0.5 + 0.5 * c; // ascending factor
+}
+
+/** Climate solve for a whole planet. */
+export function computeClimate(g: Grid, inp: ClimateInput): ClimateOutput {
+  const N = g.N;
+  const p = inp.params;
+  const tempMean = new Float32Array(N);
+  const tempAmp = new Float32Array(N);
+  const precip = new Float32Array(N);
+  const windE = new Float32Array(N);
+  const windN = new Float32Array(N);
+  const cloud = new Float32Array(N);
+  const ice = new Float32Array(N);
+  const bands = energyBalance(p);
+  const L = inp.seaLevel;
+  const e = inp.elev;
+  const excess = inp.surfaceTempK - 288 > 0 ? inp.surfaceTempK - 288 : 0;
+  const nCells = circulationCells(p.dayHours);
+  const tmp = [0, 0, 0];
+  const ascend = new Float32Array(N);
+  const isOcean = new Uint8Array(N);
+
+  for (let c = 0; c < N; c++) {
+    const lat = g.lat[c];
+    const ocean = inp.oceansExist && e[c] < L;
+    isOcean[c] = ocean ? 1 : 0;
+    let T = bandValue(bands.T, lat) + excess;
+    const height = e[c] - (inp.oceansExist ? L : 0);
+    if (!ocean && height > 0) T -= (6.5 * p.gravity * height) / 1000;
+    tempMean[c] = T;
+    windAt(lat, nCells, tmp);
+    windE[c] = tmp[0];
+    windN[c] = tmp[1];
+    ascend[c] = tmp[2];
+  }
+
+  // seasonal amplitude: oceans damp, coasts partly
+  for (let c = 0; c < N; c++) {
+    const base = bandValue(bands.amp, g.lat[c]);
+    let fac = 1;
+    if (isOcean[c]) fac = 0.35;
+    else {
+      for (let q = g.nbrStart[c]; q < g.nbrStart[c + 1]; q++) {
+        if (isOcean[g.nbr[q]]) {
+          fac = 0.75;
+          break;
+        }
+      }
+    }
+    tempAmp[c] = base * fac;
+  }
+
+  if (!inp.oceansExist || excess > 60) {
+    // no water cycle yet: dry, clear, no ice
+    for (let c = 0; c < N; c++) cloud[c] = excess > 600 ? 0.6 : 0.05;
+    return { tempMean, tempAmp, precip, windE, windN, cloud, ice, bandT: bands.T };
+  }
+
+  // --- moisture transport ---
+  const NB = g.nbr;
+  const NS = g.nbrStart;
+  const wts = new Float64Array(NB.length);
+  const rain = new Float64Array(N);
+  const E = new Float64Array(N);
+  const spacingKm = g.spacing * 6371 * p.radiusEarth;
+  for (let c = 0; c < N; c++) {
+    const cx = g.pos[c * 3], cy = g.pos[c * 3 + 1], cz = g.pos[c * 3 + 2];
+    let wx = windE[c] * g.east[c * 3] + windN[c] * g.north[c * 3];
+    let wy = windE[c] * g.east[c * 3 + 1] + windN[c] * g.north[c * 3 + 1];
+    let wz = windE[c] * g.east[c * 3 + 2] + windN[c] * g.north[c * 3 + 2];
+    const wl = dsqrt(wx * wx + wy * wy + wz * wz);
+    if (wl > 1e-9) {
+      wx /= wl;
+      wy /= wl;
+      wz /= wl;
+    }
+    const deg = NS[c + 1] - NS[c];
+    let sum = 0;
+    let uplift = 0;
+    const hc = e[c] > L ? e[c] : L;
+    for (let q = NS[c]; q < NS[c + 1]; q++) {
+      const n = NB[q];
+      let dx = g.pos[n * 3] - cx, dy = g.pos[n * 3 + 1] - cy, dz = g.pos[n * 3 + 2] - cz;
+      const dp = dx * cx + dy * cy + dz * cz;
+      dx -= dp * cx;
+      dy -= dp * cy;
+      dz -= dp * cz;
+      const dl = dsqrt(dx * dx + dy * dy + dz * dz);
+      const dot = (dx * wx + dy * wy + dz * wz) / dl;
+      const wgt = (dot > 0 ? dot : 0) * (wl > 0.5 ? 1 : 0) + 0.12 / deg;
+      wts[q] = wgt;
+      sum += wgt;
+      if (dot > 0) {
+        const hn = e[n] > L ? e[n] : L;
+        if (hn > hc) uplift += dot * (hn - hc);
+      }
+    }
+    for (let q = NS[c]; q < NS[c + 1]; q++) wts[q] /= sum;
+    const slope = uplift / spacingKm; // m per km along the wind
+    rain[c] = clamp(0.04 + 0.12 * ascend[c] + 0.55 * clamp(slope / 12, 0, 1), 0.02, 0.92);
+    const T = tempMean[c];
+    E[c] = isOcean[c] ? clamp((T + 2) / 28, 0.05, 1.4) : 0.12 * clamp((T + 5) / 30, 0, 1);
+  }
+  const iters = clamp(Math.round(0.35 * g.f), 10, 40);
+  let q = Float64Array.from(E);
+  let q2 = new Float64Array(N);
+  for (let it = 0; it < iters; it++) {
+    q2.set(E);
+    for (let c = 0; c < N; c++) {
+      const out = q[c] * (1 - rain[c]);
+      if (out <= 0) continue;
+      for (let s = NS[c]; s < NS[c + 1]; s++) q2[NB[s]] += out * wts[s];
+    }
+    const t = q;
+    q = q2;
+    q2 = t;
+  }
+  let pSum = 0;
+  let aSum = 0;
+  for (let c = 0; c < N; c++) {
+    const v = rain[c] * q[c];
+    precip[c] = v;
+    pSum += v * g.area[c];
+    aSum += g.area[c];
+  }
+  const target = 1000 * clamp(p.oceanFraction / 0.7, 0.2, 1.3);
+  const scale = pSum > 0 ? (target * aSum) / pSum : 0;
+  for (let c = 0; c < N; c++) {
+    precip[c] *= scale;
+    cloud[c] = clamp(0.1 + 0.5 * clamp(precip[c] / 2000, 0, 1) + 0.25 * ascend[c], 0, 1);
+    const T = tempMean[c];
+    ice[c] = isOcean[c] ? smoothstep(-8, -14, T) : smoothstep(-6, -14, T) * (precip[c] > 50 ? 1 : 0.5);
+  }
+  return { tempMean, tempAmp, precip, windE, windN, cloud, ice, bandT: bands.T };
+}
+
+// ---------- biomes ----------
+export const BIOME = {
+  deepOcean: 0, ocean: 1, shelf: 2, reef: 3, seaIce: 4, lake: 5, iceSheet: 6, tundra: 7, taiga: 8,
+  coldDesert: 9, grassland: 10, temperateForest: 11, temperateRainforest: 12, mediterranean: 13,
+  hotDesert: 14, savanna: 15, tropicalSeasonal: 16, rainforest: 17, alpine: 18, wetland: 19,
+  barren: 20, lava: 21,
+} as const;
+
+export const BIOME_NAMES = [
+  'Deep ocean', 'Ocean', 'Shelf sea', 'Reef', 'Sea ice', 'Lake', 'Ice sheet', 'Tundra', 'Boreal forest',
+  'Cold desert', 'Temperate grassland', 'Temperate forest', 'Temperate rainforest', 'Mediterranean shrubland',
+  'Hot desert', 'Savanna', 'Tropical seasonal forest', 'Tropical rainforest', 'Alpine', 'Wetland',
+  'Barren rock', 'Lava',
+];
+
+export interface BiomeInput {
+  elev: Float32Array;
+  seaLevel: number;
+  oceansExist: boolean;
+  surfaceTempK: number;
+  vegetated: boolean;
+  lifeExists: boolean;
+  orogeny: Float32Array;
+  tempMean: Float32Array;
+  tempAmp: Float32Array;
+  precip: Float32Array;
+  ice: Float32Array;
+  lake: Float32Array;
+  discharge: Float32Array;
+}
+
+export function computeBiomes(N: number, b: BiomeInput): Uint8Array {
+  const out = new Uint8Array(N);
+  const L = b.seaLevel;
+  for (let c = 0; c < N; c++) {
+    if (b.surfaceTempK > 1300) {
+      out[c] = BIOME.lava;
+      continue;
+    }
+    const T = b.tempMean[c];
+    const P = b.precip[c];
+    const e = b.elev[c];
+    if (b.oceansExist && e < L) {
+      const depth = L - e;
+      if (T - b.tempAmp[c] < -2 && b.ice[c] > 0.3) out[c] = BIOME.seaIce;
+      else if (depth < 200) out[c] = b.lifeExists && T > 20 ? BIOME.reef : BIOME.shelf;
+      else if (depth < 2000) out[c] = BIOME.ocean;
+      else out[c] = BIOME.deepOcean;
+      continue;
+    }
+    if (b.lake[c] > 0.5) {
+      out[c] = BIOME.lake;
+      continue;
+    }
+    if (b.ice[c] > 0.5) {
+      out[c] = BIOME.iceSheet;
+      continue;
+    }
+    if (!b.vegetated) {
+      out[c] = BIOME.barren;
+      continue;
+    }
+    if (T < -2) out[c] = BIOME.tundra;
+    else if (T < 0 && b.orogeny[c] > 0.3) out[c] = BIOME.alpine;
+    else if (b.discharge[c] > 200 && P > 500 && T > 0) out[c] = BIOME.wetland;
+    else if (T < 5) out[c] = P >= 300 ? BIOME.taiga : BIOME.coldDesert;
+    else if (T < 12 && P < 250) out[c] = BIOME.coldDesert;
+    else if (T < 18) {
+      if (P < 250) out[c] = BIOME.coldDesert;
+      else if (P < 600) out[c] = T >= 12 && P >= 300 && b.tempAmp[c] < 8 ? BIOME.mediterranean : BIOME.grassland;
+      else if (P < 1800) out[c] = BIOME.temperateForest;
+      else out[c] = BIOME.temperateRainforest;
+    } else {
+      if (P < 250) out[c] = BIOME.hotDesert;
+      else if (P < 1200) out[c] = BIOME.savanna;
+      else if (P < 2000 || T < 20) out[c] = BIOME.tropicalSeasonal;
+      else out[c] = BIOME.rainforest;
+    }
+  }
+  return out;
+}

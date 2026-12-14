@@ -1,0 +1,5 @@
+node_modules
+dist
+.vite
+*.log
+/tests/e2e/out

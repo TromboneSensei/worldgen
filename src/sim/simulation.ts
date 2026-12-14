@@ -1,0 +1,159 @@
+// The simulation scheduler (DESIGN.md §3.0). Advances a World through whole ticks.
+// This module never reads a clock: the driver decides when to call it.
+
+import { dexp } from './dmath.ts';
+import { fingerprint } from './fingerprint.ts';
+import type { ClimateHydroInput, ClimateHydroOutput, JobExecutor } from './jobs.ts';
+import { planetName, type WorldSettings } from './settings.ts';
+import { rasterize, solveSeaLevel, tectonicStep, updateMana } from './tectonics.ts';
+import { FORMATION_TAU, T_EQ, addEvent, createWorld, era, geoDt, type World } from './world.ts';
+
+/** Years at which the 'life' and 'people' starts begin (interim until sessions 4 and 5). */
+export const START_YEAR = { molten: 0, life: 700e6, people: 4.0e9 } as const;
+/** Interim plant cover until the life layer exists (session 4). */
+export const INTERIM_VEGETATION_DELAY = 500e6;
+
+export class Simulation {
+  world: World;
+  private exec: JobExecutor;
+  private pending: Promise<ClimateHydroOutput> | null = null;
+
+  private constructor(world: World, exec: JobExecutor) {
+    this.world = world;
+    this.exec = exec;
+  }
+
+  /** Creates a world at t = 0 and solves its initial climate. */
+  static async create(settings: WorldSettings, exec: JobExecutor): Promise<Simulation> {
+    const w = createWorld(settings);
+    w.name = planetName(w.seed);
+    rasterize(w);
+    updateMana(w);
+    addEvent(w, 'world_created', { name: w.name });
+    const sim = new Simulation(w, exec);
+    sim.apply(await exec.submit(climateInput(w)));
+    return sim;
+  }
+
+  /** Wraps an already-built world (after loading a save). Re-submits the pending climate job. */
+  static fromWorld(world: World, exec: JobExecutor): Simulation {
+    const sim = new Simulation(world, exec);
+    if (world.climatePending) sim.pending = exec.submit(climateInput(world));
+    return sim;
+  }
+
+  /** Year at which the next tick would leave the current state. */
+  nextTickYear(): number {
+    return this.world.t + geoDt(this.world);
+  }
+
+  /** Runs exactly one tick. */
+  async tick(): Promise<void> {
+    const w = this.world;
+    if (this.pending) {
+      this.apply(await this.pending);
+      this.pending = null;
+      w.climatePending = false;
+    }
+    const dt = geoDt(w);
+    const dtMyr = dt / 1e6;
+    w.t += dt;
+    w.geoTicks++;
+
+    // formation: surface cooling, crust, oceans
+    w.surfaceTempK = T_EQ + (1800 - T_EQ) * dexp(-w.t / FORMATION_TAU);
+    if (!w.crustSolid && w.surfaceTempK < 1300) {
+      w.crustSolid = true;
+      addEvent(w, 'crust_solidified', { surfaceTempK: Math.round(w.surfaceTempK) });
+    }
+
+    tectonicStep(w, dtMyr, w.oceansExist);
+
+    if (!w.oceansExist && w.surfaceTempK < 400) {
+      w.oceansExist = true;
+      w.oceansSince = w.t;
+      w.waterInventory = (w.params.oceanFraction * 3700 * 4 * Math.PI) / w.params.gravity;
+      addEvent(w, 'oceans_formed', {});
+    }
+    if (w.oceansExist) {
+      solveSeaLevel(w);
+      if (!w.reached.firstLand && w.landFraction > 0.005) {
+        w.reached.firstLand = w.t;
+        addEvent(w, 'first_land_emerges', { landFraction: Math.round(w.landFraction * 1000) / 1000 });
+      }
+      if (!w.vegetated && w.t - w.oceansSince >= INTERIM_VEGETATION_DELAY) w.vegetated = true;
+    } else {
+      w.landFraction = 1;
+    }
+    updateMana(w);
+
+    this.pending = this.exec.submit(climateInput(w));
+    w.climatePending = true;
+  }
+
+  /** Processes every tick that completes at or before `year`. `stop()` is polled between ticks. */
+  async advanceTo(year: number, stop?: () => boolean): Promise<void> {
+    while (this.nextTickYear() <= year) {
+      await this.tick();
+      if (stop && stop()) return;
+    }
+  }
+
+  /** Waits for the outstanding climate job and applies it (used before saving or inspecting). */
+  async settle(): Promise<void> {
+    if (this.pending) {
+      const out = await this.pending;
+      this.pending = null;
+      this.apply(out);
+      this.world.climatePending = false;
+    }
+  }
+
+  fingerprint(): string {
+    return fingerprint(this.world);
+  }
+
+  era(): string {
+    return era(this.world);
+  }
+
+  private apply(o: ClimateHydroOutput): void {
+    const f = this.world.f;
+    f.tempMean = o.tempMean;
+    f.tempAmp = o.tempAmp;
+    f.precip = o.precip;
+    f.windE = o.windE;
+    f.windN = o.windN;
+    f.cloud = o.cloud;
+    f.ice = o.ice;
+    f.biome = o.biome;
+    f.flowTo = o.flowTo;
+    f.discharge = o.discharge;
+    f.lake = o.lake;
+  }
+}
+
+export function climateInput(w: World): ClimateHydroInput {
+  return {
+    kind: 'climateHydro',
+    f: w.grid.f,
+    elev: w.f.elev.slice(),
+    orogeny: w.f.orogeny.slice(),
+    seaLevel: w.seaLevel,
+    oceansExist: w.oceansExist,
+    surfaceTempK: w.surfaceTempK,
+    vegetated: w.vegetated,
+    radiusKm: w.params.radiusKm,
+    params: {
+      tiltDeg: w.params.tiltDeg,
+      dayHours: w.params.dayHours,
+      luminosity: w.params.luminosity,
+      radiusEarth: w.params.radiusEarth,
+      gravity: w.params.gravity,
+      oceanFraction: w.params.oceanFraction,
+      co2: 280,
+      forcing: 0,
+      aerosolC: 0,
+    },
+  };
+}

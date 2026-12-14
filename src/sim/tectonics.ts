@@ -1,0 +1,641 @@
+// Plate tectonics with plate-frame particles (DESIGN.md §3.1).
+// Crust lives at fixed frame cells of each plate; plates rotate as rigid bodies,
+// so no numerical diffusion accumulates. Each tick: rotate, forward-splat,
+// resolve convergence (subduction / collision), fill gaps (ridges), hotspots, age.
+
+import { DEG, clamp, dcos, dexp, dsin, dsqrt } from './dmath.ts';
+import { locate } from './grid.ts';
+import { hash32 } from './rng.ts';
+import { BOUNDARY, isostasy, type Tectonics, type World } from './world.ts';
+
+const MAX_CAND = 8;
+
+// Scratch buffers reused between ticks (not part of state).
+let scratchN = 0;
+let claimHead: Int32Array;
+let winnerPlate: Int16Array;
+let isHole: Uint8Array;
+let scratchCap = 0;
+let claimCell: Int32Array;
+let claimPart: Int32Array;
+let claimDot: Float64Array;
+let claimNext: Int32Array;
+let dead: Uint8Array;
+let arcCont: Uint8Array;
+let arcOcean: Uint8Array;
+let collAdd: Float32Array;
+
+function ensureScratch(N: number, cap: number): void {
+  if (scratchN !== N) {
+    scratchN = N;
+    claimHead = new Int32Array(N);
+    winnerPlate = new Int16Array(N);
+    isHole = new Uint8Array(N);
+  }
+  if (scratchCap < cap) {
+    scratchCap = cap;
+    claimCell = new Int32Array(cap);
+    claimPart = new Int32Array(cap);
+    claimDot = new Float64Array(cap);
+    claimNext = new Int32Array(cap);
+    dead = new Uint8Array(cap);
+    arcCont = new Uint8Array(cap);
+    arcOcean = new Uint8Array(cap);
+    collAdd = new Float32Array(cap);
+  }
+}
+
+/** Row-major 3x3 rotation matrix of plate p into m[0..8]. */
+function plateMatrix(T: Tectonics, p: number, m: Float64Array): void {
+  const w = T.quat[p * 4], x = T.quat[p * 4 + 1], y = T.quat[p * 4 + 2], z = T.quat[p * 4 + 3];
+  m[0] = 1 - 2 * (y * y + z * z);
+  m[1] = 2 * (x * y - w * z);
+  m[2] = 2 * (x * z + w * y);
+  m[3] = 2 * (x * y + w * z);
+  m[4] = 1 - 2 * (x * x + z * z);
+  m[5] = 2 * (y * z - w * x);
+  m[6] = 2 * (x * z - w * y);
+  m[7] = 2 * (y * z + w * x);
+  m[8] = 1 - 2 * (x * x + y * y);
+}
+
+function allocParticle(T: Tectonics): number {
+  if (T.freeCount > 0) return T.freeList[--T.freeCount];
+  if (T.hi >= T.cap) growParticles(T);
+  return T.hi++;
+}
+
+function growParticles(T: Tectonics): void {
+  const cap = T.cap * 2;
+  const grow = <A extends Int16Array | Int32Array | Float32Array | Uint8Array>(a: A, fill?: number): A => {
+    const b = new (a.constructor as new (n: number) => A)(cap);
+    if (fill !== undefined) b.fill(fill);
+    b.set(a);
+    return b;
+  };
+  T.pPlate = grow(T.pPlate, -1);
+  T.pFrame = grow(T.pFrame);
+  T.pThick = grow(T.pThick);
+  T.pAge = grow(T.pAge);
+  T.pOrog = grow(T.pOrog);
+  T.pVolc = grow(T.pVolc);
+  T.pType = grow(T.pType);
+  T.freeList = grow(T.freeList);
+  T.cap = cap;
+}
+
+function freeParticle(T: Tectonics, N: number, k: number): void {
+  const p = T.pPlate[k];
+  if (p < 0) return;
+  const idx = p * N + T.pFrame[k];
+  if (T.frameMap[idx] === k) T.frameMap[idx] = -1;
+  T.pPlate[k] = -1;
+  T.freeList[T.freeCount++] = k;
+}
+
+/** Buoyancy rank: continental beats oceanic; thicker continental, younger oceanic win. */
+function buoyancy(T: Tectonics, k: number): number {
+  return T.pType[k] === 1 ? 1e6 + T.pThick[k] : -T.pAge[k];
+}
+
+const mat = new Float64Array(9);
+const candPlate = new Int32Array(MAX_CAND);
+const candPart = new Int32Array(MAX_CAND);
+const candDot = new Float64Array(MAX_CAND);
+
+/** Collects the best claim per plate for cell c into cand* arrays; returns the count. */
+function gatherCandidates(T: Tectonics, c: number, skipDead: boolean): number {
+  let n = 0;
+  for (let i = claimHead[c]; i >= 0; i = claimNext[i]) {
+    const k = claimPart[i];
+    if (skipDead && (dead[k] || T.pPlate[k] < 0)) continue;
+    const p = T.pPlate[k];
+    let j = 0;
+    while (j < n && candPlate[j] !== p) j++;
+    if (j === n) {
+      if (n === MAX_CAND) continue;
+      candPlate[n] = p;
+      candPart[n] = k;
+      candDot[n] = claimDot[i];
+      n++;
+    } else if (claimDot[i] > candDot[j] || (claimDot[i] === candDot[j] && k < candPart[j])) {
+      candPart[j] = k;
+      candDot[j] = claimDot[i];
+    }
+  }
+  return n;
+}
+
+function bestCandidate(T: Tectonics, n: number): number {
+  let b = 0;
+  for (let j = 1; j < n; j++) {
+    const bj = buoyancy(T, candPart[j]);
+    const bb = buoyancy(T, candPart[b]);
+    if (bj > bb || (bj === bb && candPlate[j] < candPlate[b])) b = j;
+  }
+  return b;
+}
+
+export interface TectonicStats {
+  newCrustCells: number;
+  subducted: number;
+  collisions: number;
+  rifts: number;
+}
+
+/** One tectonic tick of dtMyr million years. Updates particles and rasterizes cell fields. */
+export function tectonicStep(w: World, dtMyr: number, withErosion = false): TectonicStats {
+  const g = w.grid;
+  const N = g.N;
+  const T = w.tect;
+  const P = g.pos;
+  ensureScratch(N, T.cap + N);
+  const stats: TectonicStats = { newCrustCells: 0, subducted: 0, collisions: 0, rifts: 0 };
+
+  // 1. rotate plates
+  for (let p = 0; p < T.Pcap; p++) {
+    if (!T.alive[p]) continue;
+    const half = 0.5 * T.omega[p] * dtMyr;
+    const s = dsin(half);
+    const dw = dcos(half), dx = T.axis[p * 3] * s, dy = T.axis[p * 3 + 1] * s, dz = T.axis[p * 3 + 2] * s;
+    const qw = T.quat[p * 4], qx = T.quat[p * 4 + 1], qy = T.quat[p * 4 + 2], qz = T.quat[p * 4 + 3];
+    let nw = dw * qw - dx * qx - dy * qy - dz * qz;
+    let nx = dw * qx + dx * qw + dy * qz - dz * qy;
+    let ny = dw * qy - dx * qz + dy * qw + dz * qx;
+    let nz = dw * qz + dx * qy - dy * qx + dz * qw;
+    const inv = 1 / dsqrt(nw * nw + nx * nx + ny * ny + nz * nz);
+    nw *= inv;
+    nx *= inv;
+    ny *= inv;
+    nz *= inv;
+    T.quat[p * 4] = nw;
+    T.quat[p * 4 + 1] = nx;
+    T.quat[p * 4 + 2] = ny;
+    T.quat[p * 4 + 3] = nz;
+  }
+
+  // 2. forward splat
+  claimHead.fill(-1);
+  let nClaims = 0;
+  for (let p = 0; p < T.Pcap; p++) {
+    if (!T.alive[p]) continue;
+    plateMatrix(T, p, mat);
+    const base = p * N;
+    let hint = -1;
+    for (let s = 0; s < N; s++) {
+      const k = T.frameMap[base + s];
+      if (k < 0) continue;
+      const sx = P[s * 3], sy = P[s * 3 + 1], sz = P[s * 3 + 2];
+      const x = mat[0] * sx + mat[1] * sy + mat[2] * sz;
+      const y = mat[3] * sx + mat[4] * sy + mat[5] * sz;
+      const z = mat[6] * sx + mat[7] * sy + mat[8] * sz;
+      const c = locate(g, x, y, z, hint);
+      hint = c;
+      claimCell[nClaims] = c;
+      claimPart[nClaims] = k;
+      claimDot[nClaims] = x * P[c * 3] + y * P[c * 3 + 1] + z * P[c * 3 + 2];
+      claimNext[nClaims] = claimHead[c];
+      claimHead[c] = nClaims;
+      nClaims++;
+    }
+  }
+
+  // 3a. convergence: mark losers and record effects on winners
+  dead.fill(0, 0, T.hi);
+  arcCont.fill(0, 0, T.hi);
+  arcOcean.fill(0, 0, T.hi);
+  collAdd.fill(0, 0, T.hi);
+  const boundary = w.f.boundary;
+  boundary.fill(0);
+  for (let c = 0; c < N; c++) {
+    const n = gatherCandidates(T, c, false);
+    if (n < 2) continue;
+    const b = bestCandidate(T, n);
+    const kw = candPart[b];
+    for (let j = 0; j < n; j++) {
+      if (j === b) continue;
+      const kl = candPart[j];
+      dead[kl] = 1;
+      if (T.pType[kl] === 0) {
+        if (T.pType[kw] === 1) arcCont[kw] = 1;
+        else arcOcean[kw] = 1;
+        boundary[c] = BOUNDARY.convergent;
+      } else {
+        const add = 0.5 * T.pThick[kl];
+        if (add > collAdd[kw]) collAdd[kw] = add;
+        boundary[c] = BOUNDARY.collision;
+      }
+    }
+  }
+  for (let k = 0; k < T.hi; k++) {
+    if (T.pPlate[k] < 0 || dead[k]) continue;
+    if (collAdd[k] > 0) {
+      T.pThick[k] = Math.min(80, T.pThick[k] + collAdd[k]);
+      T.pOrog[k] = 1;
+      stats.collisions++;
+    }
+    if (arcCont[k]) {
+      T.pThick[k] = Math.min(80, T.pThick[k] + 1.2 * dtMyr);
+      if (T.pOrog[k] < 0.6) T.pOrog[k] = 0.6;
+      T.pVolc[k] = Math.min(1, T.pVolc[k] + 0.5);
+    } else if (arcOcean[k]) {
+      T.pThick[k] = Math.min(40, T.pThick[k] + 3.0 * dtMyr);
+      T.pVolc[k] = Math.min(1, T.pVolc[k] + 0.5);
+    }
+  }
+
+  // 3b. winners among surviving particles
+  const cellPart = T.cellPart;
+  const prevPlate = w.f.plate;
+  for (let c = 0; c < N; c++) {
+    const n = gatherCandidates(T, c, true);
+    if (n === 0) {
+      isHole[c] = 1;
+      cellPart[c] = -1;
+      winnerPlate[c] = -1;
+      continue;
+    }
+    isHole[c] = 0;
+    const b = n === 1 ? 0 : bestCandidate(T, n);
+    cellPart[c] = candPart[b];
+    winnerPlate[c] = candPlate[b];
+  }
+
+  // 3c. free subducted / consumed particles
+  for (let k = 0; k < T.hi; k++) {
+    if (dead[k] && T.pPlate[k] >= 0) {
+      freeParticle(T, N, k);
+      stats.subducted++;
+    }
+  }
+
+  // 3d. holes: hidden-duplicate fill or new oceanic crust (divergence)
+  const plateCount = new Int32Array(MAX_CAND);
+  for (let c = 0; c < N; c++) {
+    if (!isHole[c]) continue;
+    let nc = 0;
+    for (let q = g.nbrStart[c]; q < g.nbrStart[c + 1]; q++) {
+      const p = winnerPlate[g.nbr[q]];
+      if (p < 0) continue;
+      let j = 0;
+      while (j < nc && candPlate[j] !== p) j++;
+      if (j === nc) {
+        if (nc === MAX_CAND) continue;
+        candPlate[nc] = p;
+        plateCount[nc] = 0;
+        nc++;
+      }
+      plateCount[j]++;
+    }
+    if (nc === 0) {
+      candPlate[0] = prevPlate[c];
+      plateCount[0] = 1;
+      nc = 1;
+    }
+    // ascending plate order for the backward lookups
+    for (let a = 1; a < nc; a++) {
+      for (let b2 = a; b2 > 0 && candPlate[b2] < candPlate[b2 - 1]; b2--) {
+        const tp = candPlate[b2];
+        candPlate[b2] = candPlate[b2 - 1];
+        candPlate[b2 - 1] = tp;
+        const tc = plateCount[b2];
+        plateCount[b2] = plateCount[b2 - 1];
+        plateCount[b2 - 1] = tc;
+      }
+    }
+    const cx = P[c * 3], cy = P[c * 3 + 1], cz = P[c * 3 + 2];
+    let found = -1;
+    let foundPlate = -1;
+    let bestJ = 0;
+    for (let j = 0; j < nc; j++) {
+      const p = candPlate[j];
+      if (plateCount[j] > plateCount[bestJ]) bestJ = j;
+      if (!T.alive[p]) continue;
+      plateMatrix(T, p, mat);
+      // inverse rotation = transpose
+      const x = mat[0] * cx + mat[3] * cy + mat[6] * cz;
+      const y = mat[1] * cx + mat[4] * cy + mat[7] * cz;
+      const z = mat[2] * cx + mat[5] * cy + mat[8] * cz;
+      const s = locate(g, x, y, z);
+      const k = T.frameMap[p * N + s];
+      if (k >= 0 && T.pPlate[k] === p) {
+        found = k;
+        foundPlate = p;
+        break;
+      }
+    }
+    if (found < 0) {
+      // divergent gap: new oceanic crust on the plate owning most neighbours
+      let p = candPlate[bestJ];
+      if (!T.alive[p]) {
+        p = -1;
+        for (let q = 0; q < T.Pcap; q++) if (T.alive[q]) { p = q; break; }
+      }
+      plateMatrix(T, p, mat);
+      const x = mat[0] * cx + mat[3] * cy + mat[6] * cz;
+      const y = mat[1] * cx + mat[4] * cy + mat[7] * cz;
+      const z = mat[2] * cx + mat[5] * cy + mat[8] * cz;
+      const s = locate(g, x, y, z);
+      const existing = T.frameMap[p * N + s];
+      if (existing >= 0 && T.pPlate[existing] === p) {
+        found = existing;
+      } else {
+        const k = allocParticle(T);
+        if (T.cap > scratchCap) ensureScratch(N, T.cap + N);
+        T.pPlate[k] = p;
+        T.pFrame[k] = s;
+        T.pType[k] = 0;
+        T.pThick[k] = 7;
+        T.pAge[k] = 0;
+        T.pOrog[k] = 0;
+        T.pVolc[k] = 0.3;
+        T.frameMap[p * N + s] = k;
+        found = k;
+        stats.newCrustCells++;
+      }
+      foundPlate = p;
+      boundary[c] = BOUNDARY.divergent;
+    }
+    cellPart[c] = found;
+    winnerPlate[c] = foundPlate;
+  }
+
+  // 4. hotspots (fixed in the mantle frame)
+  const H = T.hotspots.length / 3;
+  for (let h = 0; h < H; h++) {
+    const c = locate(g, T.hotspots[h * 3], T.hotspots[h * 3 + 1], T.hotspots[h * 3 + 2]);
+    hotspotGrow(T, cellPart[c], 3.0 * dtMyr);
+    for (let q = g.nbrStart[c]; q < g.nbrStart[c + 1]; q++) hotspotGrow(T, cellPart[g.nbr[q]], 1.5 * dtMyr);
+  }
+
+  // 5. ageing and decay
+  const orogDecay = dexp(-dtMyr / 60);
+  const volcDecay = dexp(-dtMyr / 5);
+  for (let k = 0; k < T.hi; k++) {
+    if (T.pPlate[k] < 0) continue;
+    T.pAge[k] += dtMyr;
+    T.pOrog[k] *= orogDecay;
+    T.pVolc[k] *= volcDecay;
+  }
+
+  // 6. kinematics: slab pull vs continental drag, slow random walk of the Euler axis
+  const plateCells = new Int32Array(T.Pcap);
+  const plateCont = new Int32Array(T.Pcap);
+  const plateSub = new Int32Array(T.Pcap);
+  const plateArea = new Float64Array(T.Pcap);
+  const plateContArea = new Float64Array(T.Pcap);
+  for (let c = 0; c < N; c++) {
+    const p = winnerPlate[c];
+    plateCells[p]++;
+    plateArea[p] += g.area[c];
+    if (T.pType[cellPart[c]] === 1) {
+      plateCont[p]++;
+      plateContArea[p] += g.area[c];
+    }
+    if (boundary[c] === BOUNDARY.convergent) plateSub[p]++;
+  }
+  for (let p = 0; p < T.Pcap; p++) {
+    if (!T.alive[p]) continue;
+    if (plateCells[p] === 0) {
+      // plate fully consumed: release its hidden particles
+      T.alive[p] = 0;
+      for (let k = 0; k < T.hi; k++) if (T.pPlate[k] === p) freeParticle(T, N, k);
+      continue;
+    }
+    const contFrac = plateCont[p] / plateCells[p];
+    const subFrac = plateSub[p] / plateCells[p];
+    let om = T.omega[p] / DEG;
+    om = om * (1 - 0.02 * dtMyr * contFrac) + 0.25 * dtMyr * subFrac + 0.02 * dtMyr * (0.6 - om);
+    T.omega[p] = clamp(om, 0.1, 1.6) * DEG;
+    const h1 = hash32(w.seed.lo, p, w.geoTicks, 0x5a17);
+    const h2 = hash32(w.seed.lo, p, w.geoTicks, 0x5a18);
+    const h3 = hash32(w.seed.lo, p, w.geoTicks, 0x5a19);
+    const amp = 0.05 * dtMyr * 2.3283064365386963e-10 * 2;
+    let ax = T.axis[p * 3] + amp * (h1 - 2147483648);
+    let ay = T.axis[p * 3 + 1] + amp * (h2 - 2147483648);
+    let az = T.axis[p * 3 + 2] + amp * (h3 - 2147483648);
+    const il = 1 / dsqrt(ax * ax + ay * ay + az * az);
+    ax *= il;
+    ay *= il;
+    az *= il;
+    T.axis[p * 3] = ax;
+    T.axis[p * 3 + 1] = ay;
+    T.axis[p * 3 + 2] = az;
+    // mantle heat under large (especially continental) plates drives rifting
+    const areaFrac = plateArea[p] / (4 * Math.PI);
+    const contShare = plateContArea[p] / plateArea[p];
+    const hNext = T.heat[p] + dtMyr * (areaFrac - 0.07) * (1 + 1.5 * contShare);
+    T.heat[p] = hNext > 0 ? hNext : 0;
+  }
+  // at most one rift per tick, lowest plate id first
+  const riftThreshold = 25 * (1 - 0.4 * w.params.harshness);
+  for (let p = 0; p < T.Pcap; p++) {
+    if (!T.alive[p] || T.heat[p] <= riftThreshold || plateArea[p] / (4 * Math.PI) < 0.08) continue;
+    if (splitPlate(w, p, winnerPlate)) {
+      stats.rifts++;
+      break;
+    }
+  }
+
+  // 7. continental growth: thick island arcs become continental crust
+  let contArea = 0;
+  for (let c = 0; c < N; c++) if (T.pType[cellPart[c]] === 1) contArea += g.area[c];
+  for (let c = 0; c < N && contArea < w.contTarget; c++) {
+    const k = cellPart[c];
+    if (T.pType[k] === 0 && T.pThick[k] >= 18) {
+      const e = isostasy(0, T.pThick[k], T.pAge[k]);
+      T.pType[k] = 1;
+      T.pThick[k] = Math.max(15, 35 + (e - 300) / 150);
+      contArea += g.area[c];
+    }
+  }
+
+  if (withErosion) erode(w, dtMyr);
+  rasterize(w, winnerPlate);
+  return stats;
+}
+
+/**
+ * Splits plate p along a great circle through its centroid (DESIGN.md §3.1 step 8).
+ * The new half shares the frame (same quaternion, same frame cells); both halves get
+ * Euler axes that move them away from the rift.
+ */
+function splitPlate(w: World, p: number, winners: Int16Array): boolean {
+  const T = w.tect;
+  const g = w.grid;
+  const N = g.N;
+  let q = -1;
+  for (let i = 0; i < T.Pcap; i++) {
+    if (!T.alive[i]) {
+      q = i;
+      break;
+    }
+  }
+  if (q < 0) return false;
+  // centroid of the plate's visible cells
+  let cx = 0, cy = 0, cz = 0;
+  for (let c = 0; c < N; c++) {
+    if (winners[c] !== p) continue;
+    cx += g.pos[c * 3] * g.area[c];
+    cy += g.pos[c * 3 + 1] * g.area[c];
+    cz += g.pos[c * 3 + 2] * g.area[c];
+  }
+  let il = 1 / dsqrt(cx * cx + cy * cy + cz * cz);
+  cx *= il;
+  cy *= il;
+  cz *= il;
+  const r = [0, 0, 0];
+  w.rngTect.unitVector(r);
+  const d = r[0] * cx + r[1] * cy + r[2] * cz;
+  let nx = r[0] - d * cx, ny = r[1] - d * cy, nz = r[2] - d * cz;
+  il = 1 / dsqrt(nx * nx + ny * ny + nz * nz);
+  nx *= il;
+  ny *= il;
+  nz *= il;
+  plateMatrix(T, p, mat);
+  const baseP = p * N;
+  const baseQ = q * N;
+  T.frameMap.fill(-1, baseQ, baseQ + N);
+  let moved = 0;
+  for (let s = 0; s < N; s++) {
+    const k = T.frameMap[baseP + s];
+    if (k < 0) continue;
+    const sx = g.pos[s * 3], sy = g.pos[s * 3 + 1], sz = g.pos[s * 3 + 2];
+    const x = mat[0] * sx + mat[1] * sy + mat[2] * sz;
+    const y = mat[3] * sx + mat[4] * sy + mat[5] * sz;
+    const z = mat[6] * sx + mat[7] * sy + mat[8] * sz;
+    if (x * nx + y * ny + z * nz > 0) {
+      T.frameMap[baseQ + s] = k;
+      T.frameMap[baseP + s] = -1;
+      T.pPlate[k] = q;
+      moved++;
+    }
+  }
+  for (let c = 0; c < N; c++) if (winners[c] === p && T.pPlate[T.cellPart[c]] === q) winners[c] = q;
+  // axis a = centroid × n moves the positive half along +n (away from the rift)
+  let ax = cy * nz - cz * ny, ay = cz * nx - cx * nz, az = cx * ny - cy * nx;
+  il = 1 / dsqrt(ax * ax + ay * ay + az * az);
+  ax *= il;
+  ay *= il;
+  az *= il;
+  T.alive[q] = 1;
+  for (let i = 0; i < 4; i++) T.quat[q * 4 + i] = T.quat[p * 4 + i];
+  T.axis[q * 3] = ax;
+  T.axis[q * 3 + 1] = ay;
+  T.axis[q * 3 + 2] = az;
+  T.omega[q] = 0.7 * DEG;
+  T.axis[p * 3] = -ax;
+  T.axis[p * 3 + 1] = -ay;
+  T.axis[p * 3 + 2] = -az;
+  T.omega[p] = 0.5 * DEG;
+  T.heat[p] = 0;
+  T.heat[q] = 0;
+  T.born[q] = w.t;
+  return moved > 0;
+}
+
+function hotspotGrow(T: Tectonics, k: number, add: number): void {
+  if (k < 0) return;
+  const cap = T.pType[k] === 1 ? 60 : 30;
+  if (T.pThick[k] < cap) T.pThick[k] = Math.min(cap, T.pThick[k] + add);
+  T.pVolc[k] = 1;
+}
+
+/** Copies particle data to cell fields and computes isostatic elevation. */
+export function rasterize(w: World, winners?: Int16Array): void {
+  const T = w.tect;
+  const f = w.f;
+  const N = w.grid.N;
+  const gInv = 1 / w.params.gravity;
+  const lo = -12000 * gInv;
+  const hi = 10000 * gInv;
+  let contArea = 0;
+  for (let c = 0; c < N; c++) {
+    const k = T.cellPart[c];
+    const p = winners ? winners[c] : T.pPlate[k];
+    f.plate[c] = p < 0 ? 0 : p;
+    f.crustType[c] = T.pType[k];
+    f.thick[c] = T.pThick[k];
+    f.crustAge[c] = T.pAge[k];
+    f.orogeny[c] = T.pOrog[k];
+    f.volcanism[c] = T.pVolc[k];
+    f.elev[c] = clamp(isostasy(T.pType[k], T.pThick[k], T.pAge[k]) * gInv, lo, hi);
+    if (T.pType[k] === 1) contArea += w.grid.area[c];
+  }
+  w.contArea = contArea;
+}
+
+/** Continental erosion toward base thickness (DESIGN.md §3.1, session-1 form). */
+export function erode(w: World, dtMyr: number): void {
+  const T = w.tect;
+  const f = w.f;
+  const N = w.grid.N;
+  const L = w.seaLevel;
+  const eroded = new Uint8Array(T.hi);
+  for (let c = 0; c < N; c++) {
+    const k = T.cellPart[c];
+    if (T.pType[k] !== 1 || f.elev[c] <= L || T.pThick[k] <= 35) continue;
+    if (eroded[k]) continue;
+    eroded[k] = 1;
+    const tau = 150 / (0.5 + f.precip[c] / 2000);
+    T.pThick[k] = 35 + (T.pThick[k] - 35) * dexp(-dtMyr / tau);
+  }
+}
+
+/**
+ * Solves the sea level L so the ocean holds the water inventory:
+ * sum_c area_c * max(0, L - e_c) = W. Exact piecewise-linear solve over sorted elevations.
+ */
+export function solveSeaLevel(w: World): void {
+  const g = w.grid;
+  const N = g.N;
+  const e = w.f.elev;
+  const A = g.area;
+  const W = w.waterInventory;
+  const idx = sortedByElevation(e, N);
+  // vol(L) for L between e[idx[i]] and e[idx[i+1]] = L*Acum - AEcum over the i+1 lowest cells
+  let Acum = 0;
+  let AEcum = 0;
+  let L = e[idx[N - 1]];
+  for (let i = 0; i < N; i++) {
+    const c = idx[i];
+    Acum += A[c];
+    AEcum += A[c] * e[c];
+    const next = i + 1 < N ? e[idx[i + 1]] : Infinity;
+    const candidate = (W + AEcum) / Acum;
+    if (candidate <= next) {
+      L = candidate;
+      break;
+    }
+  }
+  w.seaLevel = L;
+  let land = 0;
+  for (let c = 0; c < N; c++) if (e[c] >= L) land += A[c];
+  w.landFraction = land / (4 * Math.PI);
+}
+
+let sortKeys: Float64Array = new Float64Array(0);
+let sortIdx: Int32Array = new Int32Array(0);
+function sortedByElevation(e: Float32Array, N: number): Int32Array {
+  if (sortKeys.length !== N) {
+    sortKeys = new Float64Array(N);
+    sortIdx = new Int32Array(N);
+  }
+  // key = elevation quantized to 1/16 m, shifted non-negative, then the cell index in the low 22 bits
+  for (let c = 0; c < N; c++) sortKeys[c] = Math.floor((e[c] + 65536) * 16) * 4194304 + c;
+  sortKeys.sort();
+  for (let i = 0; i < N; i++) sortIdx[i] = sortKeys[i] % 4194304;
+  return sortIdx;
+}
+
+export function updateMana(w: World): void {
+  const mu = w.params.magic;
+  const f = w.f;
+  if (mu <= 0) {
+    f.mana.fill(0);
+    return;
+  }
+  for (let c = 0; c < w.grid.N; c++) {
+    f.mana[c] = mu * clamp(f.manaBase[c] + 0.6 * f.volcanism[c] + 0.3 * f.orogeny[c], 0, 1);
+  }
+}

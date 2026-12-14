@@ -1,0 +1,644 @@
+# Worldgen: Design
+
+This is the reference document for the whole project. It is written before any code. Every later session reads it. If code and this document disagree, one of them is wrong: fix the one that is wrong and record why in the change log at the end.
+
+Conventions used below:
+
+- *N* is the number of grid cells, *c* a cell index, *p* a plate index, *t* the world time in years since the planet formed, *dt* a tick length.
+- "Deterministic" means bit-identical results across runs, browsers, worker counts and devices for the same seed and settings.
+- Constants marked `(tune)` are starting values that session 9 tunes. The structure of the rule does not change when a constant is tuned.
+
+---
+
+## 1. Tech stack decisions (made once)
+
+| Concern | Decision | Why |
+|---|---|---|
+| Language | TypeScript 5.9, `strict`, `erasableSyntaxOnly`, explicit `.ts` import extensions | Erasable-only syntax (no enums, namespaces or parameter properties) lets Node 22+ run the simulation sources directly. Worker-thread determinism tests and the session-9 headless batch then run with no build step, from exactly the code the browser runs. |
+| Rendering | **Three.js r187 with our own GLSL ES 3.00 `ShaderMaterial`s** for terrain, ocean, atmosphere, clouds, stars and overlays | Every pixel of the globe comes from our shaders. Three supplies the plumbing we would otherwise rewrite: context-loss handling, buffer and texture management, integer vertex attributes, render targets (exports, picking), instancing (satellites, cities), wide lines (rivers, routes), async shader compilation (`compileAsync`, so the first frame never blocks) and per-chunk frustum culling. We use about 10 draw calls a frame, so Three's overhead is negligible on integrated graphics. Raw WebGL2 would save about 120 KB gzipped and cost weeks. |
+| WebGPU | Not in v1. Optional later via a second renderer behind the same `GlobeRenderer` interface, falling back to WebGL2. | WebGL2 is the baseline and reaches the visual target. |
+| UI framework | **Preact 10 + @preact/signals** | 10 KB. Signals bind high-frequency values (year, speed, stats) straight to DOM text nodes without re-rendering components, which is what keeps panels from stuttering at 10 sim updates a second. JSX keeps panel code readable for every future session. |
+| Styling | Hand-written CSS with custom properties (design tokens), no CSS framework, no web fonts (system UI stack), inline SVG icons | Offline-first, no layout shift from font loading, nothing to download. |
+| Build | **Vite 8**, `base: './'` (relative asset URLs) | The same build works at `/worldgen/` on GitHub Pages, at any other path, and inside a Claude artifact. |
+| Workers | Module workers created with `new Worker(new URL('…', import.meta.url), { type: 'module' })`. Helper workers are created by the main thread and handed to the sim worker as `MessagePort`s (no nested workers). | Works in every Chromium, including Android. No SharedArrayBuffer (GitHub Pages cannot send COOP/COEP), so all data moves as transferable `ArrayBuffer`s. |
+| Tests | Vitest 5 (unit and simulation, in Node). Playwright 1.63 library scripts (end-to-end, screenshots, frame time, input latency) against the built app in Chromium. | |
+| Deploy | GitHub Actions on push to `main`: `npm ci → npm test → npm run build → actions/upload-pages-artifact → actions/deploy-pages` | |
+| Offline | Hand-written service worker (`sw.js`) whose precache list is generated at build time by a small Vite plugin, plus a web manifest. Registered only on http(s) origins that allow it. Nothing depends on it. | The app must work as a plain page and as a Claude artifact. |
+
+### 1.1 The geodesic grid (exact construction)
+
+**Type.** Icosahedral geodesic grid, Class I, frequency *f*. Cells are the vertices of a subdivided icosahedron: N = 10·f² + 2 cells. 12 cells are pentagons and the rest are hexagons. There are 20·f² triangles and 30·f² edges. No stretching at the poles.
+
+**Construction (deterministic, using only `+ − × ÷ √`):**
+
+1. The 12 icosahedron corners are the normalized cyclic permutations of (0, ±1, ±φ), with φ = (1+√5)/2, in a fixed order. The 20 faces are listed counter-clockwise (CCW) as seen from outside.
+2. *f* is factored as 3^b · 2^a. Apply b trisection steps, then a bisection steps. One step with factor *k* splits every spherical triangle (A,B,C) into k² triangles using the planar lattice points (A·(k−i−j) + B·i + C·j)/k, each **normalized** onto the unit sphere. Points on a shared edge are created once, from the edge's lower vertex index toward the higher one, through a `Map` keyed by `lo·N_max + hi`, so both triangles that share the edge get bit-identical points.
+3. Because every new point lies on the parent's edge arcs or inside it, the child triangles tile each parent spherical triangle exactly. Recursive normalization keeps cell areas far more uniform than a one-shot lattice; the measured max/min cell area ratio is recorded in PROGRESS.md.
+4. **Spatial reorder:** each cell is given a cube-map bucket (dominant axis, then a 64×64 bucket within that face) and cells are stable-sorted by (bucket, construction index). Neighbouring cells then sit close together in memory.
+5. **Adjacency:** CSR arrays `nbrStart[N+1]`, `nbr[]`. Each ring is in CCW order, built by walking the triangle fan around the vertex (exact; no angles are computed).
+6. **Per-cell derived data:** position as float64 (simulation) and float32 (rendering); latitude `asin(z)` and longitude `atan2(y,x)` via `dmath`; local east/north unit vectors; area (one third of each incident spherical triangle, from `tan(E/2) = |a·(b×c)| / (1 + a·b + b·c + c·a)`); chord-based neighbour distances.
+7. **Point location** `locate(x) → nearest cell`: start from a cube-map bucket hint (or a caller-supplied hint, which is usually the previous answer), then greedy-walk to whichever neighbour has a larger dot product with *x* until none does. On a near-Delaunay geodesic mesh this returns the true nearest vertex. `locateTriangle(x)` then tests the 5–6 triangles around that cell with edge-plane signs and returns the triangle plus its planar (gnomonic) barycentric coordinates, which are continuous across shared edges.
+
+**Resolution ladder.** World size is part of the world settings, and so part of the seed code. A world shared from a desktop to a phone keeps its size, so the same code always makes the same world.
+
+| Size | f | Cells (N) | Mean cell spacing (Earth radius) | Use |
+|---|---|---|---|---|
+| T (test planet) | 4 | 162 | 1,770 km | Unit tests. Runs the real loop. |
+| XS | 32 | 10,242 | 223 km | phone-low |
+| S | 48 | 23,042 | 149 km | phone-mid |
+| M | 64 | 40,962 | 111 km | phone-high and desktop-low (the Chromebook reference) |
+| L | 96 | 92,162 | 74 km | desktop-mid |
+| XL | 128 | 163,842 | 56 km | desktop-high |
+
+**Region grids** for coarser systems use the same construction: life regions at f_L = f/4 (for M: f_L = 16, 2,562 regions), and climate latitude bands at 180 bands. A cell maps to its region with `locate`.
+
+**Render mesh.** Every simulation triangle is subdivided into a k×k planar lattice (k = render refinement). Each render vertex stores `simTri` (uint32) and `bary` (vec2). The vertex shader fetches the triangle's three cell ids from a `usampler2D` and the cells' fields from float data textures, so a new simulation state is a texture upload and never a mesh rebuild. Vertices on simulation-triangle edges are duplicated, but they are computed with the canonical edge orientation, so they are bit-identical and the mesh has no cracks.
+
+### 1.2 Device tiers (concrete numbers)
+
+The probe runs at startup. Everything heavy runs off the main thread, and it finishes in under 400 ms.
+
+| Measurement | How |
+|---|---|
+| `cores` | `navigator.hardwareConcurrency` (default 4) |
+| `memGB` | `navigator.deviceMemory` (Chrome reports at most 8; default 4) |
+| `cpuScore` | The sim worker times a fixed kernel (2 M xoshiro draws plus 200 k `dmath.sin`, then a grid build at f=32) and reports kernel-iterations per ms. Reference: Chromebook (i3-1115G4) ≈ 1.0; Pixel 9a ≈ 1.1; desktop i7 ≈ 2.5. |
+| `gpuScore` | Draw a fixed fragment-heavy shader (6-octave value noise, lighting) into a 1024×1024 framebuffer 8 times. Time it with `EXT_disjoint_timer_query_webgl2` when present, otherwise with wall time around a synchronous `readPixels`. Report megapixels per ms. Reference: Intel UHD (Chromebook) ≈ 1.0; Mali-G715 MC7 ≈ 0.9; GTX 1060-class ≈ 6. |
+| `family` | `phone` if `(pointer: coarse)` matches and `min(screen.width, screen.height) ≤ 600` CSS px, otherwise `desktop` |
+| `pixels` | `innerWidth × innerHeight × devicePixelRatio²` |
+
+**Score** S = 0.5·gpuScore + 0.3·cpuScore + 0.1·(cores/8) + 0.1·(memGB/8).
+
+| Tier | Chosen when | World size | Render refinement k | Render verts (≈10·(k·f)²) | Max DPR | Sim helpers | Clouds / atmosphere |
+|---|---|---|---|---|---|---|---|
+| phone-low | phone, S < 0.6 | XS (10,242) | 3 (f_r 96) | 92 k | 1.5 | 1 | 2D cloud shell, 4-sample atmosphere |
+| phone-mid | phone, 0.6 ≤ S < 1.2 | S (23,042) | 3 (f_r 144) | 207 k | 2.0 | 2 | full |
+| phone-high | phone, S ≥ 1.2 | M (40,962) | 3 (f_r 192) | 369 k | 2.0 | 2 | full |
+| desktop-low (reference Chromebook) | desktop, S < 1.6 | M (40,962) | 3 (f_r 192) | 369 k | 1.25 | 2 | full |
+| desktop-mid | desktop, 1.6 ≤ S < 3.5 | L (92,162) | 3 (f_r 288) | 829 k | 1.5 | 3 | full + cloud shadows |
+| desktop-high | desktop, S ≥ 3.5 | XL (163,842) | 3 (f_r 384) | 1.47 M | 2.0 | min(cores−2, 6) | full + cloud shadows |
+
+The Detail panel shows the measurements, the chosen tier and every derived value. Each value can be overridden, and overrides persist. Zoom level-of-detail (session 2) refines the patches near the camera beyond k, up to k = 24, within a vertex budget per tier: 0.6 M phone, 1.2 M desktop-low, 3 M desktop-high.
+
+### 1.3 Random numbers (named algorithms)
+
+- **Sequential streams: xoshiro128\*\*** (Blackman and Vigna 2018), with 128 bits of state as four uint32s, using `Math.imul` and `>>>`. One stream per system and purpose (`tectonics`, `climate.noise`, `life.speciation`, `history.war`, …).
+- **Stream seeding: SplitMix32.** The stream key is `fmix32` chained over (seedLo, seedHi, FNV-1a-32(streamName), subIndex). SplitMix32 expands that key into the four state words; an all-zero state is replaced by a fixed constant.
+- **Order-independent per-item randomness: counter hash** `hash32(k0,k1,k2,k3)`, which is the MurmurHash3 x86-32 block mixing over 4 words followed by `fmix32`. Anything computed per cell or per entity that could run in parallel takes its randomness from `hash32(streamKey, itemId, tick, salt)` and never from a sequential stream. The result therefore cannot depend on iteration order or on how work is split between workers.
+- Floats: `u32 × 2⁻³²` in [0,1). 53-bit floats combine two draws when needed. Normal deviates use Box–Muller built on `dmath.log`, `dmath.sin` and `dmath.cos`.
+- The **world seed** is 40 bits, written as 8 Crockford base-32 characters.
+
+### 1.4 Deterministic math
+
+ECMAScript guarantees correctly rounded `+ − × ÷` and `Math.sqrt`, and exact `Math.floor/ceil/round/trunc/abs/min/max/sign/imul/fround/clz32`. Everything else (`Math.sin`, `exp`, `pow`, `atan2`, `hypot`, the `**` operator, …) is implementation-approximated, so **it is banned in `src/sim/**`**. A unit test scans the sources to enforce this. The scan also bans `Math.random`, `Date`, `performance.now` and `crypto`.
+
+`src/sim/dmath.ts` provides `sin, cos, tan, atan, atan2, asin, acos, exp, log, log2, pow, sinh, cosh, tanh, cbrt, hypot` built only from the guaranteed operations: Cody–Waite argument reduction, then Taylor or atanh series with fixed term counts, and exponent assembly through `DataView` bit manipulation (which is exact). Accuracy is within 2·10⁻¹⁵ relative on normal inputs. The results need not equal `Math.*`; they need to be identical everywhere.
+
+Simulation state is stored in `Float32Array`, `Float64Array` or integer typed arrays. Float32 stores round ties-to-even, which is deterministic. Reductions over cells use **fixed blocks** of 4,096 cells: partial sums are computed per block, then added in block order. A reduction is therefore independent of how cells are split across workers.
+
+### 1.5 IndexedDB schema
+
+Database `worldgen`, version 1.
+
+| Store | keyPath | Indexes | Record |
+|---|---|---|---|
+| `worlds` | `id` (string UUID made from the seed code and a counter) | `updatedAt` | `{ id, name, seedCode, settings, createdAt, updatedAt, year, era, fingerprint, thumbnail?: Blob, formatVersion }` |
+| `snapshots` | `[worldId, year]` | `worldId` | `{ worldId, year, formatVersion, bytes: ArrayBuffer, fingerprint }` |
+| `events` | `[worldId, seq]` | `worldId` | event-log chunks of 1,024 events (session 7) |
+| `milestones` | `id` | `worldId`, `kind` | cross-world milestones (session 8) |
+| `prefs` | `key` | | `{ key, value }` for presets, overrides and alert subscriptions |
+
+The dock layout is also mirrored to `localStorage` (`worldgen.layout.v1`), so it can be read synchronously at boot before IndexedDB opens. That way the first paint never jumps.
+
+**Binary snapshot format** (`formatVersion = 1`, little-endian, `src/sim/serialize.ts`): the magic `WGEN`, a u32 format version, a u32 header length, then a UTF-8 JSON header `{ meta, arrays: [{ name, type, offset, length }] }`, padded to 8 bytes, then the raw typed-array data. `meta` holds settings, year, tick counters, flags, RNG states as integer arrays, the event log and the small entity tables. Every typed array (cell fields, particles, plates, frame maps) is one entry. JSON numbers round-trip doubles exactly, so the whole format is lossless. When `CompressionStream` exists, the platform layer gzips the file for storage. Loading re-submits the pending lag-1 job from the loaded state, so a loaded world continues bit-identically (tested).
+
+---
+
+## 2. Data structures
+
+### 2.1 Layout principle
+
+All per-cell state is **structure-of-arrays**: one typed array per field, owned by the `World` object in the sim worker. Each array is backed by its own `ArrayBuffer`, so any field can be copied and transferred to the main thread or a helper without serializing. Entities live in **tables** with stable integer ids. Ids are never reused within a world, and id 0 means none. Entities link to each other only by id. Strings (names) are never stored as final text. A name is a reference to a *lexeme* (language id plus proto-form), and the display form is derived for a given year (see 3.8).
+
+### 2.2 Grid (static, from f)
+
+`N, f, pos64 (3N), pos32 (3N), lat (N), lon (N), east (3N), north (3N), area (N, steradians), nbrStart (N+1), nbr (≈6N), tri (3T), triNbr…, cellTriStart/cellTri (incident triangles), bucket (6·64·64)`.
+
+### 2.3 Per-cell fields (simulation state)
+
+| System | Field | Type | Unit or meaning |
+|---|---|---|---|
+| Planet | `elev` | f32 | m above datum (sea level is the scalar `seaLevel`) |
+| | `plate` | u8 | plate id that owns the cell's visible crust |
+| | `crustType` | u8 | 0 oceanic, 1 continental |
+| | `crustAge` | f32 | Myr since the crust formed |
+| | `thick` | f32 | crust thickness, km |
+| | `orogeny` | f32 | 0..1 recent mountain building (roughness, earthquakes) |
+| | `volcanism` | f32 | 0..1 volcanic activity |
+| | `boundary` | u8 | 0 none, 1 divergent, 2 convergent, 3 transform, 4 collision |
+| | `mana` | f32 | magic field (0 when magic = 0) |
+| Climate | `tempMean` | f32 | °C, annual mean at the surface |
+| | `tempAmp` | f32 | °C, half the seasonal swing |
+| | `precip` | f32 | mm/yr |
+| | `windE, windN` | f32 | prevailing near-surface wind (m/s, east/north) |
+| | `currentE, currentN` | f32 | ocean surface current (ocean cells) |
+| | `cloud` | f32 | 0..1 mean cloud fraction |
+| | `ice` | f32 | 0..1 permanent ice cover |
+| | `biome` | u8 | biome id (3.4) |
+| Hydrology | `flowTo` | i32 | receiver cell, or −1 for ocean or a terminal lake |
+| | `discharge` | f32 | m³/s |
+| | `lake` | f32 | lake water depth, m (0 if none) |
+| | `basin` | i32 | drainage basin id |
+| Life (S4) | `npp` | f32 | gC/m²/yr |
+| | `plantCover` | f32 | 0..1 (owned by the life system; until session 4 it is the climate potential) |
+| | `richness` | u16 | species count of the cell's region |
+| Peoples (S5) | `pop` | f32 | persons/km² |
+| | `owner` | u16 | polity id |
+| | `culture, religion, language` | u16 | ids |
+| | `settlement` | i32 | settlement id or −1 |
+| | `infra` | u16 | bit flags: road, rail, canal, farm, mine, irrigation, port, wall, … |
+
+Plates (tectonics state, see 3.1): `plateQuat (4·P f64), plateAxis (3·P f64), plateOmega (P f64, rad/Myr), plateAlive (P u8), plateHeat (P f64), plateBorn (P f64)`; particles: `pPlate (i16), pFrame (i32), pThick, pAge, pOrogeny, pVolc (f32), pType (u8)` with a LIFO free list; `frameMap (Int32, P_cap × N)`, which maps a plate's frame cell to a particle or −1.
+
+### 2.4 Entities and links
+
+```
+Species    { id, nameLex, parent, born, extinct?, clade, kingdom, realm, trophic, traits{…}, pigment, regionsPop (sparse) }
+Culture    { id, species, language, religion, parent?, values[8], subsistence, born }
+Language   { id, parent?, born, phonology, morphology, lexiconSeed, soundChanges[{year, rule}] }
+Religion   { id, founder?(Person), born, parent?, doctrine{…}, holySites[] }
+Polity     { id, nameLex, level, culture, capital(Settlement), ruler(Person), born, ended?, gov, techBits(Uint32Array), techLog[], relations{polityId → {opinion, treaty, war?}}, treasury, army, stability }
+Settlement { id, cell, names[{year, lex}], founded, abandoned?, polity, pop, sizeClass, eras[], walls?, districts[] }
+Person     { id, nameLex, born, died?, polity?, culture, roles[], parents[2], spouse?, children[], deeds[eventSeq…] }
+Artifact   { id, nameLex, made, maker(Person), kind, holders[{year, person|polity|ruin}], lost? }
+Ruin       { id, settlement, cell, abandoned, builders(Culture), discoveries[{year, polity, givenName, attributedTo, myth}] }
+Tech       static (Section 7); per polity: techBits and techLog[{tech, year, method, source?}]
+War        { id, nameLex, sides[[polity…],[polity…]], start, end?, battles[], outcome }
+Battle     { id, war, year, cell, nameLex, attacker, defender, strengths, losses, victor }
+Event      { seq, year, type, actors[], places[], objects[], data{} }    ← append-only log, the backbone
+```
+
+All entity tables are append-only within a world, with end dates instead of deletion, so links never break. Every major event has the ids of the people, places and things involved; encyclopedia pages, the chronicle, follow alerts and the soundtrack all read from the event log.
+
+### 2.5 State fingerprint
+
+`fingerprint = hash64(…)` is two independent MurmurHash3-style 32-bit lanes with different seeds, printed as 16 hex digits. It is fed, in this fixed order:
+
+1. tick counters and `t`
+2. for each live plate: id, quaternion, Euler axis and ω as float64 bits
+3. `plate` (u8 per cell), `elev` (f32 bits), `seaLevel` (f64 bits)
+4. every population count: species region populations sorted by (species, region), and `pop` per cell (f32 bits)
+5. per polity, sorted by id: id, level, capital, ruler, territory size, treasury and army (f64 bits)
+6. per polity: the tech bitset words
+
+---
+
+## 3. Simulation rules
+
+### 3.0 Time, eras and the scheduler
+
+`t` is a float64 count of years; ticks always land on integer years. Systems tick on fixed intervals that depend on the era. The era is a pure function of world state, so the tick sequence is identical no matter how fast the UI plays.
+
+| Era (entered when) | Tectonics dt | Climate | Hydrology | Life | Peoples | Disasters |
+|---|---|---|---|---|---|---|
+| Formation (t = 0, surface molten) | 2.5 Myr | every tick | every tick (once oceans exist) | none | none | impacts |
+| Geologic (crust solid, `Ts < 1300 K`) | 2.5 Myr | every tick | every tick | none | none | impacts, supervolcanoes |
+| Biologic (first life) | 1 Myr | every 10 kyr (ice-age cycles) and after each tectonic tick | with climate | 10 kyr | none | all, yearly rate × dt |
+| Historic (first people) | 1 Myr | base every 100 yr plus a yearly anomaly | with climate base | 100 yr | 1 yr (10 yr for band-only worlds) | yearly |
+
+The **scheduler** keeps a `nextTick` per system and processes the earliest due tick. Ties go in a fixed system order: disasters, tectonics, erosion, climate, hydrology, life, peoples, legends. The driver (outside `src/sim`) is asked to "advance to year T" and processes whole ticks up to T. Wall-clock time only decides *when the driver yields*; it never changes what a tick computes.
+
+**Lag-1 jobs.** Expensive, pure, self-contained computations (climate plus hydrology for a geologic tick, life-region updates, overlay colorization) are submitted as *jobs* at tick *k*. Their results are consumed at tick *k+1*. In single-worker mode the job runs inline at submission; in multi-worker mode it runs on a helper while the coordinator computes the next tectonic tick. The dataflow graph is identical in both modes, so the results are identical. This is how parallelism works without SharedArrayBuffer.
+
+### 3.1 Planet formation and tectonics
+
+**Planet parameters** come from the settings: radius R = R⊕ · size, surface gravity g (in g⊕), axial tilt ε, day length D (hours), suns {Lᵢ}, moon count, ocean fraction o, magic μ, harshness h.
+
+**Surface temperature during formation:** `Ts(t) = Teq + (1800 − Teq) · exp(−t / 30 Myr)` (K), where `Teq` is the radiative equilibrium from the suns. The surface is a magma ocean while Ts > 1300 K (shown as glowing lava). Oceans condense once Ts < 400 K; until then sea level is −∞ and there is no hydrology.
+
+**Initial plates.** P₀ = round(9 + 5·size + 4·u) plates, with u from the `tectonics` stream. Seeds are drawn uniformly over cells. Plates grow from the seeds by randomized multi-source flood fill: a priority queue keyed by `distance + 0.6·noise(cell)`, ties broken by cell index. Each plate gets an Euler axis (uniform on the sphere) and ω ~ U(0.25°, 1.1°) per Myr (tune). Initial crust is oceanic everywhere: thick 7 km, age U(0, 60) Myr. In addition, C = round(3 + 3u) cratons, together half of the continental target area (Archean-style early nuclei), are continental with thickness 35 km. The continental target is `clamp((1 − o)·1.08, 0, 0.95)·4π` sr.
+
+**Plate frames (no numerical diffusion).** Each plate's crust is stored as particles at fixed *frame cells* in that plate's own rotating frame. `frameMap[p][s] = particle | −1`. The plate's orientation is a float64 unit quaternion Q_p. A particle at frame cell s is at world position `Q_p · pos[s]`. Plates rotate; particles never get resampled. This avoids the blurring that per-step interpolation causes.
+
+**Tectonic tick (dt):**
+
+1. *Rotate:* `Q_p ← quat(axis_p, ω_p·dt) ⊗ Q_p`, then renormalize (dmath sin/cos).
+2. *Forward splat:* for each plate in id order and each frame cell s in index order with a particle k: `x = Q_p·pos[s]`, `c = locate(x, hint)`, and record a claim (c, p, k, d = x·pos[c]).
+3. *Resolve each cell c:*
+   - **No claims:** find the plates among neighbouring cells' winners. For each, in ascending id, try the backward lookup `s = locate(Q_p⁻¹·pos[c])`. If `frameMap[p][s] ≥ 0`, that particle fills the cell (a discretization hole). Otherwise this is a **divergent gap**: create a new oceanic particle (thick 7, age 0, orogeny 0) in the plate that owns the most neighbours (ties to the lower id), at frame cell s of that plate, and mark the cell `boundary = divergent`.
+   - **Claims from one plate:** the claim with the largest d wins. Duplicates are hidden, not destroyed.
+   - **Claims from several plates (convergence):** take each plate's best particle. Rank them by buoyancy: continental beats oceanic, and then thicker continental or younger oceanic wins. The top particle keeps the cell. Each loser:
+     - *oceanic loser → subduction:* the particle is destroyed (its frame map entry is cleared and it goes on the free list). The winner gets an **arc**: `volc += 0.5`. If the winner is continental: `thick += 1.2 km · dt_Myr`, `orogeny = max(orogeny, 0.6)`. If the winner is oceanic (island arc): `thick += 0.9 km · dt_Myr`. When thickness reaches 18 km and the global continental area is below its target A_c*, the type becomes continental (crust growth).
+     - *continental loser → collision:* `winner.thick = min(winner.thick + 0.5 · loser.thick, 80)`, `orogeny = 1`, and the loser is destroyed (crustal shortening). The pair (p_w, p_l) adds the cell's area to `collisionArea[p_w][p_l]`.
+     - `boundary = convergent` (or `collision`).
+4. *Hotspots:* H = round(3 + 4u) fixed world-frame points (the mantle frame). The particle currently over a hotspot gets `thick += 1.5 km · dt_Myr` (capped at 30 km oceanic) and `volc = 1`. This builds island chains as plates slide over them.
+5. *Aging and decay:* `age += dt`; `orogeny ← orogeny · exp(−dt / 60 Myr)`; `volc ← volc · exp(−dt / 5 Myr)`.
+6. *Kinematics:* `ω_p ← clamp(ω_p · (1 − 0.02·dt·contFrac_p) + 0.004·dt·subductFrac_p, 0.1°, 1.6°)/Myr` (tune), where `subductFrac_p` is the fraction of the plate's boundary cells where its oceanic crust is being consumed. The axis random-walks by `0.05·dt` radians, using a hash keyed by (plate, tick).
+7. *Suture* (from session 2): if `collisionArea[p][q] > 0.35 · area(smaller plate)` for 3 consecutive ticks, merge the smaller plate into the larger. Each particle moves to frame cell `locate(Q_larger⁻¹·Q_smaller·pos[s])` of the larger plate; a collision keeps the thicker particle. Record the event `suture`.
+8. *Rift* (from session 2): `heat_p += dt · (contArea_p / A − 0.08)` and `heat ≥ 0`. When `heat_p > 22·(1 − 0.5h)` Myr (tune) and the plate holds more than 12 % of the sphere, split it. The split is the great circle through the plate's area-weighted centroid, with its normal drawn from the plate's random stream. One half becomes a new plate id with the same Q_p and the same frame cells. The two halves get axes chosen so they diverge: the new Euler axis is the old axis rotated by 90° about the centroid. `heat` resets. Record the event `rift`.
+
+   This insulation, rifting and suturing is what produces a supercontinent cycle with a period of roughly 300–700 Myr.
+9. *Rasterize to fields:* plate, crustType, thick, age, orogeny and volcanism per cell from the winning particle. Elevation then comes from isostasy:
+   - oceanic: `e = −2600 − 330·√min(age, 180) + 120·max(0, thick − 7)` m (Airy freeboard of basalt, ≈0.12 km per km)
+   - continental: `e = 300 + 150·(thick − 35)` m
+   - then `e = e_sea_relative / g` for positive relief (lower gravity, higher mountains), clamped to `[−11000, 9000/g]`.
+
+**Erosion (every tectonic tick, once oceans exist):** for continental cells above sea level, `thick ← 35 + (thick − 35)·exp(−dt / τ_e)` with `τ_e = 150 Myr / (0.5 + P/2000)`. From session 2 this is mass-conserving: the removed volume is carried along `flowTo` and deposited in the first ocean cell, building continental shelves and deltas (`thick += vol/area`; `crustType` becomes continental above 25 km). Thermal diffusion also applies: `e += κ·∇²e·dt` with κ = 0.02 cell²/Myr (tune).
+
+**Sea level.** The water inventory is set when the oceans condense: `W = o · 3.7 km · A_sphere / g^0.5`, minus the ice volume. The sea level L solves `Σ_c area_c · max(0, L − e_c) = W` by 50 iterations of bisection on [−12 km, +12 km], with fixed-block sums. The continental area target is `A_c* = clamp((1 − o)·1.08, 0.02, 0.95)·A`; arc conversion stops above it.
+
+**Ice ages (Biologic and later).** Orbital forcing `m(t) = a₁·sin(2πt/100 kyr) + a₂·sin(2πt/41 kyr) + a₃·sin(2πt/23 kyr)` with `a = (0.018, 0.012·(moons = 0 ? 3 : 1), 0.008)` (tune). This multiplies insolation in the energy balance model (3.2). The ice-albedo feedback turns it into glacial cycles. The ice volume lowers sea level: 70 m of sea-level fall per 1 % of the sphere glaciated.
+
+**Mana (magic).** `mana_c = μ · clamp(ridge(noise3(pos·4)) + 0.6·volc_c + 0.3·orogeny_c, 0, 1)`, where `ridge(n) = (1 − |n|)⁸` makes ley lines and `noise3` is a deterministic value noise made with `hash32`. It is static per tectonic tick.
+
+### 3.2 Climate
+
+Inputs: per-cell latitude φ, elevation, ocean or land, ice, the suns, tilt ε, day length D, orbital forcing, and the global aerosol and impact forcing from disasters.
+
+**Insolation.** For declination δ (k = 0..11 months, `δ = ε·sin(2πk/12)`), daily-mean insolation is `Q(φ,δ) = (S/π)·(h₀ sinφ sinδ + cosφ cosδ sin h₀)` with `cos h₀ = clamp(−tanφ·tanδ, −1, 1)`, where `S = 1361 W/m² · ΣLᵢ`. The annual mean and seasonal amplitude are computed for 180 latitude bands and linearly interpolated per cell. Two suns sum their luminosity; a distant companion adds a second annual cycle used only for rendering.
+
+**Energy balance model** (North 1975) on the 180 bands, relaxed to steady state by 400 Jacobi iterations:
+`0 = Q(φ)·(1−α(T)) − (A + B·T) + D·∂/∂x((1−x²)∂T/∂x)` with x = sin φ, A = 203.3 W/m², B = 2.09 W/m²/°C, and `D = 0.55 · (24/D_h)^0.5 · size^−1` (faster spin and a bigger planet mean less heat transport). Albedo: α = 0.62 where T < −10 °C, α = 0.30 otherwise, with a smooth step 4 °C wide. Greenhouse: `A − 20·log₂(CO₂/280)`. CO₂ evolves from 280 ppm, raised by volcanism and lowered by plant cover (session 4).
+
+**Per cell:**
+- `tempMean = T_band(φ) − Γ·max(0, e − L)/1000 + continentality + currentAnomaly`, where Γ = 6.5 °C/km · g.
+- `tempAmp = amp_band(φ) · (land ? 1 : 0.35) · (0.6 + 0.4·clamp(distToCoast / 1500 km, 0, 1))`.
+- `currentAnomaly`: ocean cells between 15° and 50° latitude next to the *western* edge of an ocean basin (land 1–3 cells to the west, the east coast of a continent) get `+4·sin(π(|φ|−15)/35)` °C; cells next to the *eastern* edge get `−4·…` °C. Land cells receive the anomaly of the upwind ocean cell through moisture advection, weighted 0.5.
+
+**Winds.** The number of circulation cells per hemisphere is `n = clamp(round(3·(24/D_h)^0.5), 1, 7)`, so Earth gets the classic three cells and slow rotators get one big Hadley cell. Cell j covers latitude bands of width 90/n degrees; the ITCZ shifts by 0.4·δ with the season. Within a band, the zonal wind is easterly in bands 0, 2, 4, … and westerly in bands 1, 3, …, with speed `8·sin(π·frac)` m/s, where frac is the position inside the band; the meridional part is ±0.3 of that, toward the band's convergence. Ascending band edges (the equator, the 60° analogues) are rainy and descending edges (the 30° analogues, the poles) are dry: `P_lat(φ) = 0.55 + 0.65·cos²(π·frac)` for ascending edges and `0.35 + …` for descending edges.
+
+**Moisture and precipitation** (24 Jacobi iterations; directional advection on the grid):
+- Evaporation: ocean `E = 1.3 · clamp((T + 2)/28, 0, 1.4)`, land `E = 0.35·plantCover·clamp((T+5)/30, 0, 1)` (in moisture units).
+- Transport weights: for each neighbour n of c, `w(n→c) = max(0, ŵ_n · d̂(n→c))`, normalized over n's outgoing positive weights.
+- Iteration: `q'[c] = E_c + Σ_n w(n→c)·q[n]·(1 − r[n])`, where `r[c] = clamp(0.12·P_lat + 0.6·uplift_c + 0.1·conv_c, 0, 0.9)` and `uplift_c = max(0, ŵ_c · ∇e_c)/(500 m per cell)`, which is what produces orographic rain on windward slopes.
+- `precip_c = 1250 mm · r[c]·q[c] / q̄`, scaled so that the global area-weighted mean equals `1000 · clamp(o/0.7, 0.2, 1.3)` mm/yr (a drier world rains less). The rain shadow emerges because moisture is depleted on the windward side.
+
+**Clouds:** `cloud = clamp(0.15 + 0.5·r·q/q̄ + 0.25·P_lat − 0.2·subsidence, 0, 1)`.
+
+**Ice:** land `ice = smoothstep(−8, −14, tempMean)`; ocean `seaIce = smoothstep(−1, −4, tempMean − tempAmp)` (the renderer animates it seasonally from tempMean ± tempAmp).
+
+**Yearly anomaly (Historic):** a precipitation multiplier per life region, `a_r(y) = 1 + 0.25·z`, where z is an AR(1) process `z_y = 0.6·z_{y−1} + 0.8·N(0,1)` with spatial correlation from averaging over neighbouring regions. A drought is a region with z < −1.5 for 2 or more years.
+
+### 3.3 Hydrology
+
+1. **Priority-flood** (Barnes et al. 2014, the ε variant). Seeds are all ocean cells (e < L). If there are none, the seed is the lowest cell, which becomes a terminal basin. Cells are popped in ascending `(filledElevation, cellIndex)` order from a binary heap. Each neighbour gets `filled = max(e, filled_parent + 0.01 m)` and `flowTo = parent`. Every land cell therefore drains along a non-ascending path to the ocean or to a basin. Ties are broken by index.
+2. **Lakes:** `lake_c = filled_c − e_c` where that is above 0.5 m.
+3. **Endorheic basins (from session 2):** for each depression (a connected set of cells with lake > 0), compute inflow `I` (accumulated runoff) and evaporation `E_lake(h) = area(h)·ev(T)`, with ev = 1.2·clamp((T+5)/30, 0.05, 1.5) m/yr. If I < E_lake at the spill level, the lake is terminal: its level is lowered to the h where E = I, its outlet `flowTo = −1`, and its basin id is marked endorheic. Otherwise it spills.
+4. **Flow accumulation:** visit cells in reverse priority-flood order (highest first) and `acc[c] += runoff_c` with `runoff = max(0, P − ET(T))·area`, where `ET = clamp(300 + 25·T, 0, 1200)` mm/yr, then `acc[flowTo[c]] += acc[c]`. `discharge = acc / 31.5e6` m³/s.
+5. **Rivers:** cells with discharge > 40 m³/s. Discharge is physical (m³/s), so the same rivers appear at every resolution; finer grids just trace them with more segments. Strahler order is computed from the tree. A delta is where a river with Q > 500 m³/s enters an ocean cell shallower than 200 m.
+
+**Guarantee (tested):** following `flowTo` from any land cell reaches an ocean cell or a terminal basin in at most N steps. It never cycles.
+
+### 3.4 Biomes
+
+From `T = tempMean`, `A = tempAmp`, `P = precip` and elevation, checked in this order:
+
+| Biome id | Condition |
+|---|---|
+| 0 deep ocean | ocean, depth > 2,000 m |
+| 1 ocean | ocean, 200–2,000 m |
+| 2 shelf/shallows | ocean, < 200 m |
+| 3 reef | shallows, T > 20 °C (once life exists) |
+| 4 sea ice | ocean, T − A < −2 |
+| 5 lake | lake > 0.5 m |
+| 6 ice sheet | ice > 0.5 |
+| 7 tundra | T < −2 |
+| 8 boreal forest (taiga) | −2 ≤ T < 5, P ≥ 300 |
+| 9 cold desert | T < 12, P < 250 |
+| 10 temperate grassland | 5 ≤ T < 18, 250 ≤ P < 600 |
+| 11 temperate forest | 5 ≤ T < 18, 600 ≤ P < 1800 |
+| 12 temperate rainforest | 5 ≤ T < 18, P ≥ 1800 |
+| 13 mediterranean shrubland | 12 ≤ T < 20, 300 ≤ P < 900, cold-current coast |
+| 14 hot desert | T ≥ 18, P < 250 |
+| 15 savanna | T ≥ 18, 250 ≤ P < 1200 |
+| 16 tropical seasonal forest | T ≥ 18, 1200 ≤ P < 2000 |
+| 17 tropical rainforest | T ≥ 20, P ≥ 2000 |
+| 18 alpine | above the local treeline (T < 0 from the lapse rate and orogeny > 0.3) |
+| 19 wetland | discharge > 200 m³/s, slope < 0.2 %, P > 500 |
+| 20 barren | no land plants yet (Formation, Geologic and early Biologic) |
+| 21 lava | Ts > 1300 K |
+
+### 3.5 Disasters
+
+Rates are per year, multiplied by the harshness factor `H = 10^(2·(h − 0.65))`, which is 1.0 at the default h = 0.65 and 0.025 to 5 across the slider. Each event is drawn from the `disaster` stream (sequential, consumed in a fixed order once per disaster tick).
+
+| Disaster | Rate | Effect |
+|---|---|---|
+| Eruption | `Σ_c volc_c · 2·10⁻⁴` | VEI from P(VEI ≥ v) ∝ 10^(−v/1.2); local destruction (radius 0.5·VEI cells): pop × 0.3, plantCover × 0.2; ash forcing −0.1·10^(VEI−6) °C for 2 yr |
+| Supervolcano (VEI 8) | 1/50 kyr | −4 °C globally decaying over 15 yr; crop failure; a caldera lake |
+| Earthquake | on orogeny/boundary cells, Gutenberg–Richter b = 1, M ≥ 6: `10^(4.5 − M)` per yr | settlement damage; a tsunami if offshore and M ≥ 8.3 |
+| Tsunami | from quakes or impacts | coastal cells within `0.6·(M−8) + 1` cells (or the impact radius) lose 40 % of their population |
+| Impact | N(>D km) = 1.5·10⁻⁶·D⁻² per yr | crater of 12·D km (elevation becomes a bowl), global winter −0.6·D °C (capped at −25) decaying with τ = 8 yr; D ≥ 5 km triggers mass mortality through climate; D ≥ 60 km can sterilize the surface at brutal harshness |
+| Drought | from the yearly anomaly (3.2) | farm carrying capacity × (0.5 + 0.5·(1 + z/3)) |
+| Plague (S5) | per settlement pair on trade routes, ∝ connectivity | 10–50 % mortality, 5 yr spread |
+
+**World death:** if the mean surface temperature leaves [−60, +90] °C for 5,000 years, or every producer species is extinct, the world is dead. The event `world_death` is recorded and the scheduler keeps running geology only.
+
+### 3.6 Life (session 4)
+
+**Regions.** Life runs on the region grid (f_L = f/4). Region climate is the area-weighted mean of its cells. Each region also has its realm fractions (marine, freshwater, land) and adjacency (shared cells).
+
+**Origin.** The first life appears in the first life tick where oceans exist and some marine region has 0 < T < 80 °C, with probability `1 − exp(−dt/200 Myr)` per tick. It is a marine producer, the microbial mat clade, in that region. The "First life" start fast-forwards until this happens.
+
+**Species traits:** kingdom (producer, consumer, decomposer), realm (marine, freshwater, land, air), trophic level τ ∈ {1, 2, 2.5, 3, 3.5}, log body mass m, T_opt and T_tol, logP_opt and logP_tol, dispersal d, reproduction r ∝ M^−0.25, intelligence I, sociality, manipulator flag, domesticability (plants: crop quality; animals: docility × herd × herbivory × size), magic affinity, pigment (an RGB used for vegetation colour), body plan (oddness).
+
+**Fitness** of species s in region r: `f = exp(−½((T_r − T_opt)/T_tol)²) · exp(−½((logP_r − logP_opt)/logP_tol)²) · realmMatch · (1 + magicAffinity·mana_r)`. **Lethal:** if `|T_r − T_opt| > 2.5·T_tol·(1 + magicAffinity·mana_r)`, the population there is set to 0 at once. This enforces the kill criterion.
+
+**Energy flow** per region: `E₁ = NPP_r · area_r`. NPP uses the Miami model: `NPP = min(3000/(1 + exp(1.315 − 0.119T)), 3000·(1 − exp(−0.000664P)))`. Marine NPP is 0.25 × that, plus upwelling and shelf bonuses. Level k receives `E_k = 0.1 · (energy consumed at level k−1)`; omnivores draw 50/50 from levels 1 and 2. Inside a level, species share energy by `w_s = f_s^γ · [N_s > 0]` with γ = 3 (competitive exclusion), so `E_s = E_k·w_s/Σw`. The equilibrium population is `N*_s = E_s / (c·M_s^0.75)` (Kleiber). The update is `N ← N + (N* − N)·(1 − exp(−dt/τ_s))`, with τ_s = 50·M^0.25 years. Populations are therefore bounded by energy and can neither explode nor flatline without cause. Below the minimum viable population (`50·M^−0.25`) the population is set to 0 (local extinction).
+
+**Dispersal:** a species present in r with N > 0.2·N* colonizes neighbour r′ when `f_{s,r′} > 0.2`, the realm is passable (land species cross water only if the gap is ≤ d cells, or always if they fly), and `hash < 1 − exp(−d·dt/1 Myr)`.
+
+**Speciation (allopatric):** each life tick, the occupied regions of each species are labelled into connected components through passable adjacency. A component's label is its minimum region id. A component that stays separated from the main one (the one with the most population) for over 1.5 Myr becomes a daughter species. Its traits are the parent's, pulled 30 % toward the component's mean climate optimum, plus Gaussian drift: σ = 0.1·(1 + 2·oddness). The parent keeps the main component. The tree of life records (parent, child, year, cause), where the cause links to the tectonic event that split the range, if any.
+
+**Ecological speciation:** at rate `0.02/Myr · unusedEnergyFraction_k,r`. This produces adaptive radiation after mass extinctions.
+
+**Adaptation:** `T_opt += 0.05·(T̄_occupied − T_opt)·dt/100 kyr`, and the same for P. If the climate shifts faster than this, populations collapse.
+
+**Transitions:** land plants come from a marine producer in a coastal region once O₂ > 0.1 PAL, with probability `1 − exp(−dt/150 Myr)`. Animals need O₂ > 0.2. `O₂` rises with cumulative producer biomass. Body size is capped by O₂ and gravity: `M_max = 10^(4 + 2·O₂)/g²` kg.
+
+**Intelligence:** for social omnivores and carnivores with manipulators and M ≥ 10 kg, I drifts upward by `0.002·dt/100 kyr·(1 + sociality)`. When I ≥ 0.8, the species becomes a **people**: event `first_people`. Under the "First people" start, if fast-forward reaches 2× the typical time without a people, the most eligible lineage gets a stronger selection coefficient. This rule is documented in the UI.
+
+**Alien and fantasy logic:** oddness widens trait variance and allows non-carbon biochemistry, which shifts T_opt by ±60 °C. Pigment colours vary (purple or black vegetation). Magic species need mana as an energy supplement (`E_s += mana·magicAffinity·0.3·E_s`), so they cluster along ley lines.
+
+**Names:** before any people exist, species get binomials from the world's *scholar language* (a fixed generated language used by the encyclopedia narrator). Afterwards, each people that meets a species gives it a common name in its own language.
+
+### 3.7 Peoples (session 5)
+
+**Population** per cell: `pop` in persons/km². Carrying capacity `K_c = max(K_forage, K_pastoral, K_farm)`:
+- `K_forage = 0.04·(NPP/1000)^1.2·(1 + 0.5·coast + 0.5·river)·faunaFactor`
+- `K_pastoral = 0.8·grass_c` if Pastoralism is known and a domesticable animal is in the territory
+- `K_farm = 30·fertility_c·Π(techFarmMult)` if Cultivation is known and a domesticable plant is in the territory; `fertility = clamp(NPP/1200, 0, 1.2)·(1 + river + 0.5·volcanicSoil)·slopePenalty`
+
+Growth: `pop' = pop + r·pop·(1 − pop/K)·dt`, clamped to ≥ 0. r = 0.0008 for foragers, 0.003 for farmers and 0.006 classical. After Industrialization, r = 0.012 falls to 0.002 with Medicine and urbanization (the demographic transition). Migration is a conservative Jacobi flux `F = 0.02·(pop_c/K_c − pop_n/K_n)·pop_c/deg` when positive and passable. Sea crossings need Rafts (≤ 1 cell), Sailing (≤ 3) or Navigation (any).
+
+**Settlements require Cultivation.** This is a hard check in `foundSettlement`: a polity without Cultivation is never offered the option, and the engine rejects it anyway. A settlement is founded at a cell with farmed population ≥ 100 urban-equivalent and no settlement within 2 cells; the best attractiveness (river, coast, fertility, defensibility) wins. Urban population `U = u(tech)·Σ_catchment pop·area·attract`, with u = 0.05 (farming), 0.12 (classical), 0.2 (medieval), 0.5 (industrial) and 0.8 (modern). Size classes: village ≥ 100, town ≥ 2,000, city ≥ 10,000, metropolis ≥ 1,000,000. A settlement under 50 people for 30 years is abandoned and becomes a **Ruin**.
+
+**Polity levels:** band (≤ 150; splits at 150 into a new band whose culture drifts) → tribe (connected culture population > 500) → chiefdom (> 5,000, Cultivation, surplus) → kingdom (> 50,000, a town ≥ 5,000, Writing or Law Code) → nation (Printing and > 1 M) → empire (≥ 3 cultures, or conquered 2 or more kingdoms). Every transition is an event.
+
+**Economy:** `Y = Σ pop·area·productivity(tech)`, `surplus = Y − subsistence`, `tax = govRate·surplus`, `treasury += tax − upkeep`, `army = militarism·0.01·pop·techMilMult`.
+
+**Decisions** (through the decision interface, Section 4): migrate, adopt subsistence, found a settlement, choose research, choose a branch, declare war, make peace, ally, trade agreement, vassalize, suppress rebellion, move the capital, build infrastructure.
+
+**War:** battles happen at contested border cells. Strength `S = soldiers·techMil·morale·supply`. The margin is `(S_a² − S_d²·terrainDef²)/(S_a² + S_d²·terrainDef²)` (Lanchester square law) plus `N(0, 0.15)`. The loser loses 20–50 % and the winner 5–20 %. The victor occupies the province (cells within 1 ring of the battle). War exhaustion builds and peace is offered when exhaustion > 0.6. Each battle is named after the nearest named feature in the defender's language.
+
+**Stability:** `s' = s + dt·(0.02·(legitimacy − 0.5) + 0.01·institutions − 0.05·famine − 0.03·warExhaustion − 0.02·diversity − 0.04·disasterShock)`. Below 0.15, there is a rebellion, and the provinces most culturally distant from the capital secede. Below 0.05 for 5 years, the polity **collapses**: it splits into successors along culture lines, cities shrink, and tech loss is checked (3.9).
+
+**Trade:** routes are least-cost paths (A*, deterministic tie-break) between settlements. Land cost depends on slope and biome; sea requires sailing techs. Route value is `pop_a·pop_b/dist²·complementarity`. Trade carries techs, religion and disease.
+
+**Religion:** a culture with piety > 0.6 has a prophet event with probability 10⁻³/yr per city. That founds a religion whose doctrine values derive from the culture plus noise. Religions spread over trade routes and conquest, and split into schisms after 300+ years of separation.
+
+### 3.8 Languages and names (session 5)
+
+**Phonology:** consonant inventory 12–30 and vowels 3–9, drawn by typological frequency; syllable templates from {CV, CVC, CCV, CVV, V, CVCC}; a stress rule; phonotactic bans.
+
+**Morphology:** head order, plural and genitive affixes, and derivation suffixes for place, person, people and land. Compounds are modifier+head or head+modifier.
+
+**Lexicon:** about 200 core concepts (water, river, mountain, sea, sun, moon, red, white, big, old, god, king, town, war, …). Each gets a root of 1–3 syllables, from `hash32(languageSeed, conceptId)`. Names are compositional: a river is named by [colour | size | person | god] + RIVER; a town by [feature | founder] + TOWN.
+
+**Sound change:** a language draws a new change every 80–250 years from a catalogue of about 40 realistic rules: lenition (p > f, t > θ, k > x > h), intervocalic voicing, palatalization (k > tʃ before front vowels), final-consonant loss, cluster simplification, vowel chain shifts, unstressed-vowel reduction, umlaut, nasal assimilation, rare metathesis. The **display form of a name at year y** is the proto-form passed through every rule of its language (and its ancestors) dated ≤ y. The same river therefore has different names in different eras, and related languages share recognizable cognates.
+
+**Splits:** a culture group cut off for over 400 years, or split politically, forks its language (the child copies the rule history). Family trees come from parent links.
+
+**Romanization:** every phoneme maps to one Latin spelling (ʃ→sh, θ→th, x→kh, ŋ→ng, …), with an optional diacritics mode.
+
+### 3.9 Tech web dynamics (session 6)
+
+- **Available** for polity A means: every knowledge requirement is known (all of `knowledge`, and at least one of each `knowledgeAny` group), every society requirement is met, every resource requirement is met (inside the territory, or via a trade partner when access is `trade`), and the world's magic is at least `minMagic`. The engine computes the available set; nothing else may grant a tech.
+- **Research:** `progress += RP·dt` with `RP = 0.001·pop^0.6·(1 + urban)·(1 + 0.5·institutions)·(0.5 + curiosity)`. The agent picks the target (`chooseTech`) from the available set. A tech is invented when progress ≥ cost × paradigmFactor (×3 for branches outside the chosen paradigm).
+- **Diffusion:** for each contact (trade route, border, vassal), A learns T from B with `p = 1 − exp(−0.02·contact·diffusibility_T·dt)` if T is available to A. Method: `traded`.
+- **Conquest:** taking a city of B gives each T known by B and available to A with probability 0.5. Method: `conquered`.
+- **Loss:** for each known T whose society or resource requirement has failed for 25 or more years, `p_loss = fragility_T·0.02·dt`. Loss is recorded with its year, and dependents of the lost tech get ×3 fragility. **Rediscovery** costs 40 % of cost if the polity holds ruins or artifacts of a culture that knew T. Method: `rediscovered`.
+- **Branch points:** at a tech flagged `branchPoint`, the agent gets a `chooseBranch` decision over the paradigms it qualifies for. Arcane needs magic ≥ 0.15 and mana in the territory; biotech needs a domesticated-species count of at least 6. The chosen paradigm is stored and multiplies the costs of the other paradigms by 3.
+- **Invariant (kill criterion):** every acquisition calls `assertAvailable(polity, tech)`, so all five methods (invented, traded, conquered, rediscovered, initial) pass through one gate. A test runs batches and counts violations, which must be 0.
+
+### 3.10 Legends (session 7)
+
+- **Persons:** every polity of level chiefdom or above has a ruler. Succession follows the government type (hereditary: eldest surviving child, else a sibling, else a coup; elective: the highest-prestige noble). Notable persons are created by events: a *hero* (a war leader with ≥ 2 battle wins), an *inventor* (a tech invention in a city), a *prophet* (religion founding), a *traitor* (a rebellion leader or defector), an *explorer* (first contact or a new sea route). Lifespan: birth year plus a Gompertz mortality draw (`μ(a) = 0.0002·e^(0.085a)`), or earlier death from battle, assassination or plague.
+- **Family lines:** parents, spouse and children are tracked for rulers and notables; dynasties are named after their founder.
+- **Artifacts:** created at a dynasty's founding (a crown), a hero's third victory (a weapon), a prophet's death (a relic) or an invention (a device). Holders change through inheritance, looting at conquest, or loss when a city is abandoned (the artifact goes to the ruin). An artifact can be rediscovered with its ruin.
+- Every event links actors, places and objects; every entity page lists its events.
+
+### 3.11 Ruins (session 7)
+
+On abandonment, a Ruin is created with the true builders, name, era and events. When a polity first owns the ruin's cell, it discovers the ruin:
+- It **names** the ruin. If its language is related to the builders' language (shared ancestor within 2,000 years) or it has records (it knows Writing and has traded with the builders' descendants), it uses a sound-changed form of the old name. Otherwise it uses a descriptive name in its own language ("Old Stones", "Giants' Hill").
+- It **attributes** the builders: correct with `p = 0.2 + 0.5·records + 0.3·related`; otherwise to (a) a mythic people (giants, gods, the first ones), (b) the most prestigious culture it knows, or (c) its own ancestors, weighted by its culture's values (piety favours a, tradition favours c).
+- It forms a **myth** from templates: the ruin as a god's dwelling, a punished city, a lost golden age. The myth is linked to its religion.
+
+A ruin page shows the truth and every belief about it, with dates.
+
+### 3.12 Determinism rules (summary)
+
+1. No clock, `Math.random` or engine-dependent math in `src/sim/**` (test-enforced).
+2. Iterate cells, plates and entities in ascending id. `Map`/`Set` iteration (insertion order) is allowed only when insertion order is itself deterministic.
+3. Parallelizable randomness comes from `hash32`, never from a sequential stream.
+4. Reductions use fixed 4,096-cell blocks.
+5. Jobs are pure functions of their inputs, consumed at fixed ticks (lag-1).
+6. Every decision flows through the broker and is logged, so a replay agent reproduces it.
+
+---
+
+## 4. The decision interface
+
+Code: `src/sim/decisions/types.ts`, `broker.ts`, `utilityAgent.ts`, `replayAgent.ts`.
+
+- The engine never decides for an actor. At each decision point it builds a `DecisionRequest`: the actor, the kind, and the **complete list of legal options**, each with an id, a label, an engine payload and numeric `features` (expected gain, cost, risk, …), plus a `context` of numbers describing the actor.
+- The `DecisionBroker` sends the request to the `Agent` assigned to that actor (by default the `UtilityAgent`). `assign(actor, agent)` swaps controllers at any time; "rule a civilization" (later) is just assigning a `PlayerAgent`.
+- The agent returns an option id, synchronously or as a Promise. A pending Promise (a human player) pauses the simulation at that decision point; AI agents are synchronous.
+- The broker **validates** the response: an option id that is not in the request is rejected, the default option is used, and an `illegal_decision` diagnostic is logged. Every resolved decision is appended to the decision log `(seq, year, actor, kind, optionId)`, so a `ReplayAgent` can reproduce a run exactly.
+- Agents get randomness only through the `DecisionRng` passed in, which is keyed by `hash32(worldSeed, 'decision', seq)`. That keeps them deterministic and independent of evaluation order.
+- The `UtilityAgent` scores `U(o) = Σ_k weight_k(context)·feature_k(o) + τ·Gumbel(rng)` and takes the argmax. The weights come from the actor's culture values (militarism weights `gain_territory` and `risk`, curiosity weights `research_speed`, and so on); τ is the temperature (0.15).
+
+---
+
+## 5. Rendering plan
+
+**Scene:** stars (a static point cloud), sun discs, the planet (terrain plus ocean in one pass), the cloud shell, the atmosphere shell, overlays (river lines, routes, borders, markers), and later instanced satellites and cities. Planet radius is 1 in render units.
+
+**Terrain vertex data** (per render vertex): `position` vec3 f32 (unit sphere), `simTri` uint, `bary` vec2 f32. The mesh is split into 20 chunks, one per top-level icosahedron face, each with a bounding sphere. Chunks facing away from the camera (`dot(chunkCenter, camDir) < −0.35` plus a margin) are skipped, and chunks upload over 20 frames so the main thread never blocks.
+
+**Data textures** (width 1024, height ⌈N/1024⌉):
+- `texTri` (RGBA32UI): triangle → cell ids
+- `texA` (RGBA32F): elev, tempMean, precip, tempAmp
+- `texB` (RGBA32F): gradient (tangent 3D, m/m), roughness
+- `texC` (RGBA8): biome, ice, river, plate (or overlay category)
+- `texOverlay` (RGBA8): per-cell overlay colour from the active layer
+
+A new sim frame is a `texSubImage2D` of changed textures (about 1.3 MB at size M), under 1 ms.
+
+**Vertex shader:** fetch the 3 cells and interpolate with the barycentrics. Add detail relief `h_d = roughness·(ridged fbm(pos·freq))·amp`, where the fbm is 3D simplex with an analytic gradient, with 3 octaves at globe view and up to 8 with zoom LOD. Displacement: `r = 1 + X·max(h, oceansShown ? L : −∞)/R_m`, where X is the **height exaggeration** (1× to 50×, default 18×) and R_m is the planet radius in metres. Normal: `n = normalize(up − X_lit·(∇h_sim + ∇h_detail))` projected into the tangent plane, where `X_lit = max(X, 12)` keeps relief readable for lighting even at 1×.
+
+**Fragment shader (natural colour):**
+- Land colour is a continuous Whittaker blend from (T, P), not discrete biome ids: desert sand → savanna gold → grass green → forest green → rainforest deep green; tundra grey-olive; rock on steep slopes (slope > 0.35); snow where `T_season − Γ·height < −2` (the snow line moves with the season and is softened by noise); beaches within 15 m of sea level and below 1 % slope. Alien or fantasy worlds tint vegetation with the dominant producer pigment (session 4). Barren worlds use basalt and regolith colours. A molten surface is emissive blackbody lava with crust cracks from noise.
+- **Seasons:** `phase = fract(year)`; `T_season = tempMean + tempAmp·cos(2π(phase − peak(φ)))` with the peak in midsummer for each hemisphere. This drives the snow line, deciduous colour (orange/brown in autumn where `11 ≤ T ≤ 18`, `P ≥ 600`) and sea ice extent. At more than 2 years per second, the shader uses the annual mean (with a smooth fade) instead of flickering.
+- **Water:** where `depth = L − h > 0`: colour = mix(turquoise (0.11, 0.55, 0.60), deep (0.01, 0.06, 0.20), 1 − exp(−depth/900 m)); Fresnel via Schlick; **sun glint** from Blinn–Phong (exponent 220) on a normal perturbed by two scrolling noise octaves. "Drain the oceans" sets `oceansShown = false` (smooth 0.6 s blend): the displacement uses true elevation and the seafloor is coloured by depth.
+- **Lighting:** sun direction from the subsolar point (latitude `ε·sin(2π·phase)`). Lambert with soft wrap (0.15) plus a sky-blue hemispheric ambient (0.08), plus a cheap ambient-occlusion term from curvature (`1 − 0.35·clamp(−∇²h)`). The **night side** is dark blue-black and shows city lights (session 6) from `texC.lights`. The terminator is smooth. Two suns give two light directions, each with its own colour.
+- **Aerial perspective:** haze grows with view-ray length through the atmosphere, so far terrain blends to atmosphere blue near the limb.
+
+**Atmosphere:** a shell at r = 1 + 0.035·(atmo scale), rendered on back faces. It uses an analytic single-scattering approximation (no ray march): the optical depth is the chord length through the shell from the ray–sphere intersection, `colour = rayleigh(β = (5.8, 13.5, 33.1)·10⁻⁶ scaled)·phaseR(cosθ)·(1 − exp(−τ)) + mie·phaseHG(g=0.76)`, plus a sunset tint near the terminator. Cost is constant per pixel.
+
+**Clouds (session 2):** a shell at r = 1.006 + X-scaled offset. Density = `cloud` field (interpolated with the same barycentric scheme on a coarser mesh) × fbm(pos·6 + windTime) thresholded; clouds drift with the wind field. Desktop-mid and up sample the cloud density at the sun-offset position for **cloud shadows** on the terrain.
+
+**Camera:** orbit camera with a state of (target lat/lon, distance, tilt, heading), eased by critically damped springs. Drag gives inertia with exponential decay (τ = 0.35 s). Zoom is exponential in distance. Below an altitude of 0.35 R, tilt automatically eases toward the horizon (up to 75°), so the lowest zoom is a tilted flyover where you see a mountain range from the side. The near plane is 0.25 × altitude and the far plane is altitude + 3, so depth precision holds without a log depth buffer.
+
+**Zoom detail (session 2):** CDLOD-style. Each simulation triangle is a patch and its refinement k is chosen from screen-space error. Patch edges morph to the neighbour's level, so there are no cracks. Detail-noise octaves increase with k.
+
+**Layer system:** a `LayerDef` registry. Each layer has an id, name, group, kind (`base` or `overlay`), legend, and either a **shader mode** (natural, elevation, relief: chosen by a uniform `u_mode`) or a **colorizer** that turns world fields into per-cell RGBA in a worker and uploads it to `texOverlay`. Categorical layers (plates, nations, cultures) are drawn crisp: the fragment shader picks the cell with the largest barycentric weight and draws a border line where that cell's category differs from the neighbouring corner's. Overlays blend over the base with per-layer opacity. Vector overlays (rivers, routes, borders, arrows) are separate line meshes. Session 3 adds the full set; later sessions register their own layers without touching the core.
+
+**Flat maps (session 3):** the same chunk meshes, with a vertex-shader branch that maps the unit position to the **Equal Earth** projection or to equirectangular, blended by `u_proj` for an animated morph. Triangles crossing the antimeridian are duplicated in a seam variant of the mesh.
+
+**Frame budget:** see Section 9.
+
+---
+
+## 6. Interface plan
+
+**Layout:** a single fixed full-window `<canvas>` behind everything. The UI overlay is a CSS grid of regions: `topbar`, `dock-left`, `dock-right`, `dock-bottom`, `timebar`, `sheet`. The globe camera uses `setViewOffset` so the planet stays centred in the area the docks leave visible. The globe never resizes when a panel opens; it just re-centres smoothly.
+
+**Modes** (one responsive system, re-evaluated on resize and rotation):
+- `regular` (width ≥ 760 and height ≥ 520): docks.
+- `compact` (anything smaller): bottom sheets and full-screen pages; the time bar is compact above a bottom navigation bar with 56 px targets.
+
+**Dock model** (persisted): `{ v: 1, docks: { left: { size, panels: [{ id, collapsed }] }, right: {…}, bottom: {…} }, hidden: [ids] }`.
+- Each dock is a vertical stack of panels; each panel has a header (title, collapse chevron, close button and a drag grip).
+- **Rearrange:** drag a header. A ghost follows the pointer by `transform`, and drop zones highlight (the top or bottom of any panel, or an empty dock). Releasing commits.
+- **Resize:** a splitter on the dock's inner edge (pointer capture, applied once per animation frame; min 260 px, max 46 % of the viewport).
+- **Collapse:** the panel body animates with `transform: scaleY` plus opacity, and the layout reflows once at the end.
+- Several panels can be open at once. The layout is saved to `localStorage` on every change, debounced by 300 ms.
+
+**Bottom sheets (compact):** one sheet at a time, with snap points at peek (30 %), half (60 %) and full (94 %). The drag handle follows the pointer by `translateY` and snaps by release velocity (> 0.5 px/ms goes to the next snap). The globe stays interactive above the sheet. Large content (tech tree, encyclopedia, saved worlds) opens as a full-screen page with a back button. The Android back gesture closes the page through a `popstate` history entry.
+
+**Panels in v1** (each a registry entry with id, title, icon, shortcut, default dock and component): World (setup and seed), Layers, Inspector, Time (also the time bar), Detail and performance, Tech web, Saved worlds, and from session 3 on: Encyclopedia, Charts, Chronicle, Follow, Tech tree page.
+
+**Input:** Pointer Events throughout.
+- Desktop: left-drag orbits (with inertia), the wheel zooms smoothly toward the cursor, right-drag (or Shift+drag) pans and tilts, hovering shows a tooltip (picked at most once per frame), click inspects, double-click flies to the spot.
+- Touch: one finger orbits, a pinch zooms, two fingers moving together pan and tilt, a twist rotates the heading, a tap inspects, a long press (450 ms) opens the full inspector.
+- **Keyboard:** Space play/pause, `+`/`−` speed up/down, `.` step, `N` new world, `L` layers, `I` inspector, `W` world, `T` tech web, `D` detail, `F` focus the globe, `/` search (session 7), `1`–`9` base modes (session 3), `O` drain the oceans, `E`/`Shift+E` height exaggeration, `?` shortcut help, `Esc` close. Shortcuts are ignored while typing in inputs.
+
+**Smoothness rules:**
+- Animate only `transform` and `opacity`.
+- DOM writes are batched per frame.
+- Signals update text nodes directly.
+- Long lists use the `VirtualList` component (fixed row height, overscan 6).
+- Expensive work never runs on the main thread: grid, mesh, sim, colorizers and exports all run in workers.
+- Shaders compile with `compileAsync`.
+- Mesh chunks upload across frames.
+- Slow operations show a progress bar.
+
+**Look:** a dark theme.
+- Tokens: `--bg #070a10`, `--panel #10151f` at 94 % opacity (no `backdrop-filter`, which is expensive over WebGL on integrated GPUs), `--line #253042`, `--text #e8ecf3`, `--muted #98a3b6`, `--accent #5cb6ff`, `--warm #f4b860`, `--danger #ff6b6b`, `--ok #6be3a4`.
+- Type scale 12 / 13 / 15 / 18 / 22 / 30 px.
+- 4 px spacing grid, 8 px corner radius.
+- Visible `:focus-visible` rings (2 px accent plus 2 px offset).
+- `prefers-reduced-motion` disables transitions, inertia and auto-spin.
+- Minimum touch target 44 px in compact mode.
+
+**Required views and sizes** (screenshots and checks): 1920×1080, 1366×768, 1280×720, and 412×915 (Pixel portrait) and 915×412 (landscape).
+
+---
+
+## 7. The tech data model
+
+**One file: `src/sim/tech/techs.ts`.** It is the only definition. The simulation, the tech tree page, the encyclopedia and the validation tests all import it. Adding an entry adds the tech everywhere.
+
+```ts
+interface TechDef {
+  id: string;                    // 'bronze_working'
+  name: string;                  // 'Bronze Working'
+  branch: BranchId;              // agriculture | crafts | metallurgy | construction | writing | society
+                                 // | sailing | military | science | electrical | orbital | arcane | biotech
+  era: EraId;                    // stone | ancient | classical | medieval | earlymodern | industrial | modern | future
+  cost: number;                  // research points
+  requires: {
+    knowledge: string[];         // all of
+    knowledgeAny?: string[][];   // each group: at least one of
+    society?: { minPopulation?: number; minSettlement?: 'village'|'town'|'city'|'metropolis';
+                minPolity?: 'band'|'tribe'|'chiefdom'|'kingdom'|'nation'|'empire' };
+    resources?: { id: ResourceId; access: 'territory' | 'trade' }[];
+    minMagic?: number;           // world magic level 0..1
+  };
+  paradigm?: 'electrical' | 'arcane' | 'biotech';   // a branch-point family
+  branchPoint?: boolean;          // acquiring it triggers chooseBranch
+  diffusibility: number;          // 0..1
+  fragility: number;              // 0..1
+  effects: TechEffect[];          // typed effects the simulation reads
+  description: string;
+}
+```
+
+**Resources:** `domesticable_plant, domesticable_animal, river, coast, timber, stone, copper, tin, iron, coal, oil, saltpeter, sulfur, gold, rare_crystal, mana, uranium`.
+
+**Invariants (enforced by tests):** ids are unique; every reference resolves; the knowledge graph is a DAG; every tech can be reached from the empty set given every resource and maximum magic; `minSettlement ≥ village` or `minPolity ≥ chiefdom` implies `cultivation` is in the knowledge closure; **`spaceflight`'s closure contains `cultivation`, `writing` and a requirement of `minPolity ≥ kingdom`**; every arcane tech has `minMagic > 0`.
+
+`techLogic.ts` provides `closure(id)`, `availableTechs(knownBits, society, resources, magic)`, `missingRequirements(...)` (used by the tech tree page's locked state) and `assertAvailable`.
+
+The starter set (session 1) has about 80 techs across all 13 branches, including the three paradigms (electrical, arcane, biotech), each of which can lead to orbital capability (electrical → rocketry; arcane → skyships; biotech → seed ships).
+
+---
+
+## 8. Interfaces for later pieces
+
+All of these exist as typed interfaces from session 1, so later sessions only add implementations.
+
+```ts
+// Event stream: every system appends WorldEvents. The sim worker batches them to the main thread.
+interface WorldEvent { seq: number; year: number; type: EventType; actors: EntityRef[]; places: PlaceRef[]; objects: EntityRef[]; data: Record<string, number|string>; }
+
+// Narrator (session 8): template default, with Claude, Ollama and API-key slots.
+interface Narrator { id: string; label: string; available(): Promise<boolean>;
+  narrateEvent(e: WorldEvent, ctx: NarrationContext): Promise<string>;
+  narrateEra(era: EraSummary, ctx: NarrationContext): Promise<string>; }
+// NarratorChain tries the user-chosen narrator, then falls back to TemplateNarrator on null, error or timeout (8 s).
+
+// Soundtrack (session 8)
+interface MoodSource { mood(): Mood }         // Mood = { era, tension, life, cultureTimbre, tempo, darkness }
+interface SoundEngine { setMood(m: Mood): void; setVolume(v: number): void; enabled: boolean }
+
+// Exports (session 8)
+interface Exporter { id: string; label: string; formats: ('png'|'md')[]; run(target: ExportTarget, opts): Promise<Blob> }
+
+// Follow alerts (session 7)
+interface FollowSubscription { id: string; entity: EntityRef; filter: EventType[] | 'major' }
+interface AlertCenter { subscribe(s): void; unsubscribe(id): void; onEvents(batch: WorldEvent[]): Alert[] }
+
+// Timeline scrubbing (session 7)
+interface SnapshotStore { put(year, bytes): Promise<void>; nearestBefore(year): Promise<{year, bytes}> }
+// scrubTo(y) = load nearestBefore(y), then replay deterministic ticks to y (decisions come from the decision log).
+```
+
+---
+
+## 9. Performance budget
+
+**Frame** (the main thread plus the GPU, per frame):
+
+| Item | Desktop-low (Chromebook, 60 fps) | Phone (Pixel 9a, 30 fps) |
+|---|---|---|
+| GPU: terrain | ≤ 7 ms | ≤ 15 ms |
+| GPU: atmosphere, clouds, stars, overlays | ≤ 3 ms | ≤ 6 ms |
+| Main-thread JS (camera, picking, UI updates) | ≤ 3 ms | ≤ 6 ms |
+| Texture uploads (amortized) | ≤ 1 ms | ≤ 2 ms |
+| Headroom | 2.7 ms | 4.3 ms |
+| **Total** | **16.7 ms** | **33 ms** |
+
+**Simulation** (in the sim worker, not blocking the UI):
+
+| Step | XS | M | XL |
+|---|---|---|---|
+| Tectonic tick | 4 ms | 15 ms | 60 ms |
+| Climate and hydrology job | 6 ms | 25 ms | 100 ms |
+| Life tick (session 4, regions) | 5 ms | 15 ms | 40 ms |
+| History tick, 1 yr (session 5) | 2 ms | 6 ms | 20 ms |
+| Sim to main frame message (transfer) | 0.3 ms | 1 ms | 4 ms |
+
+**Startup:** first globe frame in under 1.5 s on desktop-low and under 2.5 s on the phone. Device probe under 400 ms. Grid build for M under 150 ms (worker).
+
+**Long tasks on the main thread:** none over 50 ms after the first frame. This is measured by the end-to-end suite with `PerformanceObserver('longtask')`.
+
+**Input latency:** keyboard and pointer response (the first frame showing the change) under 100 ms, measured end to end.
+
+---
+
+## Change log
+
+- Session 1: initial design.
