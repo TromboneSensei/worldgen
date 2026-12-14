@@ -16,7 +16,7 @@ Read this first every session. Then check that the session's model and effort ma
 
 ## Where things stand (session 2, in progress)
 
-**Session 2 is under way and nothing from it is on `main` yet.** The live site still runs session 1. Work is on `claude/charming-allen-xi6i2k`. Part A is deployed to `main` only when unit, long and e2e are all green and the after-screenshots are retaken.
+**Session 2 is under way. Part A is deployed to `main`** (the live site), together with the Part B work finished so far (sutures, sediment routing, lakes, moisture recycling). Unit, long and e2e were all green on the deployed build. Work continues on `claude/charming-allen-xi6i2k`.
 
 **Long-term architecture is locked in DESIGN.md §2.6.** That covers ids, time-bounded edges, the causal event log, claims, `NameRef`, the farming gate, the decision contract, acquisition records and memory discipline. What was taken from the research report, simplified or deferred is in DESIGN.md §11. None of the history layers (life, peoples, languages, claims, encyclopedia) are started. They stay in their sessions.
 
@@ -26,7 +26,7 @@ Read this first every session. Then check that the session's model and effort ma
 |---|---|
 | A1 Grab-the-globe navigation | ✅ committed (`2db9b37`); gesture e2e all pass (grab error ≤ 0.04 px) |
 | A2 Stars never show through the planet | ✅ occluder + placeholder planet + fade-in; e2e star probe: 0 leaking frames at startup and on world change (negative control leaks, so the probe works) |
-| A3 Rigid, blobby continents; displaced sub-cell detail | Built: warped-ellipse cratons, volume-conserving collisions, CDLOD terrain with an exact GPU cell lookup, `TerrainSampler` shared by drawing and picking, exaggeration and drain-the-oceans through it, save format 2, new goldens. After the research absorption: sediment routed down the rivers and erosion graded to the open sea, so continents stay coherent (farthest point from the sea 1,000–1,900 km, was under 1,000). **Open:** retake the after-screenshots; run the full e2e on the final build; the phone tier looks flat (sim-gradient normals), so check whether phone detail can rise once device numbers exist. |
+| A3 Rigid, blobby continents; displaced sub-cell detail | Built: warped-ellipse cratons, volume-conserving collisions, CDLOD terrain with an exact GPU cell lookup, `TerrainSampler` shared by drawing and picking, exaggeration and drain-the-oceans through it, save format 2, new goldens. After the research absorption: sediment routed down the rivers and erosion graded to the open sea, so continents stay coherent (farthest point from the sea 1,000–1,900 km, was under 1,000). ✅ After-screenshots retaken (`docs/screenshots/m2/after-*`); full e2e green on the deployed build. **Open:** the phone tier looks flat (sim-gradient normals), so check whether phone detail can rise once device numbers exist. |
 | A4 | nothing listed |
 | A5 Dynamic resolution | ✅ built (`dynres.ts`, unit-tested); not measured on devices |
 
@@ -88,7 +88,7 @@ The two reference constants are estimates waiting for the Chromebook's numbers: 
 
 - `npm test`: 18 files, 95 tests (+1 long test, skipped by default). Last run (session 2): all pass.
 - `npm run test:long`: long determinism checkpoints (S size: 100 kyr, 1 Myr, 250 Myr, 1 Gyr; 0, 1 and 3 helper workers). Last run (session 2): pass, 78 s (climate every second tectonic tick; it was 124 s and over its timeout with climate every tick).
-- `npm run e2e` (needs `npm run build` and Playwright; software GL unless `HARDWARE_GL=1`). Last full run was before the sea-level datum fix (76 pass, 14 gesture failures, all since fixed); the gesture suite alone now passes completely. A full re-run is due before the Part A deploy.
+- `npm run e2e` (needs `npm run build` and Playwright; software GL unless `HARDWARE_GL=1`). Last run (session 2, the Part A deploy build): 90 pass, 0 fail.
 - `node scripts/worldstats.ts [size] [maxMyr] [stepMyr] [seeds…]`: the Earth-target diagnostics above. `node scripts/mapdump.ts` + `python3 scripts/map2png.py`: elevation maps for eyeballing.
 
 ## Measurements (this sandbox; 4 cores; software GL)
@@ -96,7 +96,8 @@ The two reference constants are estimates waiting for the Chromebook's numbers: 
 | | Value |
 |---|---|
 | Boot to first frame | 1.39–1.72 s (probe 0.27–0.47 s) |
-| Fast-forward, size M, 0 → 900 Myr (2 helpers, in the browser) | 27 s |
+| Fast-forward, size M, 0 → 900 Myr (2 helpers, in the browser) | 27 s (session 1) |
+| "First people" start (0 → 4 Gyr, TESTWRLD, in the browser, software GL sharing the 4 cores) | S 87 s, M 177 s |
 | Main-thread time in `render()` per frame | 0.9–1.7 ms |
 | Frame interval with software GL (not representative) | 108–140 ms (≈ 530 k triangles drawn at M) |
 | UI work with globe rendering suspended, desktop | 0 long tasks; slowest input (Event Timing) 72 ms |
@@ -124,7 +125,7 @@ Full results: [e2e-report.json](docs/screenshots/m1/e2e-report.json)
 - **A cell below sea level is sea** even when no strait reaches the ocean. Such inland seas silt up over time; low dry lakes like the Caspian are not modelled.
 - **Vegetation is still the interim rule** (barren until 500 Myr after the oceans), so recycling is bare-soil (13–14 %) before then.
 - **Phone tier looks flat** at phone-low (no displaced normals); judge it on the real Pixel.
-- The **"first people" start** fast-forwards the whole geologic history; at M it is slower now (5 climate passes). Measure it in the browser before the deploy.
+- The **"first people" start** fast-forwards 4 Gyr of geologic history: 87 s at S and 177 s at M in this sandbox (with a progress bar; the UI stays live). Too slow to feel good. Options for later: a coarser geologic tick before oceans, or climate every 3–4 ticks once the oceans and continents are stable. Measure on the devices first.
 - Fixed in session 2: a 0/0 in tectonic hole healing gave a few crust particles NaN thickness (present in the WIP commit); a unit test now checks every visible value is finite.
 
 ## Deploy
@@ -138,9 +139,8 @@ Branches: work happens on `claude/charming-allen-xi6i2k` and is pushed to `main`
 **Session 2 continues (Opus, high effort). Paste: "Read PROGRESS.md and continue."**
 
 In order:
-1. **Finish Part A and deploy it:** full e2e on a fresh build, retake the after-screenshots (`node tests/e2e/shots.mjs after`), measure the "first people" fast-forward, then push to `main`.
-2. **Stream-power erosion** (Part B item 2) to fix the hypsometry shape (more land at 1–3 km and below 200 m, less at 200 m–1 km); keep the sediment routing.
-3. **Climate tuning** (Part B item 3): wetter continental interiors, Hargreaves PET, four-axis biomes, rain-shadow checks.
-4. Ice-volume sea level and ice ages; disasters; globe clouds, seasons, lakes and city-light hooks; then the M2 "done when" checks (stress worlds, tilted flyover, frame budget).
-5. Part C if room: the M3 visual-mode plan in DESIGN §5.
-6. End of session: full unit, long and e2e suites, screenshots in `docs/screenshots/m2/`, this file, a handoff asking for device numbers.
+1. **Stream-power erosion** (Part B item 2) to fix the hypsometry shape (more land at 1–3 km and below 200 m, less at 200 m–1 km); keep the sediment routing.
+2. **Climate tuning** (Part B item 3): wetter continental interiors, Hargreaves PET, four-axis biomes, rain-shadow checks.
+3. Ice-volume sea level and ice ages; disasters; globe clouds, seasons, lakes and city-light hooks; then the M2 "done when" checks (stress worlds, tilted flyover, frame budget).
+4. Part C if room: the M3 visual-mode plan in DESIGN §5.
+5. End of session: full unit, long and e2e suites, screenshots in `docs/screenshots/m2/`, this file, a handoff asking for device numbers.
