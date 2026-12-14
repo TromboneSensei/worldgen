@@ -6,7 +6,7 @@ import {
   TECH_COUNT, assertAvailable, availableTechs, hasTech, impliedMinPolity, mandatoryClosure, missingRequirements,
   newTechBits, techById, techIndex, validateTechWeb, type CivTechState,
 } from '../../src/sim/tech/techLogic.ts';
-import { BRANCHES, TECHS, type ResourceId } from '../../src/sim/tech/techs.ts';
+import { BRANCHES, FOOD_SURPLUS_TECHS, TECHS, type ResourceId } from '../../src/sim/tech/techs.ts';
 
 function civ(resources: ResourceId[] = [], over: Partial<CivTechState> = {}): CivTechState {
   return {
@@ -16,7 +16,7 @@ function civ(resources: ResourceId[] = [], over: Partial<CivTechState> = {}): Ci
 }
 
 describe('tech web data model', () => {
-  it('is valid: unique, resolvable, acyclic, reachable, farming-before-cities, no spaceflight shortcuts', () => {
+  it('is valid: unique, resolvable, acyclic, reachable, food-surplus-before-settlements, no spaceflight shortcuts', () => {
     expect(validateTechWeb()).toEqual([]);
     expect(TECH_COUNT).toBeGreaterThanOrEqual(80);
   });
@@ -42,6 +42,22 @@ describe('tech web data model', () => {
     const c2 = civ(['domesticable_plant'], { population: 1000 });
     grantTech(c2, 'foraging_lore');
     expect(() => grantTech(c2, 'cultivation')).not.toThrow();
+  });
+  it('food-surplus gate: farming, herding or fishing lets a settlement begin, and nothing else does', () => {
+    const founders = TECHS.filter((t) => t.effects.some((f) => f.type === 'settlement')).map((t) => t.id).sort();
+    expect(founders).toEqual([...FOOD_SURPLUS_TECHS].sort());
+    // fishing needs a coast in the territory, herding a domesticable animal
+    const inland = civ([], { population: 1000 });
+    grantTech(inland, 'foraging_lore');
+    grantTech(inland, 'stone_tools');
+    grantTech(inland, 'cordage');
+    expect(missingRequirements(inland, techById('fishing'))).toEqual([{ kind: 'resource', resource: 'coast', access: 'territory' }]);
+    const coastal = civ(['coast'], { population: 1000 });
+    for (const id of ['foraging_lore', 'stone_tools', 'cordage', 'fishing']) grantTech(coastal, id);
+    expect(hasTech(coastal.known, techIndex('fishing'))).toBe(true);
+    const herders = civ(['domesticable_animal'], { population: 1000 });
+    for (const id of ['foraging_lore', 'stone_tools', 'hunting_weapons', 'animal_husbandry']) grantTech(herders, id);
+    expect(hasTech(herders.known, techIndex('animal_husbandry'))).toBe(true);
   });
   it('the acquisition gate rejects skipped stages', () => {
     const c = civ();

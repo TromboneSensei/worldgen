@@ -18,9 +18,9 @@ Read this first every session. Then check that the session's model and effort ma
 
 **Session 2 is under way. Part A is deployed to `main`** (the live site), together with the Part B work finished so far (sutures, sediment routing, lakes, moisture recycling). Unit, long and e2e were all green on the deployed build. Work continues on `claude/charming-allen-xi6i2k`.
 
-**How the research report is used** is set in DESIGN.md §11.1 (second review): Earth bands judge the Earth preset only, and constants change only for a stated physical reason. One open question there is the user's: whether the farming gate should become a food-surplus rule.
+**How the research report is used** is set in DESIGN.md §11.1 (second review): Earth bands judge the Earth preset only, and constants change only for a stated physical reason. The user decided the open question: the farming gate is now a **food-surplus gate**. Farming, herding or fishing with a steady food income lets a settlement begin (a `fishing` tech was added; the validator and a unit test enforce it).
 
-**Long-term architecture is locked in DESIGN.md §2.6.** That covers ids, time-bounded edges, the causal event log, claims, `NameRef`, the farming gate, the decision contract, acquisition records and memory discipline. What was taken from the research report, simplified or deferred is in DESIGN.md §11. None of the history layers (life, peoples, languages, claims, encyclopedia) are started. They stay in their sessions.
+**Long-term architecture is locked in DESIGN.md §2.6.** That covers ids, time-bounded edges, the causal event log, claims, `NameRef`, the food-surplus gate, the decision contract, acquisition records and memory discipline. What was taken from the research report, simplified or deferred is in DESIGN.md §11. None of the history layers (life, peoples, languages, claims, encyclopedia) are started. They stay in their sessions.
 
 ### Session 2, Part A
 
@@ -90,7 +90,7 @@ The two reference constants are estimates waiting for the Chromebook's numbers: 
 
 ## Tests
 
-- `npm test`: 18 files, 97 tests (+1 long test, skipped by default). Last run (session 2): all pass.
+- `npm test`: 18 files, 98 tests (+1 long test, skipped by default). Last run (session 2): all pass.
 - `npm run test:long`: long determinism checkpoints (S size: 100 kyr, 1 Myr, 250 Myr, 1 Gyr; 0, 1 and 3 helper workers). Last run (session 2): pass, 93 s (78 s before stream power; it was 124 s and over its timeout with climate every tick).
 - `npm run e2e` (needs `npm run build` and Playwright; software GL unless `HARDWARE_GL=1`). Last run (session 2, the Part A deploy build): 90 pass, 0 fail.
 - `node scripts/worldstats.ts [size] [maxMyr] [stepMyr] [seeds…]`: the Earth-target diagnostics above. `node scripts/mapdump.ts` + `python3 scripts/map2png.py`: elevation maps for eyeballing.

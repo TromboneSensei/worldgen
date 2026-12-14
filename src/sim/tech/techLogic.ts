@@ -4,7 +4,7 @@
 
 import {
   POLITY_LEVELS, SETTLEMENT_SIZES, TECHS,
-  type Paradigm, type PolityLevel, type ResourceId, type SettlementSize, type TechDef,
+  FOOD_SURPLUS_TECHS, type Paradigm, type PolityLevel, type ResourceId, type SettlementSize, type TechDef,
 } from './techs.ts';
 
 export const TECH_COUNT = TECHS.length;
@@ -209,13 +209,17 @@ export function validateTechWeb(): string[] {
     for (const i of av) setTech(known, i);
   }
   for (let i = 0; i < TECH_COUNT; i++) if (!hasTech(known, i)) errors.push(`${TECHS[i].id} is unreachable`);
-  // settlements and chiefdoms require farming
+  // the food-surplus gate: only farming, herding or fishing lets a settlement begin, and every tech
+  // that needs settlements or a chiefdom requires one of them
+  const surplus: readonly string[] = FOOD_SURPLUS_TECHS;
   for (const t of TECHS) {
+    if (t.effects.some((f) => f.type === 'settlement') && !surplus.includes(t.id)) errors.push(`${t.id} founds settlements but is not a food-surplus tech`);
     const s = t.requires.society;
     const urban = s?.minSettlement !== undefined;
     const chief = s?.minPolity !== undefined && POLITY_LEVELS.indexOf(s.minPolity) >= POLITY_LEVELS.indexOf('chiefdom');
-    if ((urban || chief) && t.id !== 'cultivation' && !mandatoryClosure(t.id).has('cultivation')) {
-      errors.push(`${t.id} needs settlements or a chiefdom but does not require cultivation`);
+    if ((urban || chief) && !surplus.includes(t.id)) {
+      const cl = mandatoryClosure(t.id);
+      if (!surplus.some((id) => cl.has(id))) errors.push(`${t.id} needs settlements or a chiefdom but requires no food-surplus tech`);
     }
   }
   // no orbital capability without farming, writing and an organized state

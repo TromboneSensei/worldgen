@@ -38,6 +38,12 @@ export type ResourceId =
   | 'domesticable_plant' | 'domesticable_animal' | 'river' | 'coast' | 'timber' | 'stone' | 'copper' | 'tin'
   | 'iron' | 'coal' | 'oil' | 'saltpeter' | 'sulfur' | 'gold' | 'rare_crystal' | 'mana' | 'uranium';
 
+/**
+ * Techs that give a reliable food surplus, and so let a settlement begin (DESIGN §2.6 item 6, the
+ * food-surplus gate): farming, herding or fishing. Only these may carry a `settlement` effect.
+ */
+export const FOOD_SURPLUS_TECHS = ['cultivation', 'animal_husbandry', 'fishing'] as const;
+
 export const RESOURCES: { id: ResourceId; name: string }[] = [
   { id: 'domesticable_plant', name: 'Domesticable plants' },
   { id: 'domesticable_animal', name: 'Domesticable animals' },
@@ -74,7 +80,7 @@ export type RenderFeature =
   | 'shieldDomes' | 'skyships' | 'bioluminescence' | 'seedShips';
 
 export type TechEffect =
-  | { type: 'carrying'; mult: number; where?: 'dry' | 'river' | 'any' }
+  | { type: 'carrying'; mult: number; where?: 'dry' | 'river' | 'coast' | 'any' }
   | { type: 'growth'; add: number }
   | { type: 'settlement'; size: SettlementSize }
   | { type: 'polity'; level: PolityLevel }
@@ -173,8 +179,11 @@ export const TECHS: readonly TechDef[] = [
     society: { minPopulation: 300 }, res: ['domesticable_plant'], costMult: 1.5, diff: 0.4, frag: 0.05,
     fx: [{ type: 'carrying', mult: 20 }, { type: 'settlement', size: 'village' }, { type: 'growth', add: 0.002 }],
   }),
-  t('animal_husbandry', 'Animal Husbandry', 'agriculture', 'stone', ['foraging_lore', 'hunting_weapons'], 'Herding and breeding tame animals.', {
-    res: ['domesticable_animal'], fx: [{ type: 'carrying', mult: 1.5 }],
+  t('animal_husbandry', 'Animal Husbandry', 'agriculture', 'stone', ['foraging_lore', 'hunting_weapons'], 'Herding and breeding tame animals. A steady food income from the herds lets herding villages settle.', {
+    res: ['domesticable_animal'], fx: [{ type: 'carrying', mult: 1.5 }, { type: 'settlement', size: 'village' }],
+  }),
+  t('fishing', 'Fishing', 'agriculture', 'stone', ['foraging_lore', 'cordage'], 'Nets, weirs and lines that take a reliable catch from the sea. Fishing villages can settle on the coast.', {
+    res: ['coast'], fx: [{ type: 'carrying', mult: 3, where: 'coast' }, { type: 'settlement', size: 'village' }],
   }),
   t('pastoralism', 'Pastoralism', 'agriculture', 'stone', ['animal_husbandry'], 'Whole peoples living from mobile herds.', { fx: [{ type: 'carrying', mult: 3, where: 'dry' }] }),
   t('mana_sensing', 'Mana Sensing', 'arcane', 'stone', ['shamanism'], 'Feeling the currents of magic along the ley lines.', { magic: 0.05, res: ['mana'] }),
