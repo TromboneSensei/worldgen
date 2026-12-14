@@ -36,9 +36,14 @@ export interface ViewState {
   tilt: number; // radians from looking straight down
 }
 
-/** Largest tilt allowed at an altitude: a near-horizon view close to the ground, a modest one from orbit. */
+/**
+ * Largest tilt allowed at an altitude: a near-horizon view close to the ground, a modest one from
+ * orbit. Near the ground it reaches 1.52 rad (87°): with height exaggeration the camera over high
+ * land sits ~40-60 km above the sea-level sphere, where the horizon dips ~7° below level, so the
+ * old 1.35 rad (77°) with a 38° field of view could not bring any sky into a flyover.
+ */
 export function maxTilt(alt: number): number {
-  return 0.6 + 0.75 * smoothstep(1.6, 0.12, alt);
+  return 0.6 + 0.92 * smoothstep(1.6, 0.12, alt);
 }
 
 export class GlobeCamera {

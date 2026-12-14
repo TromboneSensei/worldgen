@@ -477,9 +477,9 @@ try {
       }
       if (best < 0) best = 0;
       g.holdSpin(120000);
-      g.cam.flyTo(g.toWorld(g.cellDirection(best)), 0.006, 0.8, 1.3);
+      g.cam.flyTo(g.toWorld(g.cellDirection(best)), 0.006, 0.8, 1.48);
     });
-    await page.waitForFunction(() => window.worldgen.globe.cam.view().alt < 0.0075 && window.worldgen.globe.cam.view().tilt > 1.15, null, { timeout: 20000 }).catch(() => {});
+    await page.waitForFunction(() => window.worldgen.globe.cam.view().alt < 0.0075 && window.worldgen.globe.cam.view().tilt > 1.4, null, { timeout: 20000 }).catch(() => {});
     await sleep(1500);
     const fly = await page.evaluate(() => new Promise((resolve) => {
       const g = window.worldgen.globe;
@@ -491,30 +491,33 @@ try {
         const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
         const px = new Uint8Array(w * h * 4);
         gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
-        // readPixels rows start at the bottom
-        const band = (y0, y1) => {
-          let n = 0, sum = 0, sq = 0, b = 0;
-          for (let y = Math.floor(y0 * h); y < Math.floor(y1 * h); y += 2) {
-            for (let x = 0; x < w; x += 2) {
-              const o = (y * w + x) * 4;
-              const l = 0.2126 * px[o] + 0.7152 * px[o + 1] + 0.0722 * px[o + 2];
-              n++; sum += l; sq += l * l; b += px[o + 2] - px[o];
-            }
+        // luminance spread of the bottom third (readPixels rows start at the bottom): shaded relief
+        let n = 0, sum = 0, sq = 0;
+        for (let y = 0; y < Math.floor(h / 3); y += 2) {
+          for (let x = 0; x < w; x += 2) {
+            const o = (y * w + x) * 4;
+            const l = 0.2126 * px[o] + 0.7152 * px[o + 1] + 0.0722 * px[o + 2];
+            n++; sum += l; sq += l * l;
           }
-          const m = sum / n;
-          return { mean: m, sd: Math.sqrt(Math.max(0, sq / n - m * m)), blueMinusRed: b / n };
-        };
+        }
+        const m = sum / n;
+        // geometry: rays through the top of the frame miss the planet (sky), rays through the
+        // bottom hit the displayed ground
+        const el = r.domElement, cw = el.clientWidth, ch = el.clientHeight;
+        const cols = [0.15, 0.35, 0.5, 0.65, 0.85].map((f) => f * cw);
+        const skyTop = cols.filter((x) => g.pick(x, ch * 0.03) === null).length;
+        const groundBottom = cols.filter((x) => g.pick(x, ch * 0.92) !== null).length;
         const cam = g.cam.camera.position;
         const above = cam.length() - g.cam.ground(cam.clone().normalize());
-        resolve({ view: g.cam.view(), top: band(0.9, 1.0), bottom: band(0.0, 0.35), above });
+        resolve({ view: g.cam.view(), skyTop, groundBottom, sd: Math.sqrt(Math.max(0, sq / n - m * m)), above });
       };
       g.dirty = true;
     }));
     await shot(page, 'desktop-1366x768-flyover');
-    check('tilted flyover: low and tilted toward the horizon', fly.view.alt < 0.0075 && fly.view.tilt > 1.15, `alt ${fly.view.alt.toFixed(4)}, tilt ${fly.view.tilt.toFixed(2)} rad`);
+    check('tilted flyover: low and tilted toward the horizon', fly.view.alt < 0.0075 && fly.view.tilt > 1.4, `alt ${fly.view.alt.toFixed(4)}, tilt ${fly.view.tilt.toFixed(2)} rad`);
     check('tilted flyover: camera stays above the displayed ground', fly.above > 0, `clearance ${(fly.above * 6371).toFixed(1)} km (Earth radii scale)`);
-    check('tilted flyover: sky at the top, varied terrain below', fly.top.blueMinusRed > 10 && fly.bottom.sd > 6 && Math.abs(fly.top.mean - fly.bottom.mean) > 8,
-      `top mean ${fly.top.mean.toFixed(0)} (blue−red ${fly.top.blueMinusRed.toFixed(0)}), bottom mean ${fly.bottom.mean.toFixed(0)} sd ${fly.bottom.sd.toFixed(1)}`);
+    check('tilted flyover: sky at the top of the frame, shaded ground at the bottom', fly.skyTop >= 3 && fly.groundBottom === 5 && fly.sd > 6, // a near peak may rise above the horizon
+      `top row: ${fly.skyTop}/5 rays miss the planet; bottom row: ${fly.groundBottom}/5 hit the ground; bottom-third luminance sd ${fly.sd.toFixed(1)}`);
     await page.evaluate(() => {
       const g = window.worldgen.globe;
       g.cam.setView({ alt: g.cam.fitAlt(), heading: 0, tilt: 0 });
