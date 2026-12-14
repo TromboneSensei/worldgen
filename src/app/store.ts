@@ -28,6 +28,11 @@ export const mode = signal<ModeName>('natural');
 export const exaggeration = signal(10);
 export const oceansShown = signal(true);
 export const riversShown = signal(true);
+export const cloudsShown = signal(true);
+/** Show a typical year cycling (12 s a year) instead of the moment the clock says. */
+export const seasonCycle = signal(false);
+/** What the globe's seasons show now ("Annual mean", "Northern summer · Jul", …). */
+export const seasonLabel = signal('Annual mean');
 export const autoSpin = signal(true);
 /** View heading (radians, 0 = north up) and tilt, for the compass. */
 export const viewHeading = signal(0);

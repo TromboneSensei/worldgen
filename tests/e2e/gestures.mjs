@@ -380,8 +380,13 @@ export async function runGestures(browser, BASE, check, info) {
     const v1 = await pg.evaluate(() => window.worldgen.globe.cam.view());
     check('mouse: right-drag turns and tilts', Math.abs(v1.heading - v0.heading) > 0.1 && v1.tilt > v0.tilt + 0.1, `heading Δ ${((v1.heading - v0.heading) * 57.3).toFixed(1)}°, tilt ${v0.tilt.toFixed(2)} → ${v1.tilt.toFixed(2)}`);
     await pg.getByRole('button', { name: /North up/ }).dblclick();
-    await sleep(1500);
-    const v2 = await pg.evaluate(() => window.worldgen.globe.cam.view());
+    // the ease runs on frame time (dt clamped to 0.1 s), so on software GL with clouds a frame can
+    // take ~0.5 s and the ease takes longer in wall time: wait for it to settle, up to 10 s
+    let v2 = await pg.evaluate(() => window.worldgen.globe.cam.view());
+    for (let i = 0; i < 50 && !(Math.abs(v2.heading) < 0.01 && v2.tilt < 0.01); i++) {
+      await sleep(200);
+      v2 = await pg.evaluate(() => window.worldgen.globe.cam.view());
+    }
     check('compass: double-click turns north up and levels the view', Math.abs(v2.heading) < 0.01 && v2.tilt < 0.01, `heading ${(v2.heading * 57.3).toFixed(2)}°, tilt ${v2.tilt.toFixed(3)}`);
     check('gestures (desktop): no page errors', errs.length === 0, errs.slice(0, 3).join(' | '));
     await ctx.close();

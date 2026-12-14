@@ -66,7 +66,7 @@ export function buildFrame(w: World, perf: { tickMs: number; yearsPerSecond: num
     texC[o] = f.biome[c];
     texC[o + 1] = Math.round(Math.min(1, Math.max(0, f.ice[c])) * 255);
     texC[o + 2] = f.plate[c];
-    texC[o + 3] = (f.crustType[c] === 1 ? 1 : 0) | (f.lake[c] > 0.5 ? 2 : 0) | (f.discharge[c] >= RIVER_THRESHOLD ? 4 : 0);
+    texC[o + 3] = (f.crustType[c] === 1 ? 1 : 0) | (f.lake[c] > 0.5 ? 2 : 0) | (f.discharge[c] >= RIVER_THRESHOLD ? 4 : 0) | (cityLights(w, c) << 3);
 
     extra[o] = f.cloud[c];
     extra[o + 1] = f.mana[c];
@@ -158,4 +158,12 @@ export function cellInfo(w: World, c: number): CellInfo {
     mana: f.mana[c],
     boundary: BOUNDARY_NAMES[f.boundary[c]] ?? 'unknown',
   };
+}
+
+/**
+ * Night-side light of a cell, 0–31, in texC flags bits 3–7 (DESIGN.md §5). The hook for session 6:
+ * nothing is lit until settlements exist, when this reads their population.
+ */
+export function cityLights(_w: World, _c: number): number {
+  return 0;
 }

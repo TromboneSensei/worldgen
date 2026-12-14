@@ -23,6 +23,14 @@ const DISASTER_MARK: Partial<Record<WorldEvent['type'], { color: number; size: (
   drought: { color: 0xd9a55b, size: () => 0.05 },
 };
 
+const MONTHS = ['Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb'];
+/** "Northern summer · Jul" for a year phase measured from the northern spring equinox. */
+export function seasonName(phase: number): string {
+  const m = Math.floor((((phase % 1) + 1) % 1) * 12);
+  const q = ['spring', 'spring', 'spring', 'summer', 'summer', 'summer', 'autumn', 'autumn', 'autumn', 'winter', 'winter', 'winter'][m];
+  return `Northern ${q} · ${MONTHS[m]}`;
+}
+
 export class Controller {
   globe!: Globe;
   private sim!: Worker;
@@ -70,7 +78,10 @@ export class Controller {
     this.globe.cam.reducedMotion = S.reducedMotion.value;
     this.globe.setTier(cfg);
     this.globe.onStats = (s) => (S.globeStats.value = s);
-    this.globe.onBeforeRender = () => this.tickDisplayYear();
+    this.globe.onBeforeRender = (dt) => {
+      this.tickDisplayYear();
+      this.tickSeason(dt);
+    };
     this.globe.onView = (h, t) => {
       S.viewHeading.value = h;
       S.viewTilt.value = t;
@@ -81,6 +92,7 @@ export class Controller {
     effect(() => this.globe.setExaggeration(S.exaggeration.value));
     effect(() => this.globe.setOceansShown(S.oceansShown.value));
     effect(() => this.globe.setRiversVisible(S.riversShown.value));
+    effect(() => this.globe.setCloudsVisible(S.cloudsShown.value));
     effect(() => {
       this.globe.spinEnabled = S.autoSpin.value;
     });
@@ -199,7 +211,8 @@ export class Controller {
         return;
       }
       case 'status':
-        S.playing.value = msg.playing;
+        // a status sent before the worker saw our latest play/pause would undo it
+        if (msg.seq === this.playSeq) S.playing.value = msg.playing;
         S.achievedRate.value = msg.yearsPerSecond;
         this.statusAt = performance.now();
         this.statusClock = msg.clockYear;
@@ -244,6 +257,34 @@ export class Controller {
   }
 
   /** Smoothly advances the displayed year between sim status messages. */
+  private seasonAmt = 0;
+  /**
+   * Seasons on the globe (§5): the moment of the year the clock shows, faded to the annual mean
+   * above 2 simulated years per second (deep time runs at 100 kyr/s and more); or, with "Animate
+   * seasons", a typical year cycling every 12 s.
+   */
+  private tickSeason(dt: number): void {
+    const tilt = S.worldInfo.value?.tiltDeg ?? 23.4;
+    let phase: number, target: number;
+    if (S.seasonCycle.value) {
+      phase = S.reducedMotion.value ? 0.55 : (performance.now() / 12000) % 1;
+      target = 1;
+      if (!S.reducedMotion.value) this.globe.kick();
+    } else {
+      const y = S.displayYear.value;
+      phase = y - Math.floor(y);
+      const rate = S.playing.value ? Math.max(S.achievedRate.value, SPEEDS[S.speedIndex.value] === Infinity ? 1e9 : SPEEDS[S.speedIndex.value]) : 0;
+      target = rate <= 2 ? 1 : rate >= 4 ? 0 : 1 - (rate - 2) / 2;
+    }
+    // ease toward the target so pressing play fades the season out instead of popping
+    this.seasonAmt += (target - this.seasonAmt) * Math.min(1, dt * 3);
+    if (Math.abs(target - this.seasonAmt) < 0.002) this.seasonAmt = target;
+    else this.globe.kick();
+    this.globe.setSeason(phase, this.seasonAmt, tilt);
+    const label = this.seasonAmt < 0.5 ? 'Annual mean' : seasonName(phase);
+    if (label !== S.seasonLabel.value) S.seasonLabel.value = label;
+  }
+
   private tickDisplayYear(): void {
     if (!S.playing.value) return;
     const speed = SPEEDS[S.speedIndex.value];
@@ -262,13 +303,14 @@ export class Controller {
     if (!S.reducedMotion.value) this.play();
   }
 
+  private playSeq = 0;
   play(): void {
-    this.post({ type: 'play' });
+    this.post({ type: 'play', seq: ++this.playSeq });
     S.playing.value = true;
   }
 
   pause(): void {
-    this.post({ type: 'pause' });
+    this.post({ type: 'pause', seq: ++this.playSeq });
     S.playing.value = false;
   }
 

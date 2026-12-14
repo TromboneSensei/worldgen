@@ -62,6 +62,49 @@ vec3 hsv2rgb(vec3 c) {
   return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
 }
 vec3 srgbToLinear(vec3 c) { return pow(c, vec3(2.2)); }
+
+// ---- clouds (§5): the sim's cloud fraction sets the cover, fbm noise the shapes, and the wind
+// carries them (a two-phase flow map, so the noise never shears apart over time)
+float gnoise(vec3 x) {
+  ivec3 i = ivec3(floor(x));
+  vec3 f = fract(x);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+  float a = dot(hgrad(i), f);
+  float b = dot(hgrad(i + ivec3(1, 0, 0)), f - vec3(1.0, 0.0, 0.0));
+  float c = dot(hgrad(i + ivec3(0, 1, 0)), f - vec3(0.0, 1.0, 0.0));
+  float d = dot(hgrad(i + ivec3(1, 1, 0)), f - vec3(1.0, 1.0, 0.0));
+  float e = dot(hgrad(i + ivec3(0, 0, 1)), f - vec3(0.0, 0.0, 1.0));
+  float g = dot(hgrad(i + ivec3(1, 0, 1)), f - vec3(1.0, 0.0, 1.0));
+  float h = dot(hgrad(i + ivec3(0, 1, 1)), f - vec3(0.0, 1.0, 1.0));
+  float k = dot(hgrad(i + ivec3(1, 1, 1)), f - vec3(1.0, 1.0, 1.0));
+  return mix(mix(mix(a, b, u.x), mix(c, d, u.x), u.y), mix(mix(e, g, u.x), mix(h, k, u.x), u.y), u.z);
+}
+float cloudFbm(vec3 p, int oct) {
+  float s = 0.0, a = 0.5;
+  for (int o = 0; o < 5; o++) {
+    if (o >= oct) break;
+    s += a * gnoise(p);
+    p = p * 2.07 + vec3(1.7, 9.2, 3.1);
+    a *= 0.5;
+  }
+  return s;
+}
+// density 0..1 of the cloud layer above unit direction d (planet frame, +Z the pole), with
+// the sim cloud fraction 'cover' and wind (east, north; m/s) there
+float cloudDensity(vec3 d, float cover, vec2 wind, float t, int oct) {
+  vec3 east = normalize(cross(vec3(0.0, 0.0, 1.0), d) + vec3(1e-5, 0.0, 0.0));
+  vec3 north = cross(d, east);
+  vec3 flow = (east * wind.x + north * wind.y) * 0.004;
+  const float P = 40.0;
+  float ph0 = fract(t / P), ph1 = fract(t / P + 0.5);
+  vec3 p = d * 5.0;
+  float n0 = cloudFbm(p - flow * ph0 * P, oct);
+  float n1 = cloudFbm(p - flow * ph1 * P + vec3(7.3, 1.1, 4.7), oct);
+  float n = mix(n0, n1, abs(1.0 - 2.0 * ph0)) * 1.6 + 0.5;
+  // the sim fraction is cloud cover over a day; what reads as cloud from orbit is thinner
+  float c = clamp(cover * 1.1 - 0.12, 0.0, 0.95);
+  return smoothstep(1.0 - c - 0.06, 1.0 - c + 0.22, n);
+}
 `;
 
 export const TERRAIN_VS = /* glsl */ `
@@ -80,6 +123,10 @@ uniform float uLodK;
 uniform float uPatchN;
 uniform int uFD; // 1 = normals from the displayed surface, 0 = from the simulation gradient
 uniform int uMode;
+uniform float uCloudShadow; // 1 where the tier draws cloud shadows (desktop-mid and up)
+uniform float uCloudsShown;
+uniform vec3 uSunLocal; // the sun's direction in the planet frame
+uniform float uCloudR;
 
 out vec3 vDir;
 out vec3 vWorldPos;
@@ -90,6 +137,9 @@ out float vRough;
 out vec2 vIce;
 out vec3 vCat;
 out float vWet;
+out vec4 vShadow; // xyz: point under the cloud that shades this one; w: cloud cover there
+out vec2 vShadowWind;
+out float vLights;
 
 vec3 biomeColor(int b) {
   // categorical palette (sRGB)
@@ -148,6 +198,8 @@ void main() {
   vIce = vec2(w.x * c0.g + w.y * c1.g + w.z * c2.g, 0.0);
   float flags0 = floor(c0.a * 255.0 + 0.5), flags1 = floor(c1.a * 255.0 + 0.5), flags2 = floor(c2.a * 255.0 + 0.5);
   vWet = w.x * step(2.0, mod(flags0, 4.0)) + w.y * step(2.0, mod(flags1, 4.0)) + w.z * step(2.0, mod(flags2, 4.0));
+  // city lights (session 6): flags bits 3-7, 0..31
+  vLights = (w.x * floor(flags0 / 8.0) + w.y * floor(flags1 / 8.0) + w.z * floor(flags2 / 8.0)) / 31.0;
 
   // categorical value of the heaviest cell
   vec4 cn = w.x >= w.y && w.x >= w.z ? c0 : (w.y >= w.z ? c1 : c2);
@@ -180,6 +232,18 @@ void main() {
     vec3 grad = B.xyz - dir * dot(B.xyz, dir);
     float water = uOceans > 0.5 && h < uSea ? 0.0 : 1.0;
     vNrm = normalize(dir - grad * xs * water * uFade);
+  }
+  vShadow = vec4(0.0);
+  vShadowWind = vec2(0.0);
+  if (uCloudShadow > 0.5 && uCloudsShown > 0.5 && uMode == 0) {
+    // the cloud that shades this point sits where the ray toward the sun crosses the cloud layer
+    float sh = max(uCloudR - length(p), 0.0);
+    vec3 sd = normalize(dir + uSunLocal * sh / max(dot(uSunLocal, dir), 0.2));
+    uvec3 cc; vec3 cw;
+    locateCells(warpDir(sd), cc, cw);
+    vec4 x0 = texelFetch(texX, cellUV(cc.x), 0), x1 = texelFetch(texX, cellUV(cc.y), 0), x2 = texelFetch(texX, cellUV(cc.z), 0);
+    vShadow = vec4(sd, cw.x * x0.x + cw.y * x1.x + cw.z * x2.x);
+    vShadowWind = cw.x * x0.zw + cw.y * x1.zw + cw.z * x2.zw;
   }
   vDir = dir;
   vH = h;
@@ -231,7 +295,16 @@ in float vRough;
 in vec2 vIce;
 in vec3 vCat;
 in float vWet;
+in vec4 vShadow;
+in vec2 vShadowWind;
+in float vLights;
 out vec4 fragColor;
+uniform float uPhase; // fraction of the year since the northern spring equinox
+uniform float uSeasonAmt; // 1: show that moment of the year; 0: the annual mean
+uniform float uCloudShadow;
+uniform float uCloudsShown;
+uniform float uCityLights;
+uniform float uLightsTest; // test hook: light every land point
 
 uniform mat4 modelMatrix;
 uniform float uSea;
@@ -318,6 +391,11 @@ void main() {
   float amp = vClim.z;
   bool water = uOceans > 0.5 && uOceansExist > 0.5 && vH < uSea;
   float depth = uSea - vH;
+  // seasons: tempAmp is half the yearly swing; summer peaks a month after the solstice
+  // (phase 0.33 in the north, 0.83 in the south)
+  float hemi = clamp(dir.z * 8.0, -1.0, 1.0);
+  float th = 6.2831853 * (uPhase - 0.33) + (dir.z < 0.0 ? 3.1415927 : 0.0);
+  float Ts = T + amp * abs(hemi) * cos(th) * uSeasonAmt;
 
   // ---- normal: the displayed surface's plus analytic detail noise ----
   vec4 nd = vec4(0.0);
@@ -333,9 +411,11 @@ void main() {
   vec3 dgrad = nd.yzw - dir * dot(nd.yzw, dir);
   float hAbove = vH - uSea;
   float rough = vRough;
+  // lakes: a crisp, slightly ragged shore instead of a blur between cells
+  float lake = (water || uMode != 0) ? 0.0 : smoothstep(0.32, 0.5, vWet + 0.12 * nd.x);
   // the sea surface is flat: water ignores the seafloor gradient
   vec3 sn = normalize(vNrm);
-  vec3 nrm = water ? dir : normalize(sn - dgrad * (0.0009 + 0.006 * rough) * uFade);
+  vec3 nrm = water ? dir : normalize(mix(sn - dgrad * (0.0009 + 0.006 * rough) * uFade, dir, lake));
   float cosS = max(dot(sn, dir), 0.05);
   float slope = sqrt(max(0.0, 1.0 - cosS * cosS)) / cosS * 0.5 + rough * 0.35 + (hAbove > 2500.0 ? 0.25 : 0.0);
 
@@ -348,6 +428,11 @@ void main() {
   float ndl2 = clamp((dot(N, uSun2Dir) + 0.15) / 1.15, 0.0, 1.0);
   float geoDay2 = smoothstep(-0.12, 0.18, dot(G, uSun2Dir));
   vec3 light = uSunColor * wrap * geoDay + uSun2Color * ndl2 * geoDay2;
+  // cloud shadows (desktop-mid and up)
+  if (uCloudShadow > 0.5 && uCloudsShown > 0.5 && uMode == 0 && vShadow.w > 0.0) {
+    float cd = cloudDensity(normalize(vShadow.xyz), vShadow.w, vShadowWind, uTime, 3);
+    light *= 1.0 - 0.55 * cd;
+  }
   vec3 ambient = vec3(0.020, 0.028, 0.045) + uAtmoColor * 0.06 * max(geoDay, geoDay2);
 
   vec3 col;
@@ -366,17 +451,41 @@ void main() {
       vec3 shallow = vec3(0.020, 0.150, 0.170);
       vec3 deep = vec3(0.002, 0.016, 0.060);
       col = mix(shallow, deep, k);
-      float seaIce = smoothstep(-1.0, -5.0, T) * smoothstep(0.2, 0.6, vIce.x);
+      float seaIceMean = smoothstep(-1.0, -5.0, T) * smoothstep(0.2, 0.6, vIce.x);
+      // in season: sea ice grows where the month's water is below about −2 °C
+      float seaIceNow = smoothstep(-1.5, -4.5, Ts + 0.8 * n);
+      float seaIce = mix(seaIceMean, seaIceNow, uSeasonAmt);
       col = mix(col, vec3(0.62, 0.68, 0.74), seaIce);
     } else {
       col = naturalLand(T, P, amp, slope, n, hAbove);
+      if (uVegetated > 0.5) {
+        // deciduous forest turns in autumn and stands bare in winter (temperate, wet enough)
+        float decid = smoothstep(3.0, 7.0, T) * (1.0 - smoothstep(16.0, 20.0, T)) * smoothstep(500.0, 750.0, P) * uSeasonAmt;
+        float autumn = smoothstep(0.25, 0.9, sin(th)) * decid;
+        float bare = smoothstep(0.25, 0.85, -cos(th)) * decid;
+        col = mix(col, vec3(0.22, 0.10, 0.03), autumn * 0.6);
+        col = mix(col, vec3(0.085, 0.07, 0.05), bare * 0.7);
+        // grass browns in its cold season too
+        col = mix(col, col * vec3(1.25, 1.0, 0.7), smoothstep(0.3, 0.9, -cos(th)) * smoothstep(250.0, 600.0, P) * (1.0 - smoothstep(400.0, 900.0, P)) * uSeasonAmt * abs(hemi));
+      }
       // beaches
       if (uOceansExist > 0.5) col = mix(vec3(0.42, 0.36, 0.25), col, smoothstep(5.0, 40.0, hAbove + 15.0 * n));
-      // lakes and wetlands
-      col = mix(col, vec3(0.018, 0.095, 0.125), clamp(vWet, 0.0, 1.0) * 0.9);
-      // permanent snow and ice sheets
-      float snow = max(smoothstep(1.0, -4.0, T + amp + 3.0 * n), smoothstep(0.35, 0.7, vIce.x + 0.1 * n));
+      // lakes: deep water, frozen in a hard winter
+      float lakeIce = mix(smoothstep(-6.0, -10.0, T), smoothstep(-1.0, -4.0, Ts), uSeasonAmt);
+      vec3 lakeCol = mix(vec3(0.010, 0.060, 0.085), vec3(0.62, 0.68, 0.74), lakeIce);
+      col = mix(col, lakeCol, lake);
+      // wetlands: a darker, greener cast where flags mark water but the shore test fails
+      col = mix(col, col * vec3(0.55, 0.75, 0.7), clamp(vWet - lake, 0.0, 1.0) * 0.6);
+      // permanent snow and ice sheets, and the season's snow
+      float snowPerm = max(smoothstep(1.0, -4.0, T + amp + 3.0 * n), smoothstep(0.35, 0.7, vIce.x + 0.1 * n));
+      float snowNow = smoothstep(-1.0, -4.0, Ts + 2.5 * n) * uSeasonAmt;
+      float snow = max(snowPerm, snowNow * (1.0 - lake));
       col = mix(col, vec3(0.80, 0.84, 0.90), snow);
+      // city lights on the night side (session 6 fills the channel)
+      // lights are many small points: speckle them with fine noise so a lit region reads as towns
+      float lights = max(vLights, uLightsTest * step(0.0, hAbove)) * uCityLights;
+      float speck = smoothstep(0.15, 0.55, gnoise(dir * 900.0) + 0.5 * gnoise(dir * 2300.0));
+      emissive += vec3(1.0, 0.62, 0.28) * lights * speck * 0.35 * (1.0 - smoothstep(-0.15, 0.1, dot(G, uSunDir)));
       if (uSurfaceK > 450.0) {
         // cooling crust still glows in cracks
         float crack = smoothstep(0.035, 0.0, abs(n)) * smoothstep(450.0, 1300.0, uSurfaceK);
@@ -398,7 +507,7 @@ void main() {
   vec3 lit = col * (light + ambient) + emissive;
   if (uMode != 0) lit = col * (0.35 + 0.65 * (wrap * 0.8 + 0.2)) + emissive;
 
-  if (uMode == 0 && water && uSurfaceK <= 1300.0) {
+  if (uMode == 0 && (water || lake > 0.5) && uSurfaceK <= 1300.0) {
     // specular sun glint on a gently rippled sea and sky reflection (Fresnel)
     vec4 ripple = noised(dir * 900.0 + vec3(uTime * 0.05, 0.0, uTime * 0.04));
     vec3 wn = normalize(G + 0.08 * (mat3(modelMatrix) * (ripple.yzw - dir * dot(ripple.yzw, dir))) * 0.05);
@@ -559,5 +668,67 @@ void main() {
   float day = 0.25 + 0.75 * smoothstep(-0.12, 0.2, dot(vG, uSunDir));
   vec3 c = mix(vec3(0.16, 0.36, 0.55), vec3(0.30, 0.58, 0.86), s) * day;
   fragColor = vec4(c, (0.35 + 0.65 * s) * uOpacity * uRiverFade);
+}
+`;
+
+// The cloud shell (§5): one sphere above the terrain. Cover and wind come per vertex from the
+// sim fields (the same exact cell lookup as the terrain); shapes come per pixel.
+export const CLOUD_VS = /* glsl */ `
+${COMMON}
+${LATTICE_GLSL}
+${TERRAIN_GLSL}
+uniform sampler2D texX;
+uniform float uCloudR;
+out vec3 vD;
+out float vCover;
+out vec2 vWind;
+out vec3 vWorldPos;
+void main() {
+  vec3 d = normalize(position);
+  uvec3 c; vec3 w;
+  locateCells(warpDir(d), c, w);
+  vec4 x0 = texelFetch(texX, cellUV(c.x), 0), x1 = texelFetch(texX, cellUV(c.y), 0), x2 = texelFetch(texX, cellUV(c.z), 0);
+  vCover = w.x * x0.x + w.y * x1.x + w.z * x2.x;
+  vWind = w.x * x0.zw + w.y * x1.zw + w.z * x2.zw;
+  vD = d;
+  vec4 wp = modelMatrix * vec4(d * uCloudR, 1.0);
+  vWorldPos = wp.xyz;
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+export const CLOUD_FS = /* glsl */ `
+${COMMON}
+in vec3 vD;
+in float vCover;
+in vec2 vWind;
+in vec3 vWorldPos;
+out vec4 fragColor;
+uniform mat4 modelMatrix;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uAtmoColor;
+uniform float uTime;
+uniform float uFade;
+uniform float uCloudR;
+uniform float uDetail;
+void main() {
+  vec3 d = normalize(vD);
+  if (vCover < 0.08) discard; // no cloud the sim knows of: skip the noise
+  float dens = cloudDensity(d, vCover, vWind, uTime, 2 + int(uDetail * 2.0 + 0.5));
+  if (dens < 0.01) discard;
+  vec3 G = normalize(mat3(modelMatrix) * d);
+  float sun = dot(G, uSunDir);
+  float day = smoothstep(-0.18, 0.25, sun);
+  // thick cloud is brighter on top and a little darker where it is densest (self-shadow)
+  vec3 lit = uSunColor * (0.35 + 0.65 * clamp((sun + 0.1) / 1.1, 0.0, 1.0)) * day * (1.0 - 0.25 * dens) + uAtmoColor * 0.05 * (0.1 + 0.9 * day);
+  lit += vec3(0.002, 0.003, 0.005); // night: barely there
+  // clouds thin out as the camera comes down to them (no wall of fog in a flyover)
+  float camR = length(cameraPosition);
+  float near = smoothstep(0.004, 0.05, abs(camR - uCloudR)) * smoothstep(0.0, 0.08, length(cameraPosition - vWorldPos));
+  float a = dens * 0.88 * uFade * near;
+  vec3 x = lit * 1.35;
+  vec3 tm = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+  fragColor = vec4(pow(clamp(tm, 0.0, 1.0), vec3(1.0 / 2.2)), a);
 }
 `;

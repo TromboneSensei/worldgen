@@ -18,6 +18,7 @@ const ctx = self as unknown as DedicatedWorkerGlobalScope;
 let exec: JobExecutor = new InlineExecutor();
 let sim: Simulation | null = null;
 let playing = false;
+let playSeq = 0;
 let speed = 2e7; // years per second
 let clockYear = 0;
 let lastClock = 0;
@@ -137,6 +138,7 @@ function sendStatus(now: number, busy = false): void {
     playing,
     yearsPerSecond: achievedRate(now),
     busy,
+    seq: playSeq,
   });
   lastStatusAt = now;
 }
@@ -246,6 +248,7 @@ async function handle(msg: ToSim): Promise<void> {
     case 'play':
       // may arrive before a queued newWorld finishes; the loop starts once a world exists
       playing = true;
+      if (msg.seq !== undefined) playSeq = msg.seq;
       lastClock = performance.now();
       if (sim) {
         clockYear = sim.world.t;
@@ -255,6 +258,7 @@ async function handle(msg: ToSim): Promise<void> {
       return;
     case 'pause':
       playing = false;
+      if (msg.seq !== undefined) playSeq = msg.seq;
       enqueue(async () => {
         const now = performance.now();
         if (dirty) sendFrame(now);

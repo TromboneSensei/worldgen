@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { locate, subdivisionSteps, type Grid } from '../sim/grid.ts';
 import { GlobeCamera } from './camera.ts';
-import { ATMO_FS, ATMO_VS, MODE, OCCLUDER_FS, OCCLUDER_VS, RIVER_FS, RIVER_VS, STAR_FS, STAR_VS, TERRAIN_FS, TERRAIN_VS, type ModeName } from './shaders.ts';
+import { ATMO_FS, ATMO_VS, CLOUD_FS, CLOUD_VS, MODE, OCCLUDER_FS, OCCLUDER_VS, RIVER_FS, RIVER_VS, STAR_FS, STAR_VS, TERRAIN_FS, TERRAIN_VS, type ModeName } from './shaders.ts';
 import { LodSelector, MAX_NODES, PATCH_N, patchGeometry } from './cdlod.ts';
 import { Lattice, MAX_STEPS, icosahedron } from './lattice.ts';
 import { TerrainSampler, terrainParams } from './terrain.ts';
@@ -24,6 +24,7 @@ export interface GlobeStats {
 
 export interface GlobeTier {
   detail: number;
+  cloudShadows: boolean;
   lodPx: number;
   surfaceNormals: boolean;
   targetFps: number;
@@ -83,6 +84,12 @@ export class Globe {
   private terrainMat: THREE.ShaderMaterial;
   private riverMat: THREE.ShaderMaterial;
   private atmoMat: THREE.ShaderMaterial;
+  private cloudMat: THREE.ShaderMaterial;
+  private clouds: THREE.Mesh;
+  private cloudsWanted = true;
+  /** Sun direction for the annual-mean view: 16° north of the equator, as before seasons existed. */
+  private sunBase = new THREE.Vector3(0.05, 0.28, 0.96).normalize();
+  private season = { phase: 0, amt: 0, tilt: 23.4 };
   private terrain: THREE.Mesh;
   private terrainGeo: THREE.InstancedBufferGeometry;
   private instA: THREE.InstancedBufferAttribute;
@@ -195,6 +202,14 @@ export class Globe {
       uOpacity: { value: 0.9 },
       uRiverFade: { value: 1 }, // rivers are a few km wide: shown as lines only when zoomed in
       uPixelRatio: { value: 1 },
+      uPhase: { value: 0 },
+      uSeasonAmt: { value: 0 },
+      uCloudShadow: { value: 0 },
+      uCloudsShown: { value: 1 },
+      uSunLocal: { value: new THREE.Vector3(0, 0, 1) },
+      uCloudR: { value: 1.006 },
+      uCityLights: { value: 1 },
+      uLightsTest: { value: 0 },
     };
     const ico = icosahedron();
     for (const [a, b, c] of ico.faces) {
@@ -252,6 +267,22 @@ export class Globe {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
+    // the cloud shell: cover and wind per vertex, so it needs enough vertices to follow the cells
+    this.cloudMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      vertexShader: CLOUD_VS,
+      fragmentShader: CLOUD_FS,
+      uniforms: this.uniforms,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.clouds = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 48), this.cloudMat);
+    this.clouds.renderOrder = 1.5;
+    this.clouds.frustumCulled = false;
+    this.clouds.visible = false;
+    this.clouds.name = 'clouds';
+    this.body.add(this.clouds);
     const atmo = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), this.atmoMat);
     atmo.scale.setScalar(this.uniforms.uAtmoR.value as number);
     atmo.renderOrder = 2;
@@ -364,6 +395,7 @@ export class Globe {
     this.uniforms.uFade.value = 0;
     if (this.sampler) this.sampler.fade = 0;
     this.updateOccluder();
+    this.syncClouds();
   }
 
   private syncSampler(): void {
@@ -473,6 +505,7 @@ export class Globe {
     this.maxElev = this.ready ? Math.max(hi, this.maxElev) : hi;
     if (!this.ready) {
       this.ready = true;
+      this.syncClouds();
       this.terrain.visible = true;
       this.fadeStart = -1; // starts on the next rendered frame
     }
@@ -535,6 +568,47 @@ export class Globe {
 
   setMode(mode: ModeName): void {
     this.uniforms.uMode.value = MODE[mode];
+    this.syncClouds();
+    this.kick();
+  }
+
+  /** Shows or hides the cloud shell (natural colour only; data modes stay clear). */
+  setCloudsVisible(v: boolean): void {
+    this.cloudsWanted = v;
+    this.syncClouds();
+    this.kick();
+  }
+
+  private syncClouds(): void {
+    const on = this.cloudsWanted && this.uniforms.uMode.value === 0 && this.ready;
+    this.clouds.visible = on;
+    this.uniforms.uCloudsShown.value = on ? 1 : 0;
+  }
+
+  /**
+   * The moment of the year to show: `phase` is the fraction of the year since the northern spring
+   * equinox, `amount` 1 shows that moment and 0 the annual mean (fast time). Moves the subsolar
+   * latitude to tilt·sin(2π·phase) and drives the shader's snow line, leaves and sea ice.
+   */
+  setSeason(phase: number, amount: number, tiltDeg: number): void {
+    const s = this.season;
+    if (Math.abs(s.phase - phase) < 1e-4 && Math.abs(s.amt - amount) < 1e-3 && s.tilt === tiltDeg) return;
+    s.phase = phase;
+    s.amt = amount;
+    s.tilt = tiltDeg;
+    this.uniforms.uPhase.value = phase;
+    this.uniforms.uSeasonAmt.value = amount;
+    const b = this.sunBase;
+    const baseDecl = Math.asin(b.y);
+    const decl = baseDecl + amount * ((tiltDeg * Math.PI) / 180 * Math.sin(2 * Math.PI * phase) - baseDecl);
+    const hl = Math.hypot(b.x, b.z);
+    (this.uniforms.uSunDir.value as THREE.Vector3).set((b.x / hl) * Math.cos(decl), Math.sin(decl), (b.z / hl) * Math.cos(decl));
+    this.dirty = true;
+  }
+
+  /** Test hook: light every land point on the night side, as if covered in cities. */
+  setLightsTest(v: boolean): void {
+    this.uniforms.uLightsTest.value = v ? 1 : 0;
     this.kick();
   }
 
@@ -554,6 +628,7 @@ export class Globe {
 
   setTier(t: GlobeTier): void {
     this.uniforms.uDetail.value = t.detail;
+    this.uniforms.uCloudShadow.value = t.cloudShadows ? 1 : 0;
     this.uniforms.uFD.value = t.surfaceNormals ? 1 : 0;
     this.lodPx = t.lodPx;
     this.dynres.reset(t.targetFps);
@@ -656,6 +731,13 @@ export class Globe {
     }
     if (!this.reducedMotion) this.time += dt;
     this.uniforms.uTime.value = this.time;
+    // the sun in the planet frame (cloud shadows) and the cloud layer's height: ~4 km up, scaled
+    // with the exaggeration like the terrain, never below the 1.006 the shell started at
+    this.body.updateWorldMatrix(true, false);
+    const qInv = this.body.getWorldQuaternion(new THREE.Quaternion()).invert();
+    (this.uniforms.uSunLocal.value as THREE.Vector3).copy(this.uniforms.uSunDir.value as THREE.Vector3).applyQuaternion(qInv);
+    const cr = 1 + Math.max(0.006, ((this.uniforms.uFade.value as number) * (this.uniforms.uExag.value as number) * 4000) / (this.uniforms.uRadiusM.value as number));
+    this.uniforms.uCloudR.value = cr;
     const t0 = performance.now();
     this.selectLod();
     this.renderer.render(this.scene, this.cam.camera);

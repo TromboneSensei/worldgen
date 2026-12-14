@@ -95,8 +95,8 @@ export type ToSim =
   | { type: 'init'; helpers: MessagePort[] }
   | { type: 'bench' }
   | { type: 'newWorld'; settings: WorldSettings }
-  | { type: 'play' }
-  | { type: 'pause' }
+  | { type: 'play'; seq?: number }
+  | { type: 'pause'; seq?: number }
   | { type: 'setSpeed'; yearsPerSecond: number }
   | { type: 'step' }
   | { type: 'advanceTo'; year: number }
@@ -111,7 +111,8 @@ export type FromSim =
   | { type: 'progress'; label: string; fraction: number }
   | { type: 'world'; info: WorldInfo }
   | { type: 'frame'; frame: FramePayload }
-  | { type: 'status'; year: number; clockYear: number; playing: boolean; yearsPerSecond: number; busy: boolean }
+  /** `seq`: the last play/pause command applied, so a status already in flight never undoes a newer one. */
+  | { type: 'status'; year: number; clockYear: number; playing: boolean; yearsPerSecond: number; busy: boolean; seq: number }
   | { type: 'events'; events: WorldEvent[] }
   | { type: 'saved'; reqId: number; bytes: ArrayBuffer; year: number; fingerprint: string; name: string; seedCode: string }
   | { type: 'cell'; reqId: number; info: CellInfo }

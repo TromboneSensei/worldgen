@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { InlineExecutor } from '../../src/sim/jobs.ts';
 import { defaultSettings, type Sliders } from '../../src/sim/settings.ts';
 import { Simulation } from '../../src/sim/simulation.ts';
+import { BIOME, BIOME_NAMES } from '../../src/sim/climate.ts';
+import { CO2_MAX, CO2_MIN } from '../../src/sim/carbon.ts';
 
 const CASES: [string, Partial<Sliders>][] = [
   ['all ocean', { ocean: 31 }],
@@ -15,14 +17,17 @@ const CASES: [string, Partial<Sliders>][] = [
   ['max magic, max oddness', { magic: 15, oddness: 15 }],
   ['tiny, fast-spinning', { planetSize: 0, dayLength: 0 }],
   ['huge, slow-spinning', { planetSize: 15, dayLength: 15 }],
+  ['harsh dry Pangaea', { ocean: 4, harshness: 15 }],
 ];
+
+const FOREST: number[] = [BIOME.taiga, BIOME.temperateForest, BIOME.temperateRainforest, BIOME.tropicalSeasonal, BIOME.rainforest];
 
 describe('stress worlds', () => {
   for (const [name, over] of CASES) {
     it(name, async () => {
       const exec = new InlineExecutor();
       const sim = await Simulation.create({ ...defaultSettings('STRESS01', 'T'), ...over }, exec);
-      await sim.advanceTo(400e6);
+      await sim.advanceTo(1000e6);
       await sim.settle();
       const w = sim.world;
       const f = w.f;
@@ -37,6 +42,34 @@ describe('stress worlds', () => {
         expect(f.mana[c]).toBeGreaterThanOrEqual(0);
         expect(f.plate[c]).toBeLessThan(w.tect.cap);
         if (f.elev[c] > w.seaLevel) land++;
+      }
+      // M2 systems hold on every extreme: carbon in bounds, disasters counted, sea level from ice
+      expect(w.co2).toBeGreaterThanOrEqual(CO2_MIN);
+      expect(w.co2).toBeLessThanOrEqual(CO2_MAX);
+      for (const v of Object.values(w.tally)) expect(v).toBeGreaterThanOrEqual(0);
+      // rivers reach the sea or a basin floor (no neighbour lower)
+      const N = w.grid.N;
+      for (let c = 0; c < N; c++) {
+        if (f.elev[c] < w.seaLevel) continue;
+        let x = c;
+        let steps = 0;
+        while (f.flowTo[x] >= 0 && steps <= N) { x = f.flowTo[x]; steps++; }
+        expect(steps).toBeLessThanOrEqual(N);
+        if (f.elev[x] >= w.seaLevel) {
+          for (let q = w.grid.nbrStart[x]; q < w.grid.nbrStart[x + 1]; q++) expect(f.elev[w.grid.nbr[q]]).toBeGreaterThanOrEqual(f.elev[x]);
+        }
+      }
+      // biomes are real classes and match the climate at the coarsest level: sea classes only at
+      // sea, forests never where the year is frozen or rainless, hot desert never cold
+      for (let c = 0; c < N; c++) {
+        const b = f.biome[c];
+        expect(b).toBeLessThan(BIOME_NAMES.length);
+        if (f.elev[c] >= w.seaLevel) expect(b).toBeGreaterThanOrEqual(BIOME.lake);
+        if (FOREST.includes(b)) {
+          expect(f.tempMean[c]).toBeGreaterThan(-15);
+          expect(f.precip[c]).toBeGreaterThan(200);
+        }
+        if (b === BIOME.hotDesert) expect(f.tempMean[c]).toBeGreaterThan(5);
       }
       const landFrac = land / w.grid.N;
       if (over.ocean === 31) expect(landFrac).toBeLessThan(0.08);

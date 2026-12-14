@@ -238,6 +238,9 @@ function LayersPanel() {
       </div>
       <label class="check"><input type="checkbox" checked={!S.oceansShown.value} onChange={(e) => (S.oceansShown.value = !(e.target as HTMLInputElement).checked)} /> Drain the oceans <kbd>O</kbd></label>
       <label class="check"><input type="checkbox" checked={S.riversShown.value} onChange={(e) => (S.riversShown.value = (e.target as HTMLInputElement).checked)} /> Rivers</label>
+      <label class="check"><input type="checkbox" checked={S.cloudsShown.value} onChange={(e) => (S.cloudsShown.value = (e.target as HTMLInputElement).checked)} /> Clouds</label>
+      <label class="check"><input type="checkbox" checked={S.seasonCycle.value} onChange={(e) => (S.seasonCycle.value = (e.target as HTMLInputElement).checked)} /> Animate seasons (a typical year)</label>
+      <div class="hint" aria-live="polite">Season shown: {S.seasonLabel.value}{S.seasonCycle.value ? '' : S.seasonLabel.value === 'Annual mean' ? ' (time runs too fast for seasons)' : ''}</div>
       <label class="check"><input type="checkbox" checked={S.autoSpin.value} disabled={S.reducedMotion.value} onChange={(e) => (S.autoSpin.value = (e.target as HTMLInputElement).checked)} /> Auto-spin{S.reducedMotion.value ? ' (off: reduced motion)' : ''}</label>
     </div>
   );

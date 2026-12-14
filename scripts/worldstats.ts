@@ -21,6 +21,7 @@ for (const seed of seeds) {
   const t0 = Date.now();
   let assembled = 0, steps = 0, assemblies = 0, wasSuper = false;
   const assemblyTimes: number[] = [];
+  const breakupTimes: number[] = [];
   for (let y = Number(stepMyr); y <= Number(maxMyr); y += Number(stepMyr)) {
     await sim.advanceTo(y * 1e6);
     await sim.settle();
@@ -41,6 +42,7 @@ for (const seed of seeds) {
       steps++;
       if (isSuper) assembled++;
       if (isSuper && !wasSuper) { assemblies++; assemblyTimes.push(y); }
+      if (!isSuper && wasSuper && assemblyTimes.length) breakupTimes.push(y);
     }
     wasSuper = isSuper;
     let cum = 0;
@@ -49,5 +51,5 @@ for (const seed of seeds) {
       `${String(y).padStart(5)} ${pct(s.landFrac)}%  ${cumHyp.slice(0, 6).map(pct).join('  ')}  ${pct(s.hyp[6])}   ${String(s.masses).padStart(4)}   ${pct(s.largestShare)}%  ${pct(s.largestCrustShare)}% ${s.ragged.toFixed(1).padStart(5)}  ${s.medianElev.toFixed(0).padStart(6)} ${s.meanElev.toFixed(0).padStart(5)}  ${pct(s.above3k)}  ${pct(s.endorheic)}  ${(s.lakeShare * 100).toFixed(1).padStart(4)}  ${Number.isNaN(s.interiorRatio) ? '   -' : s.interiorRatio.toFixed(2).padStart(4)}     ${cl ? pct(cl.landRecycledShare) : '  -'}%  ${cl ? cl.landMeanPrecip.toFixed(0).padStart(5) : '    -'}  ${String(w.tect.alive.reduce((x, v) => x + v, 0)).padStart(5)}`,
     );
   }
-  console.log(`  supercontinent (largest crust body ≥ 75 %): ${assemblies} assemblies at [${assemblyTimes.join(', ')}] Myr, assembled ${((assembled / Math.max(steps, 1)) * 100).toFixed(0)} % of checkpoints from 200 Myr; ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+  console.log(`  supercontinent (largest crust body ≥ 75 %): ${assemblies} assemblies at [${assemblyTimes.join(', ')}] Myr, breakups at [${breakupTimes.join(', ')}] Myr, assembled ${((assembled / Math.max(steps, 1)) * 100).toFixed(0)} % of checkpoints from 200 Myr; ${((Date.now() - t0) / 1000).toFixed(0)} s`);
 }
