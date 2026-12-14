@@ -13,6 +13,10 @@ export function buildFrame(w: World, perf: { tickMs: number; yearsPerSecond: num
   const g = w.grid;
   const N = g.N;
   const f = w.f;
+  // terrain as of the applied climate and hydrology (world.ts `shown`), so the coast, rivers,
+  // lakes and biomes drawn together all describe one moment
+  const E = w.shown?.elev ?? f.elev;
+  const L = w.shown ? w.shown.seaLevel : w.seaLevel;
   const size = TEX_WIDTH * texHeight(N) * 4;
   const texA = new Float32Array(size);
   const texB = new Float32Array(size);
@@ -26,7 +30,7 @@ export function buildFrame(w: World, perf: { tickMs: number; yearsPerSecond: num
   for (let p = 0; p < w.tect.Pcap; p++) if (w.tect.alive[p]) alive++;
   for (let c = 0; c < N; c++) {
     const o = c * 4;
-    const h = f.elev[c];
+    const h = E[c];
     texA[o] = h;
     texA[o + 1] = f.tempMean[c];
     texA[o + 2] = f.precip[c];
@@ -44,7 +48,7 @@ export function buildFrame(w: World, perf: { tickMs: number; yearsPerSecond: num
       const dx = P[n * 3] - px, dy = P[n * 3 + 1] - py, dz = P[n * 3 + 2] - pz;
       const u = dx * ex + dy * ey + dz * ez;
       const v = dx * nx + dy * ny + dz * nz;
-      const dh = f.elev[n] - h;
+      const dh = E[n] - h;
       sxx += u * u;
       sxy += u * v;
       syy += v * v;
@@ -60,7 +64,7 @@ export function buildFrame(w: World, perf: { tickMs: number; yearsPerSecond: num
     texB[o] = ge * ex + gn * nx;
     texB[o + 1] = ge * ey + gn * ny;
     texB[o + 2] = ge * ez + gn * nz;
-    const above = h - (w.oceansExist ? w.seaLevel : 0);
+    const above = h - (w.oceansExist ? L : 0);
     texB[o + 3] = Math.min(1, Math.max(0, 0.15 + 0.6 * f.orogeny[c] + 0.4 * f.volcanism[c] + (above > 0 ? above / 6000 : 0)));
 
     texC[o] = f.biome[c];
@@ -81,7 +85,7 @@ export function buildFrame(w: World, perf: { tickMs: number; yearsPerSecond: num
     for (let c = 0; c < N; c++) {
       const d = f.discharge[c];
       const to = f.flowTo[c];
-      if (d >= RIVER_THRESHOLD && to >= 0 && f.elev[c] > w.seaLevel && f.lake[c] <= 0.5) {
+      if (d >= RIVER_THRESHOLD && to >= 0 && E[c] > L && f.lake[c] <= 0.5) {
         from.push(c, to);
         q.push(d);
       }
@@ -91,7 +95,7 @@ export function buildFrame(w: World, perf: { tickMs: number; yearsPerSecond: num
   let landA = 0, iceA = 0;
   if (w.oceansExist) {
     for (let c = 0; c < N; c++) {
-      if (f.elev[c] < w.seaLevel) continue;
+      if (E[c] < L) continue;
       landA += w.grid.area[c];
       if (f.ice[c] > 0.5) iceA += w.grid.area[c];
     }
@@ -100,7 +104,7 @@ export function buildFrame(w: World, perf: { tickMs: number; yearsPerSecond: num
     year: w.t,
     ticks: w.geoTicks,
     era: era(w),
-    seaLevel: w.seaLevel,
+    seaLevel: L,
     surfaceTempK: w.surfaceTempK,
     crustSolid: w.crustSolid,
     oceansExist: w.oceansExist,
@@ -140,8 +144,8 @@ export function cellInfo(w: World, c: number): CellInfo {
     cell: c,
     latDeg: (g.lat[c] * 180) / Math.PI,
     lonDeg: (g.lon[c] * 180) / Math.PI,
-    elev: f.elev[c],
-    seaLevel: w.seaLevel,
+    elev: (w.shown?.elev ?? f.elev)[c],
+    seaLevel: w.shown ? w.shown.seaLevel : w.seaLevel,
     tempMeanC: f.tempMean[c],
     tempAmpC: f.tempAmp[c],
     precipMm: f.precip[c],

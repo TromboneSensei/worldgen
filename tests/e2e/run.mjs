@@ -461,10 +461,23 @@ try {
     // tilted flyover (M2): down to ~40 km over the same high land, looking toward the horizon.
     // The camera must stay above the displayed ground, the sky must show at the top of the frame
     // and raised, varied terrain at the bottom (not a blank or flat-coloured view).
+    // pause first: at 20 Myr/s the land picked a few seconds ago has drifted away, and the
+    // check needs land under the camera (an open-ocean horizon is a flyover too, but flat)
+    await page.evaluate(() => window.worldgen.pause());
+    await sleep(1500);
     await page.evaluate(() => {
       const g = window.worldgen.globe;
-      const t = g.cam.view(true);
-      g.cam.flyTo(g.cam.up.clone(), 0.006, t.heading + 0.8, 1.3);
+      const a = g.lastFrame.texA, cf = g.lastFrame.texC, sun = g.uniforms.uSunDir.value;
+      const N = window.worldgenState.worldInfo.value.N;
+      let best = -1;
+      for (let c = 0; c < N; c++) {
+        if (!(cf[c * 4 + 3] & 1)) continue;
+        if (g.toWorld(g.cellDirection(c)).dot(sun) < 0.45) continue;
+        if (best < 0 || a[c * 4] > a[best * 4]) best = c;
+      }
+      if (best < 0) best = 0;
+      g.holdSpin(120000);
+      g.cam.flyTo(g.toWorld(g.cellDirection(best)), 0.006, 0.8, 1.3);
     });
     await page.waitForFunction(() => window.worldgen.globe.cam.view().alt < 0.0075 && window.worldgen.globe.cam.view().tilt > 1.15, null, { timeout: 20000 }).catch(() => {});
     await sleep(1500);

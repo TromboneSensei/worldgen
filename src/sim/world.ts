@@ -104,6 +104,13 @@ export interface World {
   /** Inside a glaciation (land ice above 3 % of land; ends below 1 %), for the event log. */
   glaciated: boolean;
   climatePending: boolean;
+  /**
+   * The elevation and sea level the applied climate and hydrology were computed from (the lag-1
+   * job's input). Display only: frames draw the terrain from it so that coast, rivers, lakes and
+   * biomes on screen describe one moment. Not saved and not fingerprinted; null means the current
+   * fields (a settled or freshly loaded world).
+   */
+  shown: { elev: Float32Array; seaLevel: number } | null;
   reached: Record<string, number>; // first-time milestones (key -> year)
   f: Fields;
   tect: Tectonics;
@@ -360,6 +367,7 @@ export function createWorld(settings: WorldSettings): World {
     deathSince: -1,
     tally: { quakes: 0, eruptions: 0, impacts: 0, droughts: 0 },
     climatePending: false,
+    shown: null,
     reached: {},
     f,
     tect,

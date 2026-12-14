@@ -21,6 +21,7 @@ export class Simulation {
   world: World;
   private exec: JobExecutor;
   private pending: Promise<ClimateHydroOutput> | null = null;
+  private shownNext: { elev: Float32Array; seaLevel: number } | null = null;
 
   private constructor(world: World, exec: JobExecutor) {
     this.world = world;
@@ -100,7 +101,10 @@ export class Simulation {
       stepCarbon(w);
       glaciationEvents(w);
       checkWorldDeath(w);
-      this.pending = this.exec.submit(climateInput(w));
+      const input = climateInput(w);
+      // the job's buffers are transferred to a helper, so keep our own copy for display
+      this.shownNext = { elev: input.elev.slice(), seaLevel: input.seaLevel };
+      this.pending = this.exec.submit(input);
       w.climatePending = true;
     }
   }
@@ -144,6 +148,7 @@ export class Simulation {
     f.flowTo = o.flowTo;
     f.discharge = o.discharge;
     f.lake = o.lake;
+    this.world.shown = this.shownNext;
   }
 }
 

@@ -202,6 +202,7 @@ export function deserializeWorld(buf: ArrayBuffer): World {
     deathSince: m.deathSince ?? -1,
     tally: { quakes: 0, eruptions: 0, impacts: 0, droughts: 0 },
     climatePending: m.climatePending,
+    shown: null,
     reached: m.reached,
     f: fields as Fields,
     tect: tect as Tectonics,
