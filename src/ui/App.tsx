@@ -714,6 +714,21 @@ function useGlobeInput(): void {
     let hoverPos: { x: number; y: number } | null = null;
 
     const g = () => controller.globe;
+    // hover tooltip: picked under the cursor on mouse move, and again on frames where the view
+    // moves (easing, fly-to, auto-spin), so it always describes the ground under a still cursor
+    const repick = () => {
+      if (hoverRaf) return;
+      hoverRaf = requestAnimationFrame(() => {
+        hoverRaf = 0;
+        if (!hoverPos || !g() || pointers.size > 0) return;
+        const pk = g().pick(hoverPos.x, hoverPos.y);
+        const r = canvas.getBoundingClientRect();
+        S.hover.value = pk ? { x: hoverPos.x + r.left, y: hoverPos.y + r.top, cell: pk.cell } : null;
+      });
+    };
+    const onViewMove = () => {
+      if (hoverPos && S.hover.value) repick();
+    };
     const rel = (e: { clientX: number; clientY: number }) => {
       const r = canvas.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -869,14 +884,8 @@ function useGlobeInput(): void {
       if (!p || !gl) {
         if (e.pointerType === 'mouse' && pointers.size === 0 && gl) {
           hoverPos = rel(e);
-          if (!hoverRaf)
-            hoverRaf = requestAnimationFrame(() => {
-              hoverRaf = 0;
-              if (!hoverPos || !g()) return;
-              const pk = g().pick(hoverPos.x, hoverPos.y);
-              const r = canvas.getBoundingClientRect();
-              S.hover.value = pk ? { x: hoverPos.x + r.left, y: hoverPos.y + r.top, cell: pk.cell } : null;
-            });
+          if (gl.onMove !== onViewMove) gl.onMove = onViewMove; // the globe may arrive after this effect
+          repick();
         }
         return;
       }
@@ -975,7 +984,10 @@ function useGlobeInput(): void {
       gl.cam.zoom(0.5, rel(e));
       gl.kick();
     };
-    const leave = () => (S.hover.value = null);
+    const leave = () => {
+      hoverPos = null;
+      S.hover.value = null;
+    };
     const ctx = (e: Event) => e.preventDefault();
     canvas.addEventListener('pointerdown', down);
     canvas.addEventListener('pointermove', move);
