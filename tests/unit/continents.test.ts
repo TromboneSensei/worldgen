@@ -32,6 +32,23 @@ describe('continents (XS)', () => {
         kmShares.push(below(2));
         expect(s.hyp[6]).toBeLessThan(0.04); // ≥ 5 km
         if (s.masses >= 2) severalMasses++;
+        // rivers always reach the sea or a basin (M2): following flowTo from any land cell ends, in
+        // at most N steps, at a sea cell or at a closed-basin floor, which no neighbour lies below
+        const W = sim.world;
+        const N = W.grid.N;
+        for (let c = 0; c < N; c++) {
+          if (W.f.elev[c] < W.seaLevel) continue;
+          let x = c;
+          let steps = 0;
+          while (W.f.flowTo[x] >= 0 && steps <= N) {
+            x = W.f.flowTo[x];
+            steps++;
+          }
+          expect(steps).toBeLessThanOrEqual(N);
+          if (W.f.elev[x] >= W.seaLevel) {
+            for (let q = W.grid.nbrStart[x]; q < W.grid.nbrStart[x + 1]; q++) expect(W.f.elev[W.grid.nbr[q]]).toBeGreaterThanOrEqual(W.f.elev[x]);
+          }
+        }
         // every visible crust value is a real number (session 2 found 0/0 in hole healing)
         const T = sim.world.tect;
         for (let c = 0; c < sim.world.grid.N; c++) {
