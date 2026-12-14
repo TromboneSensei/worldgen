@@ -1,19 +1,19 @@
 {
-  "date": "2026-12-14T10:38:49.782Z",
+  "date": "2026-12-14T23:17:50.106Z",
   "gl": "SwiftShader (software); frame times do not represent the reference devices",
   "base": "http://localhost:4317/",
-  "passed": 76,
-  "failed": 14,
+  "passed": 93,
+  "failed": 0,
   "results": [
     {
       "name": "startup: no star pixels inside the planet disc",
       "ok": true,
-      "detail": "24 frames (12 after ready), 0 with leaks (worst 0 px), probe sees 347 star px outside"
+      "detail": "18 frames (5 after ready), 0 with leaks (worst 0 px), probe sees 248 star px outside"
     },
     {
       "name": "world change: no star pixels inside the planet disc",
       "ok": true,
-      "detail": "27 frames (22 after ready), 0 with leaks (worst 0 px)"
+      "detail": "10 frames (8 after ready), 0 with leaks (worst 0 px)"
     },
     {
       "name": "star probe page: no errors",
@@ -23,12 +23,12 @@
     {
       "name": "desktop: boots to a globe with a world",
       "ok": true,
-      "detail": "ready after 3437 ms"
+      "detail": "ready after 5177 ms"
     },
     {
       "name": "desktop: advance to the view year",
       "ok": true,
-      "detail": "900000000 in 29175 ms"
+      "detail": "900000000 in 51049 ms"
     },
     {
       "name": "desktop: export after advance",
@@ -103,7 +103,7 @@
     {
       "name": "mouse drag turns the globe",
       "ok": true,
-      "detail": "view moved 22.1°"
+      "detail": "view moved 21.1°"
     },
     {
       "name": "wheel zooms",
@@ -113,7 +113,7 @@
     {
       "name": "right-drag pans the view (turn and tilt)",
       "ok": true,
-      "detail": "heading -0.12 → -0.48, tilt 0.00 → 0.48"
+      "detail": "heading -0.11 → -0.47, tilt 0.00 → 0.48"
     },
     {
       "name": "hover shows a tooltip",
@@ -123,12 +123,27 @@
     {
       "name": "click inspects a cell",
       "ok": true,
-      "detail": "cell 11182"
+      "detail": "cell 17966"
     },
     {
       "name": "close-up view reaches low altitude with tilt",
       "ok": true,
       "detail": "alt 0.20"
+    },
+    {
+      "name": "tilted flyover: low and tilted toward the horizon",
+      "ok": true,
+      "detail": "alt 0.0060, tilt 1.48 rad"
+    },
+    {
+      "name": "tilted flyover: camera stays above the displayed ground",
+      "ok": true,
+      "detail": "clearance 9.6 km (Earth radii scale)"
+    },
+    {
+      "name": "tilted flyover: sky at the top of the frame, shaded ground at the bottom",
+      "ok": true,
+      "detail": "top row: 5/5 rays miss the planet; bottom row: 5/5 hit the ground; bottom-third luminance sd 12.7"
     },
     {
       "name": "keyboard focus is visible",
@@ -143,7 +158,7 @@
     {
       "name": "desktop: UI work alone answers every input within 100 ms (Event Timing)",
       "ok": true,
-      "detail": "slowest keyup 72 ms"
+      "detail": "slowest keydown 72 ms"
     },
     {
       "name": "layout persists across reload",
@@ -252,43 +267,43 @@
     },
     {
       "name": "grab: equator, whole globe: point stays under the finger in all four directions",
-      "ok": false,
-      "detail": "worst 2100.83 px, least move 0.24°"
+      "ok": true,
+      "detail": "worst 0.04 px, least move 12.25°"
     },
     {
       "name": "grab: near the north pole: point stays under the finger in all four directions",
-      "ok": false,
-      "detail": "worst 2352.57 px, least move 0.71°"
+      "ok": true,
+      "detail": "worst 0.00 px, least move 9.47°"
     },
     {
       "name": "grab: near the south pole: point stays under the finger in all four directions",
-      "ok": false,
-      "detail": "worst 593.43 px, least move 0.34°"
+      "ok": true,
+      "detail": "worst 0.00 px, least move 9.47°"
     },
     {
       "name": "grab: zoomed in: point stays under the finger in all four directions",
-      "ok": false,
-      "detail": "worst 1487.59 px, least move 0.01°"
+      "ok": true,
+      "detail": "worst 0.00 px, least move 0.57°"
     },
     {
       "name": "grab: zoomed in and tilted: point stays under the finger in all four directions",
-      "ok": false,
-      "detail": "worst 8454.95 px, least move 1.13°"
+      "ok": true,
+      "detail": "worst 0.00 px, least move 0.64°"
     },
     {
       "name": "grab: mid altitude, tilted: point stays under the finger in all four directions",
-      "ok": false,
-      "detail": "worst 13692.44 px, least move 0.13°"
+      "ok": true,
+      "detail": "worst 0.00 px, least move 3.66°"
     },
     {
       "name": "grab: a vertical drag of more than 180° crosses the pole without stalling",
-      "ok": false,
-      "detail": "total 19°, smallest stroke 2.6°, worst 3202.87 px"
+      "ok": true,
+      "detail": "total 203°, smallest stroke 33.8°, worst 0.45 px"
     },
     {
       "name": "grab: a drag that leaves the globe continues smoothly",
-      "ok": false,
-      "detail": "left the globe after step 0; 25 steps beyond, each 0.02–2.69°; largest step 2.7°"
+      "ok": true,
+      "detail": "left the globe after step 11; 14 steps beyond, each 2.49–15.02°; largest step 15.0°"
     },
     {
       "name": "pinch: zooms with the fingers, heading and tilt unchanged",
@@ -297,8 +312,8 @@
     },
     {
       "name": "pinch: the midpoint's ground stays under the midpoint",
-      "ok": false,
-      "detail": "worst 1165.22 px"
+      "ok": true,
+      "detail": "worst 0.00 px"
     },
     {
       "name": "pinch: no fling after a pinch",
@@ -307,8 +322,8 @@
     },
     {
       "name": "fling: release velocity matches the finger",
-      "ok": false,
-      "detail": "ground 0 px/s vs finger 1000 px/s"
+      "ok": true,
+      "detail": "ground 985 px/s vs finger 1000 px/s"
     },
     {
       "name": "fling: none when the finger paused before lifting",
@@ -317,8 +332,8 @@
     },
     {
       "name": "twist: turns the view with the fingers about the midpoint",
-      "ok": false,
-      "detail": "heading Δ -39.7° for 45° of fingers, alt ×1.000, midpoint worst 788.28 px"
+      "ok": true,
+      "detail": "heading Δ -40.2° for 45° of fingers, alt ×1.000, midpoint worst 0.00 px"
     },
     {
       "name": "tilt: two fingers up tilt toward the horizon and nothing else",
@@ -327,8 +342,8 @@
     },
     {
       "name": "two fingers to one: no jump, the remaining finger keeps its ground",
-      "ok": false,
-      "detail": "jump 0.0000°, worst 627.05 px"
+      "ok": true,
+      "detail": "jump 0.0000°, worst 0.00 px"
     },
     {
       "name": "double tap zooms in",
@@ -353,7 +368,7 @@
     {
       "name": "a tap inspects",
       "ok": true,
-      "detail": "{\"sel\":1089,\"sheet\":\"inspector\"}"
+      "detail": "{\"sel\":6042,\"sheet\":\"inspector\"}"
     },
     {
       "name": "auto-spin stays off after the first interaction",
@@ -367,13 +382,13 @@
     },
     {
       "name": "mouse: left-drag grabs the globe",
-      "ok": false,
-      "detail": "worst 123.11 px"
+      "ok": true,
+      "detail": "worst 0.04 px"
     },
     {
       "name": "mouse: wheel zooms toward the cursor",
-      "ok": false,
-      "detail": "alt 2.70 → 1.64, point under cursor off by 85.28 px"
+      "ok": true,
+      "detail": "alt 2.70 → 1.66, point under cursor off by 0.00 px"
     },
     {
       "name": "mouse: right-drag turns and tilts",
@@ -383,7 +398,7 @@
     {
       "name": "compass: double-click turns north up and levels the view",
       "ok": true,
-      "detail": "heading 0.00°, tilt 0.000"
+      "detail": "heading -0.22°, tilt 0.004"
     },
     {
       "name": "gestures (desktop): no page errors",
@@ -408,7 +423,7 @@
     {
       "name": "browser: same seed, same fingerprints on reload",
       "ok": true,
-      "detail": "0:1aab31addd903ba1 30000000:467bde44db6e8bcd 90000000:b94c085a1fcfe040"
+      "detail": "0:ebc33d882c1d7bdb 30000000:7f79dcc6aedc3e98 90000000:eda0e34678e3a136"
     },
     {
       "name": "browser: same fingerprints with 0 and 3 helper workers",
@@ -418,12 +433,12 @@
     {
       "name": "browser fingerprints equal headless Node fingerprints",
       "ok": true,
-      "detail": "1aab31addd903ba1 467bde44db6e8bcd b94c085a1fcfe040"
+      "detail": "ebc33d882c1d7bdb 7f79dcc6aedc3e98 eda0e34678e3a136"
     },
     {
       "name": "save → IndexedDB → load round-trips exactly",
       "ok": true,
-      "detail": "90000000: b94c085a1fcfe040"
+      "detail": "90000000: eda0e34678e3a136"
     },
     {
       "name": "saved world survives a reload and loads exactly",
@@ -460,103 +475,103 @@
     "fastForward": {
       "size": "M",
       "years": 900000000,
-      "wallMs": 29175
+      "wallMs": 51049
     },
     "1366x768": {
-      "fps": 5.459554712078866,
-      "frameMs": 183.16512110183146,
-      "renderMs": 1.15845387959654,
-      "worstFrameMs": 233.39999999999782,
-      "drawCalls": 4,
-      "triangles": 84992,
-      "tier": "desktop-low",
-      "autoTier": "desktop-low",
-      "worldSize": "M",
-      "maxDpr": 1.25,
-      "helpers": 2,
-      "gpuMs": 8,
-      "cpuMs": 63.299999999813735,
-      "boot": {
-        "probe": 328.79999999981374,
-        "firstFrame": 3259
-      },
-      "interaction": {
-        "longTasks": 376,
-        "longestTaskMs": 546,
-        "events": 234,
-        "slowestEventMs": 448,
-        "slowestEvent": "pointerup"
-      },
-      "uiOnly": {
-        "longTasks": 0,
-        "longestTaskMs": 0,
-        "events": 95,
-        "slowestEventMs": 72,
-        "slowestEvent": "keyup"
-      }
-    },
-    "1920x1080": {
-      "fps": 13.138657624969712,
-      "frameMs": 76.1112762463285,
-      "renderMs": 2.7317785299007267,
-      "worstFrameMs": 216.69999999999982,
-      "drawCalls": 4,
-      "triangles": 91136,
+      "fps": 4.945506538510952,
+      "frameMs": 202.20375652381426,
+      "renderMs": 3.114155739566873,
+      "worstFrameMs": 249.90000000000146,
+      "drawCalls": 53,
+      "triangles": 111636,
       "tier": "desktop-low",
       "autoTier": "desktop-low",
       "worldSize": "M",
       "maxDpr": 1.25,
       "helpers": 2,
       "gpuMs": 9.099999999627471,
-      "cpuMs": 80,
+      "cpuMs": 63.20000000111759,
       "boot": {
-        "probe": 368.6000000005588,
-        "firstFrame": 3972.2999999998137
+        "probe": 326.2000000011176,
+        "firstFrame": 4799.9000000003725
+      },
+      "interaction": {
+        "longTasks": 369,
+        "longestTaskMs": 2544,
+        "events": 231,
+        "slowestEventMs": 1112,
+        "slowestEvent": "keydown"
+      },
+      "uiOnly": {
+        "longTasks": 0,
+        "longestTaskMs": 0,
+        "events": 81,
+        "slowestEventMs": 72,
+        "slowestEvent": "keydown"
       }
     },
-    "1280x720": {
-      "fps": 6.121775051201981,
-      "frameMs": 163.3513142244021,
-      "renderMs": 1.7250432090397596,
-      "worstFrameMs": 233.39999999999964,
-      "drawCalls": 4,
-      "triangles": 85248,
+    "1920x1080": {
+      "fps": 17.093935284897327,
+      "frameMs": 58.50027997260002,
+      "renderMs": 6.795458466866215,
+      "worstFrameMs": 100,
+      "drawCalls": 53,
+      "triangles": 116244,
       "tier": "desktop-low",
       "autoTier": "desktop-low",
       "worldSize": "M",
       "maxDpr": 1.25,
       "helpers": 2,
-      "gpuMs": 10.799999999813735,
-      "cpuMs": 77.5,
+      "gpuMs": 7,
+      "cpuMs": 63,
       "boot": {
-        "probe": 380.3999999994412,
-        "firstFrame": 3393.399999999441
+        "probe": 302,
+        "firstFrame": 4542.799999998882
+      }
+    },
+    "1280x720": {
+      "fps": 22.93473505620768,
+      "frameMs": 43.601986138023115,
+      "renderMs": 4.539330666035679,
+      "worstFrameMs": 216.5999999999999,
+      "drawCalls": 53,
+      "triangles": 109844,
+      "tier": "desktop-low",
+      "autoTier": "desktop-low",
+      "worldSize": "M",
+      "maxDpr": 1.25,
+      "helpers": 2,
+      "gpuMs": 9,
+      "cpuMs": 70,
+      "boot": {
+        "probe": 396,
+        "firstFrame": 3805.2999999988824
       }
     },
     "412x915": {
-      "fps": 10.753408561420786,
-      "frameMs": 92.99376976967346,
-      "renderMs": 1.5759297671057804,
-      "worstFrameMs": 233.2,
-      "drawCalls": 4,
-      "triangles": 65536,
+      "fps": 6.482331917883764,
+      "frameMs": 154.26547308402286,
+      "renderMs": 3.117887286179445,
+      "worstFrameMs": 249.90000000000055,
+      "drawCalls": 53,
+      "triangles": 78708,
       "tier": "phone-low",
       "autoTier": "phone-low",
       "worldSize": "XS",
       "maxDpr": 1.5,
       "helpers": 1,
-      "gpuMs": 8.100000000558794,
-      "cpuMs": 58.10000000055879,
+      "gpuMs": 7.400000000372529,
+      "cpuMs": 67.5,
       "boot": {
-        "probe": 327.29999999981374,
-        "firstFrame": 3101.2999999998137
+        "probe": 328.80000000074506,
+        "firstFrame": 4209.9000000003725
       },
       "interaction": {
-        "longTasks": 380,
-        "longestTaskMs": 515,
-        "events": 301,
-        "slowestEventMs": 5368,
-        "slowestEvent": "pointerup"
+        "longTasks": 364,
+        "longestTaskMs": 589,
+        "events": 343,
+        "slowestEventMs": 5576,
+        "slowestEvent": "gotpointercapture"
       },
       "uiOnly": {
         "longTasks": 0,
@@ -567,22 +582,22 @@
       }
     },
     "915x412": {
-      "fps": 23.581667412686716,
-      "frameMs": 42.40582239159261,
-      "renderMs": 0.5663417461688753,
-      "worstFrameMs": 199.99999999999994,
-      "drawCalls": 4,
-      "triangles": 47104,
+      "fps": 14.444119105009431,
+      "frameMs": 69.23232858507691,
+      "renderMs": 2.081905701284811,
+      "worstFrameMs": 216.68000000000006,
+      "drawCalls": 53,
+      "triangles": 60020,
       "tier": "phone-low",
       "autoTier": "phone-low",
       "worldSize": "XS",
       "maxDpr": 1.5,
       "helpers": 1,
-      "gpuMs": 9.399999999441206,
-      "cpuMs": 58.90000000037253,
+      "gpuMs": 9.400000000372529,
+      "cpuMs": 60.80000000074506,
       "boot": {
-        "probe": 284.59999999962747,
-        "firstFrame": 2785.899999999441
+        "probe": 314.7999999988824,
+        "firstFrame": 3390.89999999851
       }
     },
     "determinism": {
@@ -594,15 +609,15 @@
           "fps": [
             {
               "year": 0,
-              "fingerprint": "1aab31addd903ba1"
+              "fingerprint": "ebc33d882c1d7bdb"
             },
             {
               "year": 30000000,
-              "fingerprint": "467bde44db6e8bcd"
+              "fingerprint": "7f79dcc6aedc3e98"
             },
             {
               "year": 90000000,
-              "fingerprint": "b94c085a1fcfe040"
+              "fingerprint": "eda0e34678e3a136"
             }
           ]
         },
@@ -612,15 +627,15 @@
           "fps": [
             {
               "year": 0,
-              "fingerprint": "1aab31addd903ba1"
+              "fingerprint": "ebc33d882c1d7bdb"
             },
             {
               "year": 30000000,
-              "fingerprint": "467bde44db6e8bcd"
+              "fingerprint": "7f79dcc6aedc3e98"
             },
             {
               "year": 90000000,
-              "fingerprint": "b94c085a1fcfe040"
+              "fingerprint": "eda0e34678e3a136"
             }
           ]
         },
@@ -630,15 +645,15 @@
           "fps": [
             {
               "year": 0,
-              "fingerprint": "1aab31addd903ba1"
+              "fingerprint": "ebc33d882c1d7bdb"
             },
             {
               "year": 30000000,
-              "fingerprint": "467bde44db6e8bcd"
+              "fingerprint": "7f79dcc6aedc3e98"
             },
             {
               "year": 90000000,
-              "fingerprint": "b94c085a1fcfe040"
+              "fingerprint": "eda0e34678e3a136"
             }
           ]
         },
@@ -648,15 +663,15 @@
           "fps": [
             {
               "year": 0,
-              "fingerprint": "1aab31addd903ba1"
+              "fingerprint": "ebc33d882c1d7bdb"
             },
             {
               "year": 30000000,
-              "fingerprint": "467bde44db6e8bcd"
+              "fingerprint": "7f79dcc6aedc3e98"
             },
             {
               "year": 90000000,
-              "fingerprint": "b94c085a1fcfe040"
+              "fingerprint": "eda0e34678e3a136"
             }
           ]
         }
