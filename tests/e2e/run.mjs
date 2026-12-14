@@ -457,6 +457,51 @@ try {
     await shot(page, 'desktop-1366x768-closeup');
     const closeAlt = (await camTarget(page)).alt;
     check('close-up view reaches low altitude with tilt', closeAlt < 0.3, `alt ${closeAlt.toFixed(2)}`);
+
+    // tilted flyover (M2): down to ~40 km over the same high land, looking toward the horizon.
+    // The camera must stay above the displayed ground, the sky must show at the top of the frame
+    // and raised, varied terrain at the bottom (not a blank or flat-coloured view).
+    await page.evaluate(() => {
+      const g = window.worldgen.globe;
+      const t = g.cam.view(true);
+      g.cam.flyTo(g.cam.up.clone(), 0.006, t.heading + 0.8, 1.3);
+    });
+    await page.waitForFunction(() => window.worldgen.globe.cam.view().alt < 0.0075 && window.worldgen.globe.cam.view().tilt > 1.15, null, { timeout: 20000 }).catch(() => {});
+    await sleep(1500);
+    const fly = await page.evaluate(() => new Promise((resolve) => {
+      const g = window.worldgen.globe;
+      const prev = g.afterRender;
+      g.afterRender = (r) => {
+        prev?.(r);
+        g.afterRender = prev;
+        const gl = r.getContext();
+        const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+        const px = new Uint8Array(w * h * 4);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        // readPixels rows start at the bottom
+        const band = (y0, y1) => {
+          let n = 0, sum = 0, sq = 0, b = 0;
+          for (let y = Math.floor(y0 * h); y < Math.floor(y1 * h); y += 2) {
+            for (let x = 0; x < w; x += 2) {
+              const o = (y * w + x) * 4;
+              const l = 0.2126 * px[o] + 0.7152 * px[o + 1] + 0.0722 * px[o + 2];
+              n++; sum += l; sq += l * l; b += px[o + 2] - px[o];
+            }
+          }
+          const m = sum / n;
+          return { mean: m, sd: Math.sqrt(Math.max(0, sq / n - m * m)), blueMinusRed: b / n };
+        };
+        const cam = g.cam.camera.position;
+        const above = cam.length() - g.cam.ground(cam.clone().normalize());
+        resolve({ view: g.cam.view(), top: band(0.9, 1.0), bottom: band(0.0, 0.35), above });
+      };
+      g.dirty = true;
+    }));
+    await shot(page, 'desktop-1366x768-flyover');
+    check('tilted flyover: low and tilted toward the horizon', fly.view.alt < 0.0075 && fly.view.tilt > 1.15, `alt ${fly.view.alt.toFixed(4)}, tilt ${fly.view.tilt.toFixed(2)} rad`);
+    check('tilted flyover: camera stays above the displayed ground', fly.above > 0, `clearance ${(fly.above * 6371).toFixed(1)} km (Earth radii scale)`);
+    check('tilted flyover: sky at the top, varied terrain below', fly.top.blueMinusRed > 10 && fly.bottom.sd > 6 && Math.abs(fly.top.mean - fly.bottom.mean) > 8,
+      `top mean ${fly.top.mean.toFixed(0)} (blue−red ${fly.top.blueMinusRed.toFixed(0)}), bottom mean ${fly.bottom.mean.toFixed(0)} sd ${fly.bottom.sd.toFixed(1)}`);
     await page.evaluate(() => {
       const g = window.worldgen.globe;
       g.cam.setView({ alt: g.cam.fitAlt(), heading: 0, tilt: 0 });

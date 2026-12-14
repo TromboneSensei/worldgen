@@ -609,13 +609,23 @@ in float size;
 in vec3 color;
 out vec3 vColor;
 uniform float uPixelRatio;
+uniform vec3 uSunDir;
+uniform vec3 uSun2Dir;
+uniform vec3 uSun2Color;
+uniform float uAtmoR;
 void main() {
   vec3 d = mat3(viewMatrix) * normalize(position);
   vec4 clip = projectionMatrix * vec4(d, 1.0);
   clip.z = clip.w * 0.99999;
   gl_Position = clip;
   gl_PointSize = size * uPixelRatio;
-  vColor = color;
+  // a daylit sky hides the stars: inside the atmosphere, fade them by the sun's height at the
+  // camera (planet centred at the origin, both vectors in world space)
+  vec3 up = normalize(cameraPosition);
+  float day = smoothstep(-0.2, 0.12, dot(up, uSunDir));
+  if (dot(uSun2Color, vec3(1.0)) > 0.0) day = max(day, smoothstep(-0.2, 0.12, dot(up, uSun2Dir)));
+  float inAir = 1.0 - smoothstep(0.4, 1.0, (length(cameraPosition) - 1.0) / max(1e-4, uAtmoR - 1.0));
+  vColor = color * (1.0 - day * inAir);
 }
 `;
 
