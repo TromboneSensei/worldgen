@@ -118,6 +118,7 @@ export class Globe {
   private lastT = 0;
   private time = 0;
   private dirty = true;
+  private cloudDetail = 48;
   private visible = true;
   lastFrame: FramePayload | null = null;
   spinEnabled = true;
@@ -277,7 +278,7 @@ export class Globe {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    this.clouds = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 48), this.cloudMat);
+    this.clouds = new THREE.Mesh(new THREE.IcosahedronGeometry(1, this.cloudDetail), this.cloudMat);
     this.clouds.renderOrder = 1.5;
     this.clouds.frustumCulled = false;
     this.clouds.visible = false;
@@ -628,6 +629,14 @@ export class Globe {
 
   setTier(t: GlobeTier): void {
     this.uniforms.uDetail.value = t.detail;
+    // cloud shell resolution: each vertex runs the exact cell lookup, so phones get a coarser
+    // shell (cloud cover varies at cell scale, and phone worlds have large cells)
+    const cloudDetail = t.detail <= 0 ? 20 : t.detail < 1 ? 32 : 48;
+    if (cloudDetail !== this.cloudDetail) {
+      this.cloudDetail = cloudDetail;
+      this.clouds.geometry.dispose();
+      this.clouds.geometry = new THREE.IcosahedronGeometry(1, cloudDetail);
+    }
     this.uniforms.uCloudShadow.value = t.cloudShadows ? 1 : 0;
     this.uniforms.uFD.value = t.surfaceNormals ? 1 : 0;
     this.lodPx = t.lodPx;
