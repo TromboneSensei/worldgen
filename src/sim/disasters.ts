@@ -2,12 +2,12 @@
 // tsunamis and droughts, drawn every tick from the 'disaster' stream, plus the world-death rule.
 //
 // Rates are per year, scaled by the harshness factor H. A tick can be 2.5 Myr long, when the
-// per-year rates give tens of thousands of earthquakes a tick. So each kind is split at a "notable"
+// per-year rates give hundreds of millions of earthquakes a tick. So each kind is split at a "notable"
 // size: events at or above it are drawn one by one, placed, given their effects and logged; the
 // many below it are only counted (tier C, §8). The notable size is where about NOTABLE_PER_TICK
 // events are expected per tick, never below the kind's floor, so at Geologic ticks a logged impact
-// is a ≥ 4 km body and a logged eruption a flood basalt, and at yearly ticks M7 quakes and VEI 4
-// eruptions are logged one by one. Pure and deterministic: one sub-stream per tick, consumed in a
+// is a ≥ 4 km body and a logged eruption a flood basalt, and at yearly ticks quakes of about M 8.7
+// and up and VEI 4 eruptions are logged one by one. Pure and deterministic: one sub-stream per tick, consumed in a
 // fixed order.
 
 import { PI, clamp, dexp, dlog, dsqrt } from './dmath.ts';
@@ -33,8 +33,10 @@ export const VEI_SCALE = 1.2;
 export const OUTGAS_REF = 0.015;
 /** Eruptions this large are flood basalts (≥ ~3·10⁵ km³): CO₂ pulses rather than ash winters. */
 export const FLOOD_BASALT_VEI = 10.5;
-/** Earthquakes: N(≥ M) = 10^(4.5 − M) per year (Gutenberg–Richter, b = 1), capped by fault size. */
-export const QUAKE_A = 4.5;
+/** Earthquakes: N(≥ M) = 10^(8.1 − M) per year (Gutenberg–Richter, b = 1), capped by fault size.
+ *  a = 8.1 matches Earth's catalogue: about 130 M6+, 13 M7+ and one M8+ a year (USGS long-term
+ *  averages). Session 1's design had a = 4.5, which is 4,000 times too few. */
+export const QUAKE_A = 8.1;
 export const QUAKE_MAX = 9.6;
 export const TSUNAMI_QUAKE_M = 8.3;
 /** Severe droughts: a land region (10⁶ km²) has a year 2σ below its mean rain 2.3 % of years. */

@@ -44,7 +44,9 @@ describe('disaster rates', () => {
       w.geoTicks = 100000 + i;
       w.events = [];
       const tally = disasterTick(w, 2.5e6);
-      expect(tally.quakes).toBeGreaterThan(1000); // M ≥ 6 every few decades
+      // M ≥ 6: Earth has ~130 a year, so a 2.5 Myr tick counts tens to hundreds of millions
+      expect(tally.quakes / 2.5e6).toBeGreaterThan(30);
+      expect(tally.quakes / 2.5e6).toBeLessThan(1000);
       for (const e of w.events) {
         if (e.type === 'impact') {
           impacts++;

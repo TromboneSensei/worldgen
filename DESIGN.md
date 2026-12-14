@@ -452,7 +452,7 @@ Rates are per year, multiplied by the harshness factor `H = 10^(2·(h − 0.65))
 |---|---|---|
 | Eruption | `Σ_c volc_c · 2·10⁻⁴` | VEI from P(VEI ≥ v) ∝ 10^(−v/1.2); local destruction (radius 0.5·VEI cells): pop × 0.3, plantCover × 0.2; ash forcing −0.1·10^(VEI−6) °C for 2 yr |
 | Supervolcano (VEI 8) | 1/50 kyr | −4 °C globally decaying over 15 yr; crop failure; a caldera lake |
-| Earthquake | on orogeny/boundary cells, Gutenberg–Richter b = 1, M ≥ 6: `10^(4.5 − M)` per yr | settlement damage; a tsunami if offshore and M ≥ 8.3 |
+| Earthquake | on orogeny/boundary cells, Gutenberg–Richter b = 1, M ≥ 6: `10^(8.1 − M)` per yr (Earth: ~130 M6+, ~13 M7+, ~1 M8+ a year; session 1 had 4.5, 4,000× too few, corrected in session 2) | settlement damage; a tsunami if offshore and M ≥ 8.3 |
 | Tsunami | from quakes or impacts | coastal cells within `0.6·(M−8) + 1` cells (or the impact radius) lose 40 % of their population |
 | Impact | N(>D km) = 1.5·10⁻⁶·D⁻² per yr | crater of 12·D km (elevation becomes a bowl), global winter −0.6·D °C (capped at −25) decaying with τ = 8 yr; D ≥ 5 km triggers mass mortality through climate; D ≥ 60 km can sterilize the surface at brutal harshness |
 | Drought | from the yearly anomaly (3.2) | farm carrying capacity × (0.5 + 0.5·(1 + z/3)) |
@@ -462,11 +462,11 @@ Rates are per year, multiplied by the harshness factor `H = 10^(2·(h − 0.65))
 
 **As built (session 2, `disasters.ts`).**
 
-*Notable sizes.* A tick can be 2.5 Myr long, when the per-year rates give ~60,000 M6+ quakes and ~130,000 VEI 4+ eruptions a tick. So each kind is split at a notable size, where `NOTABLE_PER_TICK = 0.25` events are expected per tick, never below the kind's floor:
+*Notable sizes.* A tick can be 2.5 Myr long, when the per-year rates give ~300 million M6+ quakes and ~130,000 VEI 4+ eruptions a tick. So each kind is split at a notable size, where `NOTABLE_PER_TICK = 0.25` events are expected per tick, never below the kind's floor:
 - Events at or above it are drawn one by one: placed, given their effects, logged and marked on the globe.
 - Events below it are counted (tier C), and the World panel's "Planet now" shows the last tick's counts.
 - Measured at Geologic ticks: a logged impact is a ≥ 4 km body, about one per 10 Myr (Earth's crater record agrees). A logged eruption is a flood basalt, VEI ≳ 10.8, about one per 10 Myr; Earth's large igneous provinces come every 20–30 Myr. Quakes, small eruptions and droughts are only counted: a quake can never be rare in a 2.5 Myr tick, because Gutenberg–Richter is capped at M 9.6 by fault length.
-- At yearly ticks the same code logs M7+ quakes, VEI 4+ eruptions and droughts one by one.
+- At yearly ticks the same code logs quakes from about M 8.7 (the notable size at a quarter per year, floor M 7), VEI 4+ eruptions and droughts one by one.
 - Each tick draws from its own sub-stream `streamKey(seed, 'disaster', tick)`, consumed in a fixed order (impacts, eruptions, quakes, droughts). No generator state needs saving.
 
 *Rates.* Impacts and quakes scale with surface area. Eruptions scale with the world's volcanism, relative to an Earth's (`outgassing / 0.015`). Quakes scale with the share of the surface on plate boundaries and mountain belts, relative to 12 %. Everything is multiplied by H.
