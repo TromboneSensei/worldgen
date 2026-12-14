@@ -58,7 +58,7 @@ export class Controller {
     this.globe = new Globe(canvas, { maxDpr: cfg.maxDpr, antialias: cfg.maxDpr < 1.6 });
     this.globe.reducedMotion = S.reducedMotion.value;
     this.globe.cam.reducedMotion = S.reducedMotion.value;
-    this.globe.setDetail(cfg.detail);
+    this.globe.setTier(cfg);
     this.globe.onStats = (s) => (S.globeStats.value = s);
     this.globe.onBeforeRender = () => this.tickDisplayYear();
     this.globe.onView = (h, t) => {
@@ -111,19 +111,19 @@ export class Controller {
     this.sim.postMessage(msg, transfer);
   }
 
-  private mesh(f: number, k: number): Promise<MeshResult> {
-    const key = `${f}:${k}`;
+  private mesh(f: number): Promise<MeshResult> {
+    const key = `${f}`;
     let p = this.meshCache.get(key);
     if (!p) {
       p = new Promise<MeshResult>((resolve) => {
         const handler = (e: MessageEvent<MeshResult>) => {
-          if (e.data.f === f && e.data.k === k) {
+          if (e.data.f === f) {
             this.meshWorker.removeEventListener('message', handler);
             resolve(e.data);
           }
         };
         this.meshWorker.addEventListener('message', handler);
-        const req: MeshRequest = { type: 'mesh', f, k };
+        const req: MeshRequest = { type: 'mesh', f };
         this.meshWorker.postMessage(req);
       });
       // keep only the most recent mesh: they are large and transferred
@@ -151,11 +151,11 @@ export class Controller {
         S.selectedCell.value = -1;
         S.cellInfo.value = null;
         this.globe.setWorld(msg.info);
-        const key = `${msg.info.f}:${this.renderK()}`;
+        const key = `${msg.info.f}`;
         if (key !== this.meshKey) {
           this.meshKey = key;
           const t = performance.now();
-          this.mesh(msg.info.f, this.renderK()).then((m) => {
+          this.mesh(msg.info.f).then((m) => {
             S.meshMs.value = performance.now() - t;
             this.globe.setMesh(m);
             if (this.pendingFrame) {
@@ -225,10 +225,6 @@ export class Controller {
   private benchResolve: ((m: { cpuScore: number; ms: number }) => void) | null = null;
   private meshReady(): boolean {
     return this.globe.meshKey !== '' && this.globe.meshKey === this.meshKey;
-  }
-
-  private renderK(): number {
-    return S.tier.value?.renderK ?? 3;
   }
 
   /** Smoothly advances the displayed year between sim status messages. */
@@ -353,7 +349,7 @@ export class Controller {
     const prev = S.tier.value;
     S.tier.value = cfg;
     this.globe.setMaxDpr(cfg.maxDpr);
-    this.globe.setDetail(cfg.detail);
+    this.globe.setTier(cfg);
     if (!prev || prev.helpers !== cfg.helpers) this.startHelpers(cfg.helpers);
   }
 

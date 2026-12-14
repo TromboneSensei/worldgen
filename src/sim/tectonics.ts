@@ -5,7 +5,7 @@
 
 import { DEG, clamp, dcos, dexp, dsin, dsqrt } from './dmath.ts';
 import { locate } from './grid.ts';
-import { hash32 } from './rng.ts';
+import { fbm3, hash32, streamKey } from './rng.ts';
 import { BOUNDARY, isostasy, type Tectonics, type World } from './world.ts';
 
 const MAX_CAND = 8;
@@ -223,9 +223,10 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
         else arcOcean[kw] = 1;
         boundary[c] = BOUNDARY.convergent;
       } else {
+        // continental crust does not subduct: the overridden crust stacks onto the winner
+        // (volume-conserving; spreadCrust lets the thickened orogen collapse sideways)
         stats.contConsumed++;
-        const add = 0.5 * T.pThick[kl];
-        if (add > collAdd[kw]) collAdd[kw] = add;
+        collAdd[kw] += T.pThick[kl];
         boundary[c] = BOUNDARY.collision;
       }
     }
@@ -233,12 +234,12 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
   for (let k = 0; k < T.hi; k++) {
     if (T.pPlate[k] < 0 || dead[k]) continue;
     if (collAdd[k] > 0) {
-      T.pThick[k] = Math.min(MAX_CONT_THICK, T.pThick[k] + collAdd[k]);
+      T.pThick[k] = Math.min(COLLISION_STACK_MAX, T.pThick[k] + collAdd[k]);
       T.pOrog[k] = 1;
       stats.collisions++;
     }
     if (arcCont[k]) {
-      T.pThick[k] = Math.min(MAX_CONT_THICK, T.pThick[k] + 1.2 * dtMyr);
+      T.pThick[k] = Math.min(MAX_CONT_THICK, T.pThick[k] + ARC_GROWTH * dtMyr);
       if (T.pOrog[k] < 0.6) T.pOrog[k] = 0.6;
       T.pVolc[k] = Math.min(1, T.pVolc[k] + 0.5);
     } else if (arcOcean[k]) {
@@ -497,12 +498,16 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
   spreadCrust(w, dtMyr);
 
   // 7. continental growth: thick island arcs become continental crust
+  const gInvA = 1 / w.params.gravity;
   let contArea = 0;
   for (let c = 0; c < N; c++) if (T.pType[cellPart[c]] === 1) contArea += g.area[c];
   for (let c = 0; c < N && contArea < w.contTarget; c++) {
     const k = cellPart[c];
     if (T.pType[k] === 0 && T.pThick[k] >= 18) {
       const e = isostasy(0, T.pThick[k], T.pAge[k]);
+      // only arcs and plateaus built up near sea level join a continent; a deep sediment-filled
+      // basin stays oceanic floor (before oceans exist there is no sea level to compare with)
+      if (w.oceansExist && e * gInvA < w.seaLevel - 1500) continue;
       T.pType[k] = 1;
       T.pThick[k] = Math.max(15, 35 + (e - 300) / 150);
       contArea += g.area[c];
@@ -556,6 +561,8 @@ function splitPlate(w: World, p: number, winners: Int16Array): boolean {
   const baseP = p * N;
   const baseQ = q * N;
   T.frameMap.fill(-1, baseQ, baseQ + N);
+  // the rift follows the great circle, roughened by fractal noise so the new margins are ragged
+  const riftKey = streamKey(w.seed, 'tectonics.rift', w.geoTicks);
   let moved = 0;
   for (let s = 0; s < N; s++) {
     const k = T.frameMap[baseP + s];
@@ -564,7 +571,8 @@ function splitPlate(w: World, p: number, winners: Int16Array): boolean {
     const x = mat[0] * sx + mat[1] * sy + mat[2] * sz;
     const y = mat[3] * sx + mat[4] * sy + mat[5] * sz;
     const z = mat[6] * sx + mat[7] * sy + mat[8] * sz;
-    if (x * nx + y * ny + z * nz > 0) {
+    const rough = 0.16 * fbm3(x * 3.5 + 1.3, y * 3.5 + 4.1, z * 3.5 + 2.9, riftKey, 5);
+    if (x * nx + y * ny + z * nz + rough > 0) {
       T.frameMap[baseQ + s] = k;
       T.frameMap[baseP + s] = -1;
       T.pPlate[k] = q;
@@ -596,7 +604,7 @@ function splitPlate(w: World, p: number, winners: Int16Array): boolean {
 
 function hotspotGrow(T: Tectonics, k: number, add: number): void {
   if (k < 0) return;
-  const cap = T.pType[k] === 1 ? 60 : 30;
+  const cap = T.pType[k] === 1 ? 45 : 30;
   if (T.pThick[k] < cap) T.pThick[k] = Math.min(cap, T.pThick[k] + add);
   T.pVolc[k] = 1;
 }
@@ -627,12 +635,24 @@ export function rasterize(w: World, winners?: Int16Array): void {
 
 /** Thickest continental crust (km), as under Tibet. */
 export const MAX_CONT_THICK = 70;
+/** Thickening (km/Myr) of continental crust above a subducting slab (Andean arcs). */
+export const ARC_GROWTH = 0.25;
+/** Momentary thickness allowed where crust stacks in a collision, before it collapses sideways. */
+export const COLLISION_STACK_MAX = 110;
 
-/** Lateral crustal flow: km² of thickness diffusion per Myr (orogenic collapse, sediment spreading). */
+/** Lateral crustal flow: km² of thickness diffusion per Myr (orogenic collapse) in crust over ~45 km. */
 export const CRUST_DIFFUSIVITY = 1500;
+/** Background flow of normal-thickness continental crust (sediment redistribution, slow creep). */
+export const CRUST_DIFFUSIVITY_COLD = 300;
 
 /** Height above sea level (m) that eroding continents relax toward. */
-export const BASE_LEVEL_M = 150;
+export const BASE_LEVEL_M = 40;
+/** Rise of the erosion base level inland (graded river profiles), m per km from the sea. */
+export const GRADE_M_PER_KM = 0.16;
+/** Erosion relaxation time scale (Myr) at 1500 mm/yr of rain. */
+export const ERODE_TAU = 18;
+/** Slows erosion of low relief: τ × (1 + this / (relief + 100 m)). */
+export const ERODE_LOW_RELIEF = 150;
 
 /**
  * Continental crust spreads under its own weight: thickness diffuses between neighbouring
@@ -646,6 +666,7 @@ export function spreadCrust(w: World, dtMyr: number): void {
   const N = g.N;
   const Lkm = g.spacing * w.params.radiusKm;
   const a = Math.min(0.6, (CRUST_DIFFUSIVITY * dtMyr) / (Lkm * Lkm)) / 6;
+  const aLow = Math.min(0.6, (CRUST_DIFFUSIVITY_COLD * dtMyr) / (Lkm * Lkm)) / 6;
   const delta = new Float64Array(N);
   const cp = T.cellPart;
   for (let c = 0; c < N; c++) {
@@ -659,7 +680,11 @@ export function spreadCrust(w: World, dtMyr: number): void {
       const contN = T.pType[kn] === 1;
       if (cont && contN) {
         if (n < c) continue; // each continental pair once
-        const flux = a * (tc - tn);
+        // only thick, hot crust flows (orogenic collapse); cratons at normal thickness keep
+        // their roots, so old interiors are not drained into thin accreted margins
+        const tmax = tc > tn ? tc : tn;
+        const s = tmax <= 38 ? 0 : tmax >= 50 ? 1 : (tmax - 38) / 12;
+        const flux = (a * s * s * (3 - 2 * s) + aLow) * (tc - tn);
         delta[c] -= flux;
         delta[n] += flux;
       } else if (cont && !contN && tc > 35 && T.pPlate[kc] === T.pPlate[kn]) {
@@ -673,7 +698,27 @@ export function spreadCrust(w: World, dtMyr: number): void {
     if (delta[c] === 0) continue;
     const k = cp[c];
     const t = T.pThick[k] + delta[c];
-    T.pThick[k] = t > MAX_CONT_THICK ? MAX_CONT_THICK : t < 5 ? 5 : t;
+    T.pThick[k] = t > COLLISION_STACK_MAX ? COLLISION_STACK_MAX : t < 5 ? 5 : t;
+  }
+  // crust stacked beyond the thickest a plateau can stand (collisions) collapses at once onto
+  // the continental neighbours below that limit; whatever finds no room stays for later ticks
+  for (let c = 0; c < N; c++) {
+    const k = cp[c];
+    if (T.pType[k] !== 1 || T.pThick[k] <= MAX_CONT_THICK) continue;
+    let room = 0;
+    for (let q = g.nbrStart[c]; q < g.nbrStart[c + 1]; q++) {
+      const kn = cp[g.nbr[q]];
+      if (kn !== k && T.pType[kn] === 1 && T.pThick[kn] < MAX_CONT_THICK) room += MAX_CONT_THICK - T.pThick[kn];
+    }
+    if (room <= 0) continue;
+    const excess = T.pThick[k] - MAX_CONT_THICK;
+    const give = excess < room ? excess : room;
+    const frac = give / room;
+    for (let q = g.nbrStart[c]; q < g.nbrStart[c + 1]; q++) {
+      const kn = cp[g.nbr[q]];
+      if (kn !== k && T.pType[kn] === 1 && T.pThick[kn] < MAX_CONT_THICK) T.pThick[kn] += (MAX_CONT_THICK - T.pThick[kn]) * frac;
+    }
+    T.pThick[k] -= give;
   }
 }
 
@@ -687,25 +732,65 @@ export function erode(w: World, dtMyr: number): number {
   const g = w.grid;
   const N = g.N;
   const L = w.seaLevel;
-  // Erosion base level: the thickness whose isostatic surface stands BASE_LEVEL_M above sea
-  // level (before oceans exist, the 35 km reference). Kept within 28-40 km.
-  const base = w.oceansExist
-    ? clamp(35 + ((L + BASE_LEVEL_M) * w.params.gravity - 300) / 150, 28, 40)
-    : 35;
+  const gr = w.params.gravity;
+  // Graded rivers: the level land wears down to rises inland from the coast, about
+  // GRADE_M_PER_KM per km of distance to the sea (coastal plains low, interiors a few hundred m).
+  const dist = distanceToSea(w);
+  const kmPerCell = g.spacing * w.params.radiusKm;
   const eroded = new Uint8Array(T.hi);
   let volume = 0;
   for (let c = 0; c < N; c++) {
     const k = T.cellPart[c];
-    if (T.pType[k] !== 1 || f.elev[c] <= L || T.pThick[k] <= base) continue;
+    if (T.pType[k] !== 1 || f.elev[c] <= L) continue;
     if (eroded[k]) continue;
+    // base-level thickness: the crust whose isostatic surface stands at the graded level
+    // (before oceans exist, the 35 km reference); kept within 28-40 km
+    const level = L + BASE_LEVEL_M + GRADE_M_PER_KM * kmPerCell * dist[c];
+    const base = w.oceansExist ? clamp(35 + (level * gr - 300) / 150, 28, 40) : 35;
+    if (T.pThick[k] <= base) continue;
     eroded[k] = 1;
-    // relaxation time (Myr) toward base level: wet mountains wear down faster
-    const tau = 30 / (0.3 + f.precip[c] / 1500);
+    // relaxation time (Myr) toward base level: wet mountains wear down faster, and the
+    // denudation rate grows with relief (low plains slowly, high ranges quickly)
+    const relief = f.elev[c] - level;
+    const r = relief > 0 ? relief : 0;
+    const tau = (ERODE_TAU / (0.3 + f.precip[c] / 1500)) * (1 + ERODE_LOW_RELIEF / (r + 100)) * (1500 / (r + 1500));
     const before = T.pThick[k];
     T.pThick[k] = base + (before - base) * dexp(-dtMyr / tau);
     volume += (before - T.pThick[k]) * g.area[c];
   }
   return volume;
+}
+
+/** Land cells' distance to the sea in grid steps (breadth-first; sea cells 0, unreachable large). */
+export function distanceToSea(w: World): Int32Array {
+  const g = w.grid;
+  const N = g.N;
+  const e = w.f.elev;
+  const L = w.seaLevel;
+  const dist = new Int32Array(N).fill(1 << 20);
+  let front: number[] = [];
+  for (let c = 0; c < N; c++) {
+    if (e[c] < L) {
+      dist[c] = 0;
+      front.push(c);
+    }
+  }
+  let d = 0;
+  while (front.length) {
+    d++;
+    const next: number[] = [];
+    for (const c of front) {
+      for (let q = g.nbrStart[c]; q < g.nbrStart[c + 1]; q++) {
+        const n = g.nbr[q];
+        if (dist[n] > d) {
+          dist[n] = d;
+          next.push(n);
+        }
+      }
+    }
+    front = next;
+  }
+  return dist;
 }
 
 /**

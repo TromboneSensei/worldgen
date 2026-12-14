@@ -2,10 +2,13 @@
 // stars and rivers. All heavy geometry arrives pre-built from the mesh worker; per-frame
 // world data arrives from the sim worker as texture-ready arrays.
 import * as THREE from 'three';
-import { locate, type Grid } from '../sim/grid.ts';
-import { CHUNKS } from './meshBuild.ts';
+import { locate, subdivisionSteps, type Grid } from '../sim/grid.ts';
 import { GlobeCamera } from './camera.ts';
-import { ATMO_FS, ATMO_VS, MODE, RIVER_FS, RIVER_VS, STAR_FS, STAR_VS, TERRAIN_FS, TERRAIN_VS, type ModeName } from './shaders.ts';
+import { ATMO_FS, ATMO_VS, MODE, OCCLUDER_FS, OCCLUDER_VS, RIVER_FS, RIVER_VS, STAR_FS, STAR_VS, TERRAIN_FS, TERRAIN_VS, type ModeName } from './shaders.ts';
+import { LodSelector, MAX_NODES, PATCH_N, patchGeometry } from './cdlod.ts';
+import { Lattice, MAX_STEPS, icosahedron } from './lattice.ts';
+import { TerrainSampler, terrainParams } from './terrain.ts';
+import { DynamicResolution } from './dynres.ts';
 import { TEX_WIDTH, texHeight, type FramePayload, type MeshResult, type WorldInfo } from '../worker/protocol.ts';
 
 export interface GlobeStats {
@@ -15,7 +18,21 @@ export interface GlobeStats {
   drawCalls: number;
   triangles: number;
   fps: number;
+  patches: number; // terrain level-of-detail nodes drawn
+  pixelRatio: number; // current (dynamic) canvas pixel ratio
 }
+
+export interface GlobeTier {
+  detail: number;
+  lodPx: number;
+  surfaceNormals: boolean;
+  targetFps: number;
+}
+
+/** Colour of the placeholder planet (and of the occluder under the terrain). */
+const PLACEHOLDER = new THREE.Color(0.075, 0.085, 0.1);
+const FADE_MS = 600;
+const STAR_PROBE = !!(globalThis as { __starProbe?: boolean }).__starProbe;
 
 export interface PickResult {
   cell: number;
@@ -66,10 +83,19 @@ export class Globe {
   private terrainMat: THREE.ShaderMaterial;
   private riverMat: THREE.ShaderMaterial;
   private atmoMat: THREE.ShaderMaterial;
-  private chunkMeshes: THREE.Mesh[] = [];
-  private pendingChunks: THREE.Mesh[] = [];
-  private chunkCenters: THREE.Vector3[] = [];
-  private chunkRadii: number[] = [];
+  private terrain: THREE.Mesh;
+  private terrainGeo: THREE.InstancedBufferGeometry;
+  private instA: THREE.InstancedBufferAttribute;
+  private instB: THREE.InstancedBufferAttribute;
+  private lod = new LodSelector();
+  private lodPx = 4;
+  private maxLevel = 11;
+  private occluder: THREE.Mesh;
+  private sampler: TerrainSampler | null = null;
+  private maxElev = 0;
+  private minElev = 0;
+  private fadeStart = -1;
+  private dynres = new DynamicResolution(60);
   private rivers: THREE.LineSegments | null = null;
   private grid: Pick<Grid, 'pos' | 'nbrStart' | 'nbr' | 'hintRes' | 'hintCell'> | null = null;
   private meshInfo: MeshResult | null = null;
@@ -92,16 +118,19 @@ export class Globe {
   private spinHoldUntil = 0;
   reducedMotion = false;
   maxDpr = 1.5;
+  /** Steps the pixel ratio down while frames stay over budget (dynres.ts). */
+  dynamicResolution = true;
   onStats: ((s: GlobeStats) => void) | null = null;
   onBeforeRender: ((dt: number) => void) | null = null;
+  /** Test hook: called right after each rendered frame, while its pixels can still be read. */
+  afterRender: ((r: THREE.WebGLRenderer) => void) | null = null;
   /** Called when the view's heading or tilt changes noticeably (for the compass). */
   onView: ((heading: number, tilt: number) => void) | null = null;
   private viewSent = { h: NaN, t: NaN };
-  private stats: GlobeStats = { frameMs: 16.7, renderMs: 0, worstFrameMs: 0, drawCalls: 0, triangles: 0, fps: 60 };
+  private stats: GlobeStats = { frameMs: 16.7, renderMs: 0, worstFrameMs: 0, drawCalls: 0, triangles: 0, fps: 60, patches: 0, pixelRatio: 1 };
   private worstWindow: number[] = [];
   private statsAt = 0;
   private ready = false;
-  private riverK = 3;
 
   constructor(canvas: HTMLCanvasElement, opts: { maxDpr: number; antialias?: boolean }) {
     this.canvas = canvas;
@@ -126,7 +155,24 @@ export class Globe {
       texC: { value: null },
       texX: { value: null },
       uBlend: { value: 1 },
-      uK: { value: 3 },
+      texLat: { value: null },
+      uIcoA: { value: [] as THREE.Vector3[] },
+      uIcoB: { value: [] as THREE.Vector3[] },
+      uIcoC: { value: [] as THREE.Vector3[] },
+      uSteps: { value: new Array(MAX_STEPS).fill(1) },
+      uNumSteps: { value: 0 },
+      uF: { value: 1 },
+      uWarpFreq: { value: 1 },
+      uWarpAmp: { value: 0 },
+      uWarpOct: { value: 0 },
+      uReliefFreq: { value: 1 },
+      uReliefOct: { value: 0 },
+      uFade: { value: 0 },
+      uPlaceholder: { value: PLACEHOLDER.clone() },
+      uCamLocal: { value: new THREE.Vector3() },
+      uLodK: { value: 10 },
+      uPatchN: { value: PATCH_N },
+      uFD: { value: 1 },
       uExag: { value: 10 },
       uRadiusM: { value: 6.371e6 },
       uSea: { value: 0 },
@@ -148,12 +194,44 @@ export class Globe {
       uRiverFade: { value: 1 }, // rivers are a few km wide: shown as lines only when zoomed in
       uPixelRatio: { value: 1 },
     };
+    const ico = icosahedron();
+    for (const [a, b, c] of ico.faces) {
+      (this.uniforms.uIcoA.value as THREE.Vector3[]).push(new THREE.Vector3(...ico.v[a]));
+      (this.uniforms.uIcoB.value as THREE.Vector3[]).push(new THREE.Vector3(...ico.v[b]));
+      (this.uniforms.uIcoC.value as THREE.Vector3[]).push(new THREE.Vector3(...ico.v[c]));
+    }
     this.terrainMat = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3,
       vertexShader: TERRAIN_VS,
       fragmentShader: TERRAIN_FS,
       uniforms: this.uniforms,
     });
+    // terrain: one instanced draw of the CDLOD patch (cdlod.ts)
+    const patch = patchGeometry(PATCH_N);
+    this.terrainGeo = new THREE.InstancedBufferGeometry();
+    this.terrainGeo.setAttribute('lat', new THREE.BufferAttribute(patch.lat, 2));
+    this.terrainGeo.setIndex(new THREE.BufferAttribute(patch.index, 1));
+    this.instA = new THREE.InstancedBufferAttribute(this.lod.instA, 4);
+    this.instB = new THREE.InstancedBufferAttribute(this.lod.instB, 4);
+    this.instA.setUsage(THREE.DynamicDrawUsage);
+    this.instB.setUsage(THREE.DynamicDrawUsage);
+    this.terrainGeo.setAttribute('instA', this.instA);
+    this.terrainGeo.setAttribute('instB', this.instB);
+    this.terrainGeo.instanceCount = 0;
+    this.terrainGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2);
+    this.terrain = new THREE.Mesh(this.terrainGeo, this.terrainMat);
+    this.terrain.frustumCulled = false;
+    this.terrain.visible = false;
+    this.terrain.name = 'terrain';
+    this.body.add(this.terrain);
+    // the placeholder planet, later the occluder under the terrain
+    this.occluder = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 160, 80),
+      new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: OCCLUDER_VS, fragmentShader: OCCLUDER_FS, uniforms: this.uniforms }),
+    );
+    this.occluder.name = 'occluder';
+    this.occluder.renderOrder = 0;
+    this.body.add(this.occluder);
     this.riverMat = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3,
       vertexShader: RIVER_VS,
@@ -202,6 +280,12 @@ export class Globe {
       size[i] = 1.2 + m * 3.2;
       const temp = rand();
       const b = 0.18 + 0.82 * m;
+      if (STAR_PROBE) {
+        // test hook: vivid magenta stars, so any star pixel inside the planet's disc is detectable
+        size[i] = 4;
+        color.set([1, 0, 1], i * 3);
+        continue;
+      }
       color[i * 3] = b * (temp < 0.2 ? 1.0 : temp < 0.7 ? 0.95 : 0.75);
       color[i * 3 + 1] = b * (temp < 0.2 ? 0.8 : temp < 0.7 ? 0.95 : 0.85);
       color[i * 3 + 2] = b * (temp < 0.2 ? 0.6 : temp < 0.7 ? 1.0 : 1.0);
@@ -227,23 +311,38 @@ export class Globe {
     return pts;
   }
 
-  /** Installs the static grid data and render mesh built by the mesh worker. */
+  /** Installs the static grid data and the lattice lookup built by the mesh worker. */
   setMesh(m: MeshResult): void {
-    for (const c of this.chunkMeshes) {
-      this.body.remove(c);
-      c.geometry.dispose();
-    }
-    this.chunkMeshes = [];
-    this.pendingChunks = [];
     this.meshInfo = m;
     this.grid = { pos: m.pos, nbrStart: m.nbrStart, nbr: m.nbr, hintRes: m.hintRes, hintCell: m.hintCell };
     this.lastPick = -1;
-    (this.uniforms.texPos.value as THREE.Texture | null)?.dispose();
-    (this.uniforms.texTri.value as THREE.Texture | null)?.dispose();
-    this.uniforms.texPos.value = dataTex(m.texPos, m.N, 'f32');
-    this.uniforms.texTri.value = dataTex(m.texTri, m.T, 'u32');
-    this.uniforms.uK.value = m.k;
-    this.riverK = m.k;
+    const U = this.uniforms;
+    (U.texPos.value as THREE.Texture | null)?.dispose();
+    (U.texTri.value as THREE.Texture | null)?.dispose();
+    (U.texLat.value as THREE.Texture | null)?.dispose();
+    U.texPos.value = dataTex(m.texPos, m.N, 'f32');
+    U.texTri.value = dataTex(m.texTri, m.T, 'u32');
+    const lat = new THREE.DataTexture(m.latTable, TEX_WIDTH, texHeight(m.latCount), THREE.RedIntegerFormat, THREE.UnsignedIntType);
+    lat.internalFormat = 'R32UI';
+    lat.minFilter = THREE.NearestFilter;
+    lat.magFilter = THREE.NearestFilter;
+    lat.generateMipmaps = false;
+    lat.flipY = false;
+    lat.needsUpdate = true;
+    U.texLat.value = lat;
+    const steps = subdivisionSteps(m.f);
+    if (steps.length > MAX_STEPS) throw new Error(`grid f=${m.f} needs ${steps.length} subdivision steps`);
+    U.uSteps.value = [...steps, ...new Array(MAX_STEPS - steps.length).fill(1)];
+    U.uNumSteps.value = steps.length;
+    U.uF.value = m.f;
+    const tp = terrainParams(m.f);
+    U.uWarpFreq.value = tp.warpFreq;
+    U.uWarpAmp.value = tp.warpAmp;
+    U.uWarpOct.value = tp.warpOct;
+    U.uReliefFreq.value = tp.reliefFreq;
+    U.uReliefOct.value = tp.reliefOct;
+    this.sampler = new TerrainSampler(new Lattice(m.f, m.latTable.subarray(0, m.latCount), m.pos), tp);
+    this.syncSampler();
     for (const t of [...this.texA, ...this.texB]) t.dispose();
     this.texC?.dispose();
     this.texX?.dispose();
@@ -251,27 +350,60 @@ export class Globe {
     this.texB = [];
     this.texC = null;
     this.texX = null;
-    this.ready = false;
-
-    const codes = new THREE.BufferAttribute(m.codes, 1);
-    codes.gpuType = THREE.IntType;
-    this.chunkCenters = [];
-    this.chunkRadii = [];
-    for (let c = 0; c < CHUNKS; c++) {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('code', codes);
-      g.setIndex(new THREE.BufferAttribute(m.index.subarray(m.chunkStart[c], m.chunkStart[c + 1]), 1));
-      const center = new THREE.Vector3(m.chunkCenter[c * 3], m.chunkCenter[c * 3 + 1], m.chunkCenter[c * 3 + 2]);
-      const r = m.chunkRadius[c];
-      g.boundingSphere = new THREE.Sphere(center.clone(), 2 * Math.sin(r / 2) + 0.08);
-      const mesh = new THREE.Mesh(g, this.terrainMat);
-      mesh.name = `chunk${c}`;
-      this.chunkCenters.push(center);
-      this.chunkRadii.push(r);
-      this.pendingChunks.push(mesh);
-      this.chunkMeshes.push(mesh);
-    }
+    this.hideTerrain();
     this.kick();
+  }
+
+  /** Back to the placeholder planet until the next frame of world data. */
+  private hideTerrain(): void {
+    this.ready = false;
+    this.terrain.visible = false;
+    this.fadeStart = -1;
+    this.uniforms.uFade.value = 0;
+    if (this.sampler) this.sampler.fade = 0;
+    this.updateOccluder();
+  }
+
+  private syncSampler(): void {
+    const sm = this.sampler;
+    if (!sm) return;
+    const U = this.uniforms;
+    sm.sea = U.uSea.value as number;
+    sm.exag = U.uExag.value as number;
+    sm.radiusM = U.uRadiusM.value as number;
+    sm.oceans = (U.uOceans.value as number) > 0.5;
+    sm.fade = U.uFade.value as number;
+    const f = this.lastFrame;
+    sm.texA = f ? f.texA : null;
+    sm.texB = f ? f.texB : null;
+    this.cam.terrainTop = sm.maxRadius(this.maxElev) - 1;
+    this.cam.ground = (dir) => this.groundAtWorldDir(dir);
+  }
+
+  /** The occluder sits just under the lowest displayed surface (and is the whole planet before data). */
+  private updateOccluder(): void {
+    const U = this.uniforms;
+    if (!this.terrain.visible) {
+      this.occluder.scale.setScalar(1);
+      return;
+    }
+    const fade = U.uFade.value as number;
+    const sea = U.uSea.value as number;
+    const lowest = (U.uOceans.value as number) > 0.5 ? 0 : Math.min(0, 1.15 * (this.minElev - sea));
+    // below the terrain's chord sag at the coarsest level too (a fully morphed level-0 patch)
+    const r = 1 + (fade * (U.uExag.value as number) * lowest) / (U.uRadiusM.value as number) - 0.004;
+    this.occluder.scale.setScalar(r);
+  }
+
+  private tmpV = new THREE.Vector3();
+  private tmpQ = new THREE.Quaternion();
+  /** Displayed ground radius under a world-frame direction (the camera's ground). */
+  private groundAtWorldDir(dir: THREE.Vector3): number {
+    const sm = this.sampler;
+    if (!sm || !this.terrain.visible) return 1;
+    this.body.getWorldQuaternion(this.tmpQ).invert();
+    const l = this.tmpV.copy(dir).normalize().applyQuaternion(this.tmpQ);
+    return sm.radius(l.x, l.y, l.z);
   }
 
   setWorld(info: WorldInfo): void {
@@ -280,6 +412,8 @@ export class Globe {
     (this.uniforms.uSun2Color.value as THREE.Color).setRGB(two ? 0.55 : 0, two ? 0.38 : 0, two ? 0.25 : 0);
     (this.uniforms.uSunColor.value as THREE.Color).setRGB(1.0, 0.96, 0.9).multiplyScalar(two ? 1.05 : 1.25);
     this.planet.rotation.set(0, 0, 0);
+    // a new world fades in over the placeholder (never cross-fades from the old one)
+    this.hideTerrain();
     this.kick();
   }
 
@@ -307,7 +441,7 @@ export class Globe {
       (this.texX as THREE.DataTexture).image.data = fr.extra;
       (this.texX as THREE.DataTexture).needsUpdate = true;
       this.curIdx = next;
-      this.blendMs = this.reducedMotion ? 0 : blendMs;
+      this.blendMs = this.reducedMotion || !this.ready ? 0 : blendMs;
       this.blendStart = performance.now();
       this.uniforms.uBlend.value = this.blendMs > 0 ? 0 : 1;
     }
@@ -319,13 +453,29 @@ export class Globe {
     this.uniforms.texC.value = this.texC;
     this.uniforms.texX.value = this.texX;
     const s = fr.stats;
-    this.uniforms.uSea.value = s.seaLevel;
+    // before oceans condense the sim's sea level is a −1e9 m sentinel: display relative to the datum
+    this.uniforms.uSea.value = s.oceansExist ? s.seaLevel : 0;
     this.uniforms.uOceansExist.value = s.oceansExist ? 1 : 0;
     this.uniforms.uSurfaceK.value = s.surfaceTempK;
     this.uniforms.uVegetated.value = s.vegetated ? 1 : 0;
     this.setRivers(fr.rivers, fr.riverQ);
     this.lastFrame = fr;
-    this.ready = true;
+    let lo = Infinity, hi = -Infinity;
+    for (let c = 0; c < N; c++) {
+      const h = fr.texA[c * 4];
+      if (h < lo) lo = h;
+      if (h > hi) hi = h;
+    }
+    // the cross-fade passes through the previous frame's heights as well
+    this.minElev = this.ready ? Math.min(lo, this.minElev) : lo;
+    this.maxElev = this.ready ? Math.max(hi, this.maxElev) : hi;
+    if (!this.ready) {
+      this.ready = true;
+      this.terrain.visible = true;
+      this.fadeStart = -1; // starts on the next rendered frame
+    }
+    this.syncSampler();
+    this.updateOccluder();
     this.kick();
   }
 
@@ -337,7 +487,7 @@ export class Globe {
     }
     const segs = q.length;
     if (segs === 0) return;
-    const k = this.riverK;
+    const k = 4;
     const nv = segs * k * 2;
     const from = new Uint32Array(nv);
     const to = new Uint32Array(nv);
@@ -388,17 +538,24 @@ export class Globe {
 
   setExaggeration(x: number): void {
     this.uniforms.uExag.value = x;
+    this.syncSampler();
+    this.updateOccluder();
     this.kick();
   }
 
   setOceansShown(v: boolean): void {
     this.uniforms.uOceans.value = v ? 1 : 0;
+    this.syncSampler();
+    this.updateOccluder();
     this.kick();
   }
 
-  setDetail(d: number): void {
-    this.uniforms.uDetail.value = d;
-    this.kick();
+  setTier(t: GlobeTier): void {
+    this.uniforms.uDetail.value = t.detail;
+    this.uniforms.uFD.value = t.surfaceNormals ? 1 : 0;
+    this.lodPx = t.lodPx;
+    this.dynres.reset(t.targetFps);
+    this.resize();
   }
 
   setMaxDpr(d: number): void {
@@ -418,7 +575,7 @@ export class Globe {
   resize(): void {
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr) * this.dynres.scale;
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     this.uniforms.uPixelRatio.value = dpr;
@@ -454,10 +611,13 @@ export class Globe {
     const dt = Math.min(0.1, (t - this.lastT) / 1000);
     this.lastT = t;
     if (!this.visible || this.suspended) return;
-    // upload pending chunks gradually (2 per frame) so the first frames never hitch
-    for (let i = 0; i < 2 && this.pendingChunks.length > 0 && this.ready; i++) {
-      const c = this.pendingChunks.shift() as THREE.Mesh;
-      this.body.add(c);
+    // fade the terrain in over the placeholder planet
+    if (this.terrain.visible && (this.uniforms.uFade.value as number) < 1) {
+      if (this.fadeStart < 0) this.fadeStart = t;
+      const f = this.reducedMotion ? 1 : Math.min(1, (t - this.fadeStart) / FADE_MS);
+      this.uniforms.uFade.value = f * f * (3 - 2 * f);
+      this.syncSampler();
+      this.updateOccluder();
       this.dirty = true;
     }
     // the automatic spin never runs close to the ground or under a finger
@@ -490,10 +650,11 @@ export class Globe {
     }
     if (!this.reducedMotion) this.time += dt;
     this.uniforms.uTime.value = this.time;
-    this.cullChunks();
     const t0 = performance.now();
+    this.selectLod();
     this.renderer.render(this.scene, this.cam.camera);
     const renderMs = performance.now() - t0;
+    this.afterRender?.(this.renderer);
     this.dirty = spinning; // keep animating while spinning
     this.recordStats(t, renderMs, true);
   }
@@ -508,6 +669,7 @@ export class Globe {
           s.frameMs = s.frameMs * 0.9 + interval * 0.1;
           this.worstWindow.push(interval);
           if (this.worstWindow.length > 120) this.worstWindow.shift();
+          if (this.dynamicResolution && this.dynres.sample(t, s.frameMs)) this.resize();
         }
       }
       this.lastRendered = t;
@@ -516,7 +678,9 @@ export class Globe {
       s.triangles = this.renderer.info.render.triangles;
     } else {
       this.lastRendered = 0;
+      this.dynres.idle();
     }
+    s.pixelRatio = this.renderer.getPixelRatio();
     if (t - this.statsAt > 500) {
       this.statsAt = t;
       s.worstFrameMs = this.worstWindow.length ? Math.max(...this.worstWindow) : 0;
@@ -525,36 +689,77 @@ export class Globe {
     }
   }
 
-  private cullChunks(): void {
-    const camPos = this.cam.camera.position;
-    const d = camPos.length();
-    const horizon = d > 1 ? Math.acos(Math.min(1, 1 / d)) : Math.PI;
-    const camDir = camPos.clone().normalize();
+  private tmpM = new THREE.Matrix4();
+  private tmpM2 = new THREE.Matrix4();
+  private tmpCam = new THREE.Vector3();
+  /** Chooses the terrain nodes for this frame (cdlod.ts) and uploads them as instances. */
+  private selectLod(): void {
+    if (!this.terrain.visible) return;
+    const cam = this.cam.camera;
+    cam.updateMatrixWorld();
     this.body.updateWorldMatrix(true, false);
-    const q = this.body.getWorldQuaternion(new THREE.Quaternion());
-    const v = new THREE.Vector3();
-    for (let c = 0; c < this.chunkMeshes.length; c++) {
-      v.copy(this.chunkCenters[c]).applyQuaternion(q);
-      const ang = Math.acos(Math.max(-1, Math.min(1, v.dot(camDir))));
-      this.chunkMeshes[c].visible = ang - this.chunkRadii[c] < horizon + 0.15;
+    const camLocal = this.tmpCam.copy(cam.position);
+    this.body.worldToLocal(camLocal);
+    (this.uniforms.uCamLocal.value as THREE.Vector3).copy(camLocal);
+    const vp = this.tmpM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    const H = this.renderer.getDrawingBufferSize(this.tmpV2).y;
+    // split distance factor: a patch triangle edge spans about lodPx pixels
+    const k = Math.max(4.5, H / 2 / (Math.tan((cam.fov * Math.PI) / 360) * this.lodPx * this.renderer.getPixelRatio() * PATCH_N));
+    this.uniforms.uLodK.value = k;
+    const sm = this.sampler;
+    const margin = sm ? sm.maxRadius(this.maxElev) - 1 : 0.02;
+    const n = this.lod.select(camLocal, this.tmpM2.copy(this.body.matrixWorld), vp, { k, maxLevel: this.maxLevel, heightMargin: margin + 0.004 });
+    this.terrainGeo.instanceCount = n;
+    this.instA.clearUpdateRanges();
+    this.instB.clearUpdateRanges();
+    this.instA.addUpdateRange(0, n * 4);
+    this.instB.addUpdateRange(0, n * 4);
+    this.instA.needsUpdate = true;
+    this.instB.needsUpdate = true;
+    this.stats.patches = n;
+  }
+  private tmpV2 = new THREE.Vector2();
+
+  /** Ray (planet-fixed frame) through a canvas-relative pixel. */
+  private localRay(x: number, y: number): { o: THREE.Vector3; d: THREE.Vector3 } {
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(this.cam.ndc(x, y), this.cam.camera);
+    this.body.updateWorldMatrix(true, false);
+    const inv = this.tmpM.copy(this.body.matrixWorld).invert();
+    const o = ray.ray.origin.clone().applyMatrix4(inv);
+    const d = ray.ray.direction.clone().transformDirection(inv);
+    return { o, d };
+  }
+
+  /** Where a canvas-relative pixel's ray meets the displayed surface (planet-fixed), or null. */
+  private surfaceHit(x: number, y: number): THREE.Vector3 | null {
+    const sm = this.sampler;
+    const { o, d } = this.localRay(x, y);
+    if (!sm || !this.terrain.visible) {
+      const hit = new THREE.Ray(o, d).intersectSphere(new THREE.Sphere(new THREE.Vector3(), 1), new THREE.Vector3());
+      return hit;
     }
+    const t = sm.intersect(o.x, o.y, o.z, d.x, d.y, d.z, sm.maxRadius(this.maxElev) + 1e-6);
+    return t < 0 ? null : o.addScaledVector(d, t);
   }
 
   /** Radius of the displayed ground under a canvas-relative pixel (1 when the ray misses). */
-  groundRadiusAt(_x: number, _y: number): number {
-    return 1;
+  groundRadiusAt(x: number, y: number): number {
+    const p = this.surfaceHit(x, y);
+    return p ? p.length() : 1;
   }
 
   /** Cell under a canvas-relative CSS pixel, or null when the ray misses the planet. */
   pick(x: number, y: number): PickResult | null {
     if (!this.grid) return null;
-    const ray = new THREE.Raycaster();
-    ray.setFromCamera(this.cam.ndc(x, y), this.cam.camera);
-    const hit = ray.ray.intersectSphere(new THREE.Sphere(new THREE.Vector3(), 1), new THREE.Vector3());
-    if (!hit) return null;
-    const world = hit.clone().normalize();
-    const local = world.clone().applyQuaternion(this.body.getWorldQuaternion(new THREE.Quaternion()).invert());
-    const cell = locate(this.grid as Grid, local.x, local.y, local.z, this.lastPick);
+    const p = this.surfaceHit(x, y);
+    if (!p) return null;
+    const local = p.clone().normalize();
+    const world = this.toWorld(local);
+    const sm = this.sampler;
+    const cell = sm && this.terrain.visible && sm.texA
+      ? sm.pickCell(local.x, local.y, local.z, (this.uniforms.uOceansExist.value as number) > 0.5 && (this.uniforms.uOceans.value as number) > 0.5)
+      : locate(this.grid as Grid, local.x, local.y, local.z, this.lastPick);
     this.lastPick = cell;
     return { cell, local, world };
   }
@@ -578,11 +783,11 @@ export class Globe {
 
   /** "f:k" of the installed mesh, or '' before the first mesh arrives. */
   get meshKey(): string {
-    return this.meshInfo ? `${this.meshInfo.f}:${this.meshInfo.k}` : '';
+    return this.meshInfo ? `${this.meshInfo.f}` : '';
   }
 
   get isReady(): boolean {
-    return this.ready && this.pendingChunks.length === 0;
+    return this.ready && (this.uniforms.uFade.value as number) >= 1;
   }
 
   dispose(): void {

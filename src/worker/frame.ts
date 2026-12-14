@@ -60,7 +60,7 @@ export function buildFrame(w: World, perf: { tickMs: number; yearsPerSecond: num
     texB[o] = ge * ex + gn * nx;
     texB[o + 1] = ge * ey + gn * ny;
     texB[o + 2] = ge * ez + gn * nz;
-    const above = h - w.seaLevel;
+    const above = h - (w.oceansExist ? w.seaLevel : 0);
     texB[o + 3] = Math.min(1, Math.max(0, 0.15 + 0.6 * f.orogeny[c] + 0.4 * f.volcanism[c] + (above > 0 ? above / 6000 : 0)));
 
     texC[o] = f.biome[c];

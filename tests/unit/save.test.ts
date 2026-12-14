@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { InlineExecutor } from '../../src/sim/jobs.ts';
-import { deserializeWorld, serializeWorld } from '../../src/sim/serialize.ts';
+import { FORMAT_VERSION, deserializeWorld, serializeWorld } from '../../src/sim/serialize.ts';
 import { defaultSettings } from '../../src/sim/settings.ts';
 import { Simulation } from '../../src/sim/simulation.ts';
 
@@ -25,5 +25,11 @@ describe('save / load', () => {
   });
   it('rejects foreign data', () => {
     expect(() => deserializeWorld(new ArrayBuffer(16))).toThrow();
+  });
+  it('rejects saves from an older format with a clear message', async () => {
+    const a = await Simulation.create(defaultSettings('OLDSAVE1', 'T'), new InlineExecutor());
+    const bytes = serializeWorld(a.world);
+    new DataView(bytes).setUint32(4, FORMAT_VERSION - 1, true);
+    expect(() => deserializeWorld(bytes)).toThrow(/older version of Worldgen.*new world from the same seed code/);
   });
 });

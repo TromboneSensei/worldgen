@@ -240,6 +240,61 @@ const browser = await chromium.launch({ args: SOFTWARE_GL });
 let saved = null;
 
 try {
+  // ================================================================ startup: no stars through the planet
+  {
+    const { context, page, errors } = await newPage(browser, { viewport: { width: 1366, height: 768 }, deviceScaleFactor: 1 });
+    await context.addInitScript(() => {
+      window.__starProbe = true;
+      window.__probe = { frames: 0, leaks: 0, worst: 0, outside: 0, readyFrames: 0 };
+      const iv = setInterval(() => {
+        const g = window.worldgen?.globe;
+        if (!g || g.afterRender) return;
+        clearInterval(iv);
+        g.afterRender = (r) => {
+          const gl = r.getContext();
+          const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+          const px = new Uint8Array(w * h * 4);
+          gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          const cam = g.cam.camera;
+          const d = cam.position.length();
+          const c = g.planet.position.clone().project(cam);
+          const cx = (c.x * 0.5 + 0.5) * w, cy = (c.y * 0.5 + 0.5) * h;
+          const rad = (h / 2 / Math.tan((cam.fov * Math.PI) / 360)) * Math.tan(Math.asin(Math.min(1, 1 / d))) * 0.97;
+          let inside = 0, outside = 0;
+          for (let y = 0; y < h; y += 1) {
+            for (let x = 0; x < w; x += 1) {
+              const o = (y * w + x) * 4;
+              if (px[o] > 150 && px[o + 2] > 150 && px[o + 1] < 90) {
+                if ((x - cx) ** 2 + (y - cy) ** 2 < rad * rad) inside++;
+                else outside++;
+              }
+            }
+          }
+          const P = window.__probe;
+          P.frames++;
+          if (g.isReady) P.readyFrames++;
+          if (inside > 0) P.leaks++;
+          P.worst = Math.max(P.worst, inside);
+          P.outside = Math.max(P.outside, outside);
+        };
+      }, 2);
+    });
+    await page.goto(`${BASE}#${VIEW_CODE}`);
+    await waitReady(page);
+    await sleep(800);
+    const a = await page.evaluate(() => ({ ...window.__probe }));
+    check('startup: no star pixels inside the planet disc', a.frames > 5 && a.leaks === 0 && a.outside > 0, `${a.frames} frames (${a.readyFrames} after ready), ${a.leaks} with leaks (worst ${a.worst} px), probe sees ${a.outside} star px outside`);
+    await page.evaluate(() => Object.assign(window.__probe, { frames: 0, leaks: 0, worst: 0, readyFrames: 0 }));
+    await page.keyboard.press('n');
+    await page.waitForFunction(() => !window.worldgen.globe.isReady, null, { timeout: 20000 }).catch(() => {});
+    await waitReady(page);
+    await sleep(800);
+    const b = await page.evaluate(() => ({ ...window.__probe }));
+    check('world change: no star pixels inside the planet disc', b.frames > 5 && b.leaks === 0, `${b.frames} frames (${b.readyFrames} after ready), ${b.leaks} with leaks (worst ${b.worst} px)`);
+    check('star probe page: no errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+    await context.close();
+  }
+
   // ================================================================ desktop 1366×768
   {
     const { context, page, errors } = await newPage(browser, { viewport: { width: 1366, height: 768 }, deviceScaleFactor: 1 });

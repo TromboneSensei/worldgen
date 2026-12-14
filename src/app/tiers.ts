@@ -16,7 +16,8 @@ export interface TierConfig {
   id: TierId;
   label: string;
   worldSize: WorldSize;
-  renderK: number; // render refinement per sim triangle
+  lodPx: number; // terrain level of detail: target screen-space size of a terrain triangle edge, px
+  surfaceNormals: boolean; // terrain normals from the displayed relief (else from the sim gradient)
   maxDpr: number;
   helpers: number; // sim helper workers
   atmosphere: 'simple' | 'full';
@@ -26,12 +27,12 @@ export interface TierConfig {
 }
 
 export const TIERS: Record<TierId, TierConfig> = {
-  'phone-low': { id: 'phone-low', label: 'Phone · low', worldSize: 'XS', renderK: 3, maxDpr: 1.5, helpers: 1, atmosphere: 'simple', cloudShadows: false, targetFps: 30, detail: 0 },
-  'phone-mid': { id: 'phone-mid', label: 'Phone · mid', worldSize: 'S', renderK: 3, maxDpr: 2, helpers: 2, atmosphere: 'full', cloudShadows: false, targetFps: 30, detail: 0.5 },
-  'phone-high': { id: 'phone-high', label: 'Phone · high', worldSize: 'M', renderK: 3, maxDpr: 2, helpers: 2, atmosphere: 'full', cloudShadows: false, targetFps: 30, detail: 0.5 },
-  'desktop-low': { id: 'desktop-low', label: 'Desktop · low', worldSize: 'M', renderK: 3, maxDpr: 1.25, helpers: 2, atmosphere: 'full', cloudShadows: false, targetFps: 60, detail: 0.5 },
-  'desktop-mid': { id: 'desktop-mid', label: 'Desktop · mid', worldSize: 'L', renderK: 3, maxDpr: 1.5, helpers: 3, atmosphere: 'full', cloudShadows: true, targetFps: 60, detail: 1 },
-  'desktop-high': { id: 'desktop-high', label: 'Desktop · high', worldSize: 'XL', renderK: 3, maxDpr: 2, helpers: 6, atmosphere: 'full', cloudShadows: true, targetFps: 60, detail: 1 },
+  'phone-low': { id: 'phone-low', label: 'Phone · low', worldSize: 'XS', lodPx: 7, surfaceNormals: false, maxDpr: 1.5, helpers: 1, atmosphere: 'simple', cloudShadows: false, targetFps: 30, detail: 0 },
+  'phone-mid': { id: 'phone-mid', label: 'Phone · mid', worldSize: 'S', lodPx: 6, surfaceNormals: true, maxDpr: 2, helpers: 2, atmosphere: 'full', cloudShadows: false, targetFps: 30, detail: 0.5 },
+  'phone-high': { id: 'phone-high', label: 'Phone · high', worldSize: 'M', lodPx: 5, surfaceNormals: true, maxDpr: 2, helpers: 2, atmosphere: 'full', cloudShadows: false, targetFps: 30, detail: 0.5 },
+  'desktop-low': { id: 'desktop-low', label: 'Desktop · low', worldSize: 'M', lodPx: 5, surfaceNormals: true, maxDpr: 1.25, helpers: 2, atmosphere: 'full', cloudShadows: false, targetFps: 60, detail: 0.5 },
+  'desktop-mid': { id: 'desktop-mid', label: 'Desktop · mid', worldSize: 'L', lodPx: 4, surfaceNormals: true, maxDpr: 1.5, helpers: 3, atmosphere: 'full', cloudShadows: true, targetFps: 60, detail: 1 },
+  'desktop-high': { id: 'desktop-high', label: 'Desktop · high', worldSize: 'XL', lodPx: 3, surfaceNormals: true, maxDpr: 2, helpers: 6, atmosphere: 'full', cloudShadows: true, targetFps: 60, detail: 1 },
 };
 
 export const TIER_ORDER: TierId[] = ['phone-low', 'phone-mid', 'phone-high', 'desktop-low', 'desktop-mid', 'desktop-high'];

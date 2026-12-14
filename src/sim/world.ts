@@ -198,36 +198,82 @@ export function createWorld(settings: WorldSettings): World {
     tect.born[p] = 0;
   }
 
-  // --- cratons (initial continental nuclei) ---
+  // --- cratons (initial continental nuclei, DESIGN.md §3.1 step 1) ---
   // Continental crust includes submerged shelves: Earth has 29% land but 41% continental crust.
   const contTarget = clamp((1 - params.oceanFraction) * 1.4, 0, 0.95) * 4 * Math.PI;
   // Early (Archean-style) nuclei hold about half of the final continental area.
   const cratonTotal = 0.5 * contTarget;
   const isCont = new Uint8Array(N);
+  // margin depth of each continental cell: 0 at the craton's edge, 1 deep inside
+  const inland = new Float32Array(N);
   if (cratonTotal > 0) {
+    // Each craton is an elongated ellipse in a domain-warped metric, roughened by fractal
+    // noise and filled to its share of the area from the highest potential down: shapes are
+    // irregular, with peninsulas and bays, and the total area is exact.
     const C = Math.round(3 + 3 * rng.float());
-    const each = cratonTotal / C;
+    const warpKey = streamKey(seed, 'craton.warp');
+    const roughKey = streamKey(seed, 'craton.rough');
+    const wp = new Float64Array(N * 3);
+    const rough = new Float32Array(N);
+    for (let c = 0; c < N; c++) {
+      const x = grid.pos[c * 3], y = grid.pos[c * 3 + 1], z = grid.pos[c * 3 + 2];
+      const wx = x + 0.22 * fbm3(x * 2.2 + 5.1, y * 2.2 + 1.7, z * 2.2 + 9.3, warpKey, 4);
+      const wy = y + 0.22 * fbm3(x * 2.2 + 3.3, y * 2.2 + 8.2, z * 2.2 + 2.6, warpKey + 1, 4);
+      const wz = z + 0.22 * fbm3(x * 2.2 + 7.7, y * 2.2 + 4.4, z * 2.2 + 6.1, warpKey + 2, 4);
+      const il = 1 / dsqrt(wx * wx + wy * wy + wz * wz);
+      wp[c * 3] = wx * il;
+      wp[c * 3 + 1] = wy * il;
+      wp[c * 3 + 2] = wz * il;
+      rough[c] = fbm3(x * 7 + 2.5, y * 7 + 6.5, z * 7 + 4.5, roughKey, 5);
+    }
+    const weights: number[] = [];
+    for (let i = 0; i < C; i++) weights.push(0.6 + 0.8 * rng.float());
+    const wsum = weights.reduce((a, b) => a + b, 0);
+    const pot = new Float64Array(N);
+    const order = new Float64Array(N);
+    const ctr = [0, 0, 0];
+    const ax = [0, 0, 0];
     for (let i = 0; i < C; i++) {
-      const start = rng.int(N);
+      const each = (cratonTotal * weights[i]) / wsum;
+      rng.unitVector(ctr);
+      rng.unitVector(ax);
+      // long axis: a tangent direction at the centre
+      const d = ax[0] * ctr[0] + ax[1] * ctr[1] + ax[2] * ctr[2];
+      let tx = ax[0] - d * ctr[0], ty = ax[1] - d * ctr[1], tz = ax[2] - d * ctr[2];
+      const tl = 1 / dsqrt(tx * tx + ty * ty + tz * tz);
+      tx *= tl;
+      ty *= tl;
+      tz *= tl;
+      const bx = ctr[1] * tz - ctr[2] * ty, by = ctr[2] * tx - ctr[0] * tz, bz = ctr[0] * ty - ctr[1] * tx;
+      const aspect = 1.6 + 1.6 * rng.float();
+      const sa = 1 / dsqrt(aspect), sb = dsqrt(aspect);
+      const R = dsqrt(each / Math.PI);
+      for (let c = 0; c < N; c++) {
+        const px = wp[c * 3], py = wp[c * 3 + 1], pz = wp[c * 3 + 2];
+        const cosc = px * ctr[0] + py * ctr[1] + pz * ctr[2];
+        const along = px * tx + py * ty + pz * tz;
+        const across = px * bx + py * by + pz * bz;
+        // gnomonic-like tangent coordinates; the far hemisphere is never part of this craton
+        const u = cosc > 0.05 ? (along / cosc) * sa : 1e3;
+        const v = cosc > 0.05 ? (across / cosc) * sb : 1e3;
+        pot[c] = 1 - dsqrt(u * u + v * v) / R + 0.42 * rough[c];
+        order[c] = c;
+      }
+      // fill from the highest potential down until this craton has its area
+      const idx = Array.from(order).sort((a, b) => pot[b] - pot[a] || a - b);
       let acc = 0;
-      heap.clear();
-      heap.push(0, start);
-      const seen = new Uint8Array(N);
-      seen[start] = 1;
-      while (heap.size > 0 && acc < each) {
-        const c = heap.pop();
-        const cost = heap.topKey;
-        if (!isCont[c]) {
-          isCont[c] = 1;
-          acc += grid.area[c];
-        }
-        for (let q = grid.nbrStart[c]; q < grid.nbrStart[c + 1]; q++) {
-          const n = grid.nbr[q];
-          if (!seen[n]) {
-            seen[n] = 1;
-            heap.push(cost + 1 + 2 * noise[n], n);
-          }
-        }
+      const taken: number[] = [];
+      for (const c of idx) {
+        if (acc >= each) break;
+        if (isCont[c]) continue;
+        isCont[c] = 1;
+        acc += grid.area[c];
+        taken.push(c);
+      }
+      if (taken.length) {
+        const edge = pot[taken[taken.length - 1]];
+        const top = pot[taken[0]];
+        for (const c of taken) inland[c] = clamp((pot[c] - edge) / Math.max(1e-9, top - edge), 0, 1);
       }
     }
   }
@@ -240,7 +286,9 @@ export function createWorld(settings: WorldSettings): World {
     tect.pFrame[k] = c;
     if (isCont[c]) {
       tect.pType[k] = 1;
-      tect.pThick[k] = 33 + 6 * noise[c];
+      // thin at the margins (shelves and coastal plains), thicker inland
+      const m = inland[c] < 0.35 ? inland[c] / 0.35 : 1;
+      tect.pThick[k] = 30 + 4.5 * m + 4.5 * inland[c] * noise[c];
       tect.pAge[k] = 200;
     } else {
       tect.pType[k] = 0;

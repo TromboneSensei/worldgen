@@ -112,13 +112,11 @@ export type FromSim =
 export interface MeshRequest {
   type: 'mesh';
   f: number;
-  k: number;
 }
 
 export interface MeshResult {
   type: 'mesh';
   f: number;
-  k: number;
   N: number;
   T: number;
   // grid data the main thread needs (picking, textures)
@@ -131,12 +129,8 @@ export interface MeshResult {
   lon: Float32Array;
   texPos: Float32Array; // TEX_WIDTH-wide RGBA32F, cell positions
   texTri: Uint32Array; // TEX_WIDTH-wide RGBA32UI, triangle corner cells
-  // mesh
-  vertexCount: number;
-  codes: Uint32Array;
-  index: Uint32Array;
-  chunkStart: Int32Array;
-  chunkCenter: Float32Array;
-  chunkRadius: Float32Array;
+  // exact direction → cell lookup (lattice.ts): cell id per lattice point, TEX_WIDTH-wide R32UI
+  latTable: Uint32Array;
+  latCount: number;
   ms: number;
 }

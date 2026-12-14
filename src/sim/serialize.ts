@@ -11,7 +11,11 @@ import { SIZE_FREQ, planetParams, seedToWords, type WorldSettings } from './sett
 import { FIELD_TYPES, type Fields, type Tectonics, type TypedArray, type World } from './world.ts';
 import type { WorldEvent } from './events.ts';
 
-export const FORMAT_VERSION = 1;
+/**
+ * Save format version. Bumped whenever a saved world would no longer load or continue the same
+ * way. 2: session 2 continent model (cratons, collisions, graded erosion).
+ */
+export const FORMAT_VERSION = 2;
 
 type ArrType = 'f32' | 'f64' | 'i32' | 'i16' | 'u8';
 
@@ -128,7 +132,13 @@ export function deserializeWorld(buf: ArrayBuffer): World {
   if (u8[0] !== 0x57 || u8[1] !== 0x47 || u8[2] !== 0x45 || u8[3] !== 0x4e) throw new Error('Not a Worldgen save file.');
   const dv = new DataView(buf);
   const version = dv.getUint32(4, true);
-  if (version !== FORMAT_VERSION) throw new Error(`Unsupported save format version ${version}.`);
+  if (version !== FORMAT_VERSION) {
+    throw new Error(
+      version < FORMAT_VERSION
+        ? `This save was made by an older version of Worldgen (save format ${version}; this version reads format ${FORMAT_VERSION}). The planet model has changed since, so it can't be continued. Start a new world from the same seed code to see how it turns out now.`
+        : `This save was made by a newer version of Worldgen (save format ${version}; this version reads format ${FORMAT_VERSION}). Reload the page to update.`,
+    );
+  }
   const hl = dv.getUint32(8, true);
   const header = JSON.parse(new TextDecoder().decode(u8.subarray(12, 12 + hl))) as { meta: Meta; arrays: ArrayEntry[] };
   const dataStart = (12 + hl + 7) & ~7;

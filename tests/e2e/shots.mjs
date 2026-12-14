@@ -36,9 +36,9 @@ const ready = (page) =>
   page.waitForFunction(() => window.worldgen?.globe?.isReady && window.worldgenState?.worldInfo.value, null, { timeout: 120000, polling: 100 });
 
 /** Flies to the highest sunlit continental cell (kind 'peak') or a sunlit coastal land cell ('coast'). */
-async function flyTo(page, kind, alt, heading) {
+async function flyTo(page, kind, alt, heading, tilt = 0) {
   await page.evaluate(
-    ({ kind, alt, heading }) => {
+    ({ kind, alt, heading, tilt }) => {
       const g = window.worldgen.globe;
       const a = g.lastFrame.texA, cf = g.lastFrame.texC, sun = g.uniforms.uSunDir.value;
       const info = window.worldgenState.worldInfo.value;
@@ -63,11 +63,9 @@ async function flyTo(page, kind, alt, heading) {
       if (best < 0) best = 0;
       g.holdSpin(1e9);
       g.spinEnabled = false;
-      g.cam.flyTo(g.toWorld(g.cellDirection(best)), alt);
-      if (heading !== undefined) g.cam.setHeading?.(heading);
-      if (heading !== undefined && !g.cam.setHeading) g.cam.target.heading = heading;
+      g.cam.flyTo(g.toWorld(g.cellDirection(best)), alt, heading ?? 0, tilt);
     },
-    { kind, alt, heading },
+    { kind, alt, heading, tilt },
   );
   await sleep(5000);
 }
@@ -111,9 +109,9 @@ try {
     });
     await sleep(2500);
     await page.screenshot({ path: join(OUT, `${PREFIX}-${dev.name}-globe.png`) });
-    await flyTo(page, 'peak', 0.2, 0.6);
+    await flyTo(page, 'peak', 0.12, 0.6, 0.9);
     await page.screenshot({ path: join(OUT, `${PREFIX}-${dev.name}-closeup.png`) });
-    await flyTo(page, 'coast', 0.12, 0);
+    await flyTo(page, 'coast', 0.08, 0);
     await page.screenshot({ path: join(OUT, `${PREFIX}-${dev.name}-coast.png`) });
     console.log('done', dev.name);
     await ctx.close();

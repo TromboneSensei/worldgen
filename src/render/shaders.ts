@@ -1,5 +1,8 @@
 // GLSL ES 3.00 shaders for the globe (DESIGN.md §5). Used with THREE.ShaderMaterial
 // and glslVersion GLSL3, so Three supplies matrices, cameraPosition and precision.
+import { LATTICE_GLSL } from './lattice.ts';
+import { TERRAIN_GLSL } from './terrain.ts';
+import { EDGE0 } from './cdlod.ts';
 
 export const MODE = { natural: 0, elevation: 1, plates: 2, temperature: 3, precipitation: 4, biome: 5, crust: 6 } as const;
 export type ModeName = keyof typeof MODE;
@@ -63,28 +66,26 @@ vec3 srgbToLinear(vec3 c) { return pow(c, vec3(2.2)); }
 
 export const TERRAIN_VS = /* glsl */ `
 ${COMMON}
-in uint code;
+${LATTICE_GLSL}
+${TERRAIN_GLSL}
+// one CDLOD node per instance: corners in face (u, v), the face and the level (cdlod.ts)
+in vec2 lat;
+in vec4 instA;
+in vec4 instB;
 uniform usampler2D texTri;
-uniform sampler2D texPos;
-uniform sampler2D texA0;
-uniform sampler2D texA1;
-uniform sampler2D texB0;
-uniform sampler2D texB1;
 uniform sampler2D texC;
 uniform sampler2D texX;
-uniform float uBlend;
-uniform float uK;
-uniform float uExag;
-uniform float uRadiusM;
-uniform float uSea;
-uniform float uOceans; // 1 = show water surface
+uniform vec3 uCamLocal;
+uniform float uLodK;
+uniform float uPatchN;
+uniform int uFD; // 1 = normals from the displayed surface, 0 = from the simulation gradient
 uniform int uMode;
 
 out vec3 vDir;
 out vec3 vWorldPos;
 out float vH;
 out vec3 vClim;
-out vec3 vGrad;
+out vec3 vNrm;
 out float vRough;
 out vec2 vIce;
 out vec3 vCat;
@@ -107,28 +108,48 @@ vec3 biomeColor(int b) {
   return c;
 }
 
+int gFace;
+vec2 gC0, gC1, gC2;
+vec3 nodeDir(vec2 ij) {
+  vec2 uv = gC0 + (ij.x * (gC1 - gC0) + ij.y * (gC2 - gC0)) / uPatchN;
+  vec3 A = uIcoA[gFace], B = uIcoB[gFace], C = uIcoC[gFace];
+  return normalize(A + uv.x * (B - A) + uv.y * (C - A));
+}
+
 void main() {
-  uint tri = code >> 10u;
-  float li = float((code >> 5u) & 31u);
-  float lj = float(code & 31u);
-  uvec4 cs = texelFetch(texTri, cellUV(tri), 0);
-  vec3 w = vec3(uK - li - lj, li, lj) / uK;
+  gC0 = instA.xy;
+  gC1 = instA.zw;
+  gC2 = instB.xy;
+  gFace = int(instB.z + 0.5);
+  float edgeL = ${EDGE0} * exp2(-instB.w);
+  vec3 d0 = nodeDir(lat);
+  // geomorph: over the last quarter of the node's range, odd vertices slide onto an even
+  // neighbour (the one further along a fixed direction, so both sides of an edge agree)
+  float D = uLodK * edgeL;
+  float m = clamp((length(uCamLocal - d0) - 0.75 * D) / (0.25 * D), 0.0, 1.0);
+  vec2 ij = lat;
+  bool oi = mod(lat.x, 2.0) > 0.5, oj = mod(lat.y, 2.0) > 0.5;
+  if (oi || oj) {
+    vec2 e1 = oi && oj ? lat + vec2(1.0, -1.0) : (oi ? lat - vec2(1.0, 0.0) : lat - vec2(0.0, 1.0));
+    vec2 e2 = oi && oj ? lat + vec2(-1.0, 1.0) : (oi ? lat + vec2(1.0, 0.0) : lat + vec2(0.0, 1.0));
+    const vec3 g = vec3(0.5773, 0.6123, 0.5401);
+    vec2 e = dot(nodeDir(e1), g) >= dot(nodeDir(e2), g) ? e1 : e2;
+    ij = mix(lat, e, m);
+  }
+  vec3 dir = nodeDir(ij);
+
+  vec3 wd = warpDir(dir);
+  uvec3 cs; vec3 w;
+  locateCells(wd, cs, w);
   ivec2 u0 = cellUV(cs.x), u1 = cellUV(cs.y), u2 = cellUV(cs.z);
-  vec3 dir = normalize(w.x * texelFetch(texPos, u0, 0).xyz + w.y * texelFetch(texPos, u1, 0).xyz + w.z * texelFetch(texPos, u2, 0).xyz);
-  vec4 a0 = mix(texelFetch(texA0, u0, 0), texelFetch(texA1, u0, 0), uBlend);
-  vec4 a1 = mix(texelFetch(texA0, u1, 0), texelFetch(texA1, u1, 0), uBlend);
-  vec4 a2 = mix(texelFetch(texA0, u2, 0), texelFetch(texA1, u2, 0), uBlend);
-  vec4 b0 = mix(texelFetch(texB0, u0, 0), texelFetch(texB1, u0, 0), uBlend);
-  vec4 b1 = mix(texelFetch(texB0, u1, 0), texelFetch(texB1, u1, 0), uBlend);
-  vec4 b2 = mix(texelFetch(texB0, u2, 0), texelFetch(texB1, u2, 0), uBlend);
-  vec4 A = w.x * a0 + w.y * a1 + w.z * a2;
-  vec4 B = w.x * b0 + w.y * b1 + w.z * b2;
+  vec4 A = w.x * fieldA(cs.x) + w.y * fieldA(cs.y) + w.z * fieldA(cs.z);
+  vec4 B = w.x * fieldB(cs.x) + w.y * fieldB(cs.y) + w.z * fieldB(cs.z);
   vec4 c0 = texelFetch(texC, u0, 0), c1 = texelFetch(texC, u1, 0), c2 = texelFetch(texC, u2, 0);
   vIce = vec2(w.x * c0.g + w.y * c1.g + w.z * c2.g, 0.0);
   float flags0 = floor(c0.a * 255.0 + 0.5), flags1 = floor(c1.a * 255.0 + 0.5), flags2 = floor(c2.a * 255.0 + 0.5);
   vWet = w.x * step(2.0, mod(flags0, 4.0)) + w.y * step(2.0, mod(flags1, 4.0)) + w.z * step(2.0, mod(flags2, 4.0));
 
-  // categorical value of the nearest cell
+  // categorical value of the heaviest cell
   vec4 cn = w.x >= w.y && w.x >= w.z ? c0 : (w.y >= w.z ? c1 : c2);
   if (uMode == 2) {
     float plate = floor(cn.b * 255.0 + 0.5);
@@ -142,18 +163,60 @@ void main() {
     vCat = vec3(0.0);
   }
 
-  float h = A.x;
-  float hs = uOceans > 0.5 ? max(h, uSea) : h;
-  float r = 1.0 + uExag * (hs - uSea) / uRadiusM;
-  vec3 p = dir * r;
+  float h = relief(dir, A.x, B.w);
+  vec3 p = dir * shownR(h, uExag);
+  // shading exaggeration: relief stays readable even at true scale
+  float xs = max(uExag, 6.0);
+  if (uFD == 1) {
+    vec3 t1 = normalize(cross(dir, abs(dir.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
+    vec3 t2 = cross(dir, t1);
+    float eps = edgeL / uPatchN * (1.0 + m);
+    vec3 da = normalize(dir + t1 * eps), db = normalize(dir + t2 * eps);
+    vec3 p0 = dir * shownR(h, xs);
+    vec3 pa = da * shownR(terrainH(da), xs);
+    vec3 pb = db * shownR(terrainH(db), xs);
+    vNrm = normalize(cross(pa - p0, pb - p0));
+  } else {
+    vec3 grad = B.xyz - dir * dot(B.xyz, dir);
+    float water = uOceans > 0.5 && h < uSea ? 0.0 : 1.0;
+    vNrm = normalize(dir - grad * xs * water * uFade);
+  }
   vDir = dir;
   vH = h;
   vClim = A.yzw;
-  vGrad = B.xyz - dir * dot(B.xyz, dir);
   vRough = B.w;
   vec4 wp = modelMatrix * vec4(p, 1.0);
   vWorldPos = wp.xyz;
   gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+// The placeholder planet and the occluder behind the terrain: an opaque sphere just below the
+// lowest displayed surface, so stars never show through gaps, and the globe's stand-in until the
+// first world data arrives.
+export const OCCLUDER_VS = /* glsl */ `
+out vec3 vG;
+void main() {
+  vG = normalize(mat3(modelMatrix) * position);
+  gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0);
+}
+`;
+
+export const OCCLUDER_FS = /* glsl */ `
+in vec3 vG;
+out vec4 fragColor;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uAtmoColor;
+uniform vec3 uPlaceholder;
+void main() {
+  vec3 G = normalize(vG);
+  float geoDay = smoothstep(-0.12, 0.18, dot(G, uSunDir));
+  float wrap = clamp((dot(G, uSunDir) + 0.15) / 1.15, 0.0, 1.0);
+  vec3 lit = uPlaceholder * (uSunColor * wrap * geoDay + vec3(0.020, 0.028, 0.045) + uAtmoColor * 0.06 * geoDay);
+  vec3 x = lit * 1.35;
+  vec3 tm = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+  fragColor = vec4(pow(clamp(tm, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
 }
 `;
 
@@ -163,7 +226,7 @@ in vec3 vDir;
 in vec3 vWorldPos;
 in float vH;
 in vec3 vClim; // tempMean, precip, tempAmp
-in vec3 vGrad;
+in vec3 vNrm;
 in float vRough;
 in vec2 vIce;
 in vec3 vCat;
@@ -185,6 +248,8 @@ uniform vec3 uSunColor;
 uniform vec3 uSun2Dir;
 uniform vec3 uSun2Color;
 uniform vec3 uAtmoColor;
+uniform vec3 uPlaceholder;
+uniform float uFade;
 
 vec3 blackbody(float t) {
   // approximate colour of a black body at t kelvin (linear RGB, normalised)
@@ -254,9 +319,7 @@ void main() {
   bool water = uOceans > 0.5 && uOceansExist > 0.5 && vH < uSea;
   float depth = uSea - vH;
 
-  // ---- normal: interpolated sim gradient plus analytic detail noise ----
-  float xl = max(uExag, 12.0);
-  vec3 grad = vGrad * xl;
+  // ---- normal: the displayed surface's plus analytic detail noise ----
   vec4 nd = vec4(0.0);
   float freq = 60.0;
   float ampN = 1.0;
@@ -271,8 +334,10 @@ void main() {
   float hAbove = vH - uSea;
   float rough = vRough;
   // the sea surface is flat: water ignores the seafloor gradient
-  vec3 nrm = water ? dir : normalize(dir - grad - dgrad * (0.0009 + 0.006 * rough));
-  float slope = length(grad) * 0.5 + rough * 0.35 + (hAbove > 2500.0 ? 0.25 : 0.0);
+  vec3 sn = normalize(vNrm);
+  vec3 nrm = water ? dir : normalize(sn - dgrad * (0.0009 + 0.006 * rough) * uFade);
+  float cosS = max(dot(sn, dir), 0.05);
+  float slope = sqrt(max(0.0, 1.0 - cosS * cosS)) / cosS * 0.5 + rough * 0.35 + (hAbove > 2500.0 ? 0.25 : 0.0);
 
   vec3 N = normalize(mat3(modelMatrix) * nrm);
   vec3 G = normalize(mat3(modelMatrix) * dir);
@@ -355,6 +420,13 @@ void main() {
   float rayLen = length(cameraPosition - vWorldPos);
   float haze = mix(0.75 * (1.0 - exp(-rayLen / 1.4)), pow(rim, 3.0) * 0.75, smoothstep(0.25, 0.9, camAlt));
   lit = mix(lit, uAtmoColor * (0.25 + 0.75 * max(geoDay, geoDay2)), haze * (uMode == 0 ? 1.0 : 0.3));
+  // fade in from the placeholder planet
+  if (uFade < 1.0) {
+    float geoDayP = smoothstep(-0.12, 0.18, dot(G, uSunDir));
+    float wrapP = clamp((dot(G, uSunDir) + 0.15) / 1.15, 0.0, 1.0);
+    vec3 ph = uPlaceholder * (uSunColor * wrapP * geoDayP + vec3(0.020, 0.028, 0.045) + uAtmoColor * 0.06 * geoDayP);
+    lit = mix(ph, lit, uFade);
+  }
 
   // filmic tone map and sRGB encode
   vec3 x = lit * 1.35;
@@ -450,32 +522,25 @@ void main() {
 
 export const RIVER_VS = /* glsl */ `
 ${COMMON}
+${LATTICE_GLSL}
+${TERRAIN_GLSL}
 in uint fromCell;
 in uint toCell;
 in float along;
 in float flow;
-uniform sampler2D texPos;
-uniform sampler2D texA0;
-uniform sampler2D texA1;
-uniform float uBlend;
-uniform float uExag;
-uniform float uRadiusM;
-uniform float uSea;
-uniform float uOceans;
 out float vFlow;
 out vec3 vWorldPos;
 out vec3 vG;
 void main() {
   ivec2 ua = cellUV(fromCell), ub = cellUV(toCell);
-  vec3 dir = normalize(mix(texelFetch(texPos, ua, 0).xyz, texelFetch(texPos, ub, 0).xyz, along));
-  float ha = mix(texelFetch(texA0, ua, 0).x, texelFetch(texA1, ua, 0).x, uBlend);
-  float hb = mix(texelFetch(texA0, ub, 0).x, texelFetch(texA1, ub, 0).x, uBlend);
-  float h = mix(ha, hb, along);
-  float hs = uOceans > 0.5 ? max(h, uSea) : h;
-  float r = 1.0 + uExag * (hs - uSea) / uRadiusM + 0.0006;
-  vec4 wp = modelMatrix * vec4(dir * r, 1.0);
+  vec3 y = normalize(mix(texelFetch(texPos, ua, 0).xyz, texelFetch(texPos, ub, 0).xyz, along));
+  // the terrain shows the fields at warpDir(x): draw the river where warpDir(x) = y
+  vec3 x = y;
+  for (int i = 0; i < 3; i++) x = normalize(x + (y - warpDir(x)));
+  float r = shownR(terrainH(x), uExag) + 0.0006;
+  vec4 wp = modelMatrix * vec4(x * r, 1.0);
   vWorldPos = wp.xyz;
-  vG = normalize(mat3(modelMatrix) * dir);
+  vG = normalize(mat3(modelMatrix) * x);
   vFlow = flow;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }

@@ -20,8 +20,10 @@ describe('device tiers', () => {
   });
   it('tier numbers are concrete and ordered', () => {
     const order = ['phone-low', 'phone-mid', 'phone-high', 'desktop-low', 'desktop-mid', 'desktop-high'] as const;
-    const verts = order.map((t) => 10 * (TIERS[t].renderK * SIZE_FREQ[TIERS[t].worldSize]) ** 2);
-    expect(verts).toEqual([92160, 207360, 368640, 368640, 829440, 1474560]);
+    const cells = order.map((t) => cellCount(SIZE_FREQ[TIERS[t].worldSize]));
+    for (let i = 1; i < cells.length; i++) expect(cells[i]).toBeGreaterThanOrEqual(cells[i - 1]);
+    const px = order.map((t) => TIERS[t].lodPx);
+    expect(px).toEqual([7, 6, 5, 5, 4, 3]);
     expect(cellCount(SIZE_FREQ[TIERS['desktop-low'].worldSize])).toBe(40962);
   });
   it('helpers never exceed the cores and overrides win', () => {

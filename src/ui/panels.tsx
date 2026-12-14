@@ -245,8 +245,10 @@ function LayersPanel() {
 function InspectorPanel() {
   const c = S.cellInfo.value;
   if (!c) return <div class="hint">Click or tap the globe to inspect a place.</div>;
-  const above = c.elev - c.seaLevel;
-  const water = above < 0;
+  // before oceans exist the sea level is a sentinel far below: heights are relative to the datum
+  const noSea = c.seaLevel < -1e8;
+  const above = c.elev - (noSea ? 0 : c.seaLevel);
+  const water = !noSea && above < 0;
   return (
     <div>
       <div class="row" style={{ justifyContent: 'space-between', marginBottom: '6px' }}>
@@ -311,7 +313,6 @@ function DetailPanel() {
   const o = S.overrides.value;
   const info = S.worldInfo.value;
   if (!p || !t) return <div class="hint">Measuring this device…</div>;
-  const verts = info ? 10 * (info.f * t.renderK) ** 2 : 0;
   const frameBudget = 1000 / t.targetFps;
   return (
     <div>
@@ -338,8 +339,8 @@ function DetailPanel() {
         <dt>Tier</dt><dd>{TIERS[t.id].label}{o.tier ? ' (override)' : ''}</dd>
         <dt>Auto tier</dt><dd>{TIERS[t.auto as TierId].label}</dd>
         <dt>World size</dt><dd>{SIZE_LABEL[t.worldSize]}</dd>
-        <dt>Render refinement</dt><dd>k = {t.renderK} {info ? `(${(verts / 1e3).toFixed(0)} k vertices)` : ''}</dd>
-        <dt>Max pixel ratio</dt><dd>{t.maxDpr}</dd>
+        <dt>Terrain detail</dt><dd>{t.lodPx} px triangles{g ? ` · ${g.patches} patches` : ''}{t.surfaceNormals ? '' : ' · simple normals'}</dd>
+        <dt>Pixel ratio</dt><dd>{g ? `${g.pixelRatio.toFixed(2)} (max ${t.maxDpr}, dynamic)` : t.maxDpr}</dd>
         <dt>Target</dt><dd>{t.targetFps} fps</dd>
       </dl>
       <div class="section-title">Overrides</div>

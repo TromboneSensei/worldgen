@@ -600,7 +600,7 @@ function Tooltip() {
   const fr = g.lastFrame;
   const o = h.cell * 4;
   const elev = fr.texA[o];
-  const above = elev - fr.stats.seaLevel;
+  const above = elev - (fr.stats.oceansExist ? fr.stats.seaLevel : 0);
   const water = fr.stats.oceansExist && above < 0;
   const biome = BIOME_NAMES[fr.texC[o]] ?? '';
   const x = Math.min(h.x + 16, window.innerWidth - 220);
