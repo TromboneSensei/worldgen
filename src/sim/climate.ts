@@ -1,6 +1,6 @@
 // Climate (DESIGN.md §3.2) and biomes (§3.4). Pure functions of their inputs.
 
-import { DEG, PI, clamp, dacos, dcos, dexp, dlog, dsin, dsqrt, dtanh, smoothstep } from './dmath.ts';
+import { DEG, PI, clamp, dacos, datan2, dcos, dexp, dlog, dsin, dsqrt, dtanh, smoothstep } from './dmath.ts';
 import type { Grid } from './grid.ts';
 
 export interface ClimateParams {
@@ -50,6 +50,12 @@ export interface ClimateOutput {
 
 /** Outer precipitation passes; each carries recycled moisture one transport range further inland. */
 export const RECYCLE_PASSES = 5;
+/** Rain-out fractions per cell: everywhere, extra in rising air (× ascent factor), and up a mountain front (× slope/12 m per km). */
+export const RAIN_BASE = 0.03;
+export const RAIN_ASCENT = 0.12;
+export const RAIN_OROGRAPHIC = 0.2;
+/** Gauss–Seidel sweeps of the moisture transport (converged to < 1 % of land rain by 10 at size S). */
+export const TRANSPORT_SWEEPS = 10;
 /** Evaporation from bare ground relative to the Budyko curve, before land plants exist (tune). */
 export const BARE_SOIL_ET = 0.35;
 
@@ -305,28 +311,49 @@ export function computeClimate(g: Grid, inp: ClimateInput): ClimateOutput {
     }
     for (let q = NS[c]; q < NS[c + 1]; q++) wts[q] /= sum;
     const slope = uplift / spacingKm; // m per km along the wind
-    rain[c] = clamp(0.04 + 0.12 * ascend[c] + 0.55 * clamp(slope / 12, 0, 1), 0.02, 0.92);
+    // rain-out per cell (§3.2): a column carries ~25 mm for 8-9 days and thousands of km, so plain
+    // rain-out is a few % per cell (3 %, 15 % in rising air); air forced up a mountain front loses
+    // more (up to 20 % extra; 55 % before session 2 stripped every interior behind a range)
+    rain[c] = clamp(RAIN_BASE + RAIN_ASCENT * ascend[c] + RAIN_OROGRAPHIC * clamp(slope / 12, 0, 1), 0.005, 0.92);
     const T = tempMean[c];
-    E[c] = isOcean[c] ? clamp((T + 2) / 28, 0.05, 1.4) : 0;
+    // ocean evaporation: cold seas still evaporate a third as much as warm ones (Earth ~0.3-0.4)
+    E[c] = isOcean[c] ? clamp((T + 8) / 28, 0.15, 1.4) : 0;
   }
-  // Steady-state column moisture q for sources src: q = src + Σ upwind q·(1 − rain)·w (Jacobi).
-  const iters = clamp(Math.round(0.35 * g.f), 10, 40);
+  // Steady-state column moisture q for sources src: q = src + Σ upwind q·(1 − rain)·w, solved by
+  // Gauss–Seidel sweeps with cells in downwind order (by longitude, eastward where the wind blows
+  // east), each pulling from its neighbours' latest values, so one sweep carries moisture across a
+  // whole continent. (Jacobi needed ~1/rain ≈ 100+ iterations to converge at these rain-out rates.)
+  const ord = new Int32Array(N);
+  const key = new Float64Array(N);
+  const keep = new Float64Array(N);
+  for (let c = 0; c < N; c++) {
+    const lon = datan2(g.pos[c * 3 + 1], g.pos[c * 3]);
+    key[c] = windE[c] >= 0 ? lon : -lon;
+    ord[c] = c;
+    keep[c] = 1 - rain[c];
+  }
+  ord.sort((x, y) => key[x] - key[y] || x - y);
+  const wIn = new Float64Array(NB.length); // wIn[t]: share of NB[t]'s outflow that goes to c
+  for (let c = 0; c < N; c++) {
+    for (let t = NS[c]; t < NS[c + 1]; t++) {
+      const n = NB[t];
+      for (let s2 = NS[n]; s2 < NS[n + 1]; s2++) if (NB[s2] === c) wIn[t] = wts[s2];
+    }
+  }
   const qa = new Float64Array(N);
-  const qb = new Float64Array(N);
   const transport = (src: Float64Array): Float64Array<ArrayBuffer> => {
-    let q = qa;
-    let q2 = qb;
+    const q = qa;
     q.set(src);
-    for (let it = 0; it < iters; it++) {
-      q2.set(src);
-      for (let c = 0; c < N; c++) {
-        const out = q[c] * (1 - rain[c]);
-        if (out <= 0) continue;
-        for (let s = NS[c]; s < NS[c + 1]; s++) q2[NB[s]] += out * wts[s];
+    for (let sw = 0; sw < TRANSPORT_SWEEPS; sw++) {
+      for (let i = 0; i < N; i++) {
+        const c = ord[i];
+        let v = src[c];
+        for (let t = NS[c]; t < NS[c + 1]; t++) {
+          const n = NB[t];
+          v += q[n] * keep[n] * wIn[t];
+        }
+        q[c] = v;
       }
-      const t = q;
-      q = q2;
-      q2 = t;
     }
     return q;
   };

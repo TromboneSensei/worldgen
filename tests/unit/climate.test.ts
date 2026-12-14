@@ -38,6 +38,27 @@ describe('energy balance model', () => {
   });
 });
 
+describe('climate on a flat continent', () => {
+  it('westerlies carry rain far inland: 1,500-2,300 km from the west coast gets ≥ 0.45 of the coast (§3.1a)', () => {
+    const elev = new Float32Array(g.N).fill(-3500);
+    for (let c = 0; c < g.N; c++) {
+      const lon = g.lon[c] * D;
+      if (lon > -60 && lon < 60) elev[c] = 200;
+    }
+    const out = computeClimate(g, { elev, seaLevel: 0, oceansExist: true, surfaceTempK: 288, orogeny: new Float32Array(g.N), vegetated: true, params: EARTH });
+    const band = (lonLo: number, lonHi: number) => {
+      let s = 0, n = 0;
+      for (let c = 0; c < g.N; c++) {
+        const lat = g.lat[c] * D, lon = g.lon[c] * D;
+        if (lat >= 38 && lat <= 55 && lon >= lonLo && lon < lonHi) { s += out.precip[c]; n++; }
+      }
+      return s / n;
+    };
+    // at 46° one degree of longitude is ~77 km: -40..-30 is 1,550-2,300 km from the coast at -60
+    expect(band(-40, -30)).toBeGreaterThan(0.45 * band(-60, -52));
+  });
+});
+
 describe('climate on a ridge continent', () => {
   const elev = ridgeWorld();
   const out = computeClimate(g, { elev, seaLevel: 0, oceansExist: true, surfaceTempK: 288, orogeny: new Float32Array(g.N), vegetated: true, params: EARTH });
