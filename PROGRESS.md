@@ -28,7 +28,7 @@ Read this first every session. Then check that the session's model and effort ma
 | The small test planet runs the minimal plates, rivers and climate loop | ✅ T size (162 cells) | `tests/unit/testplanet.test.ts` |
 | Decision interface as typed code with a working stub agent | ✅ `src/sim/decisions/` (broker, UtilityAgent, ReplayAgent, player hand-over) | `tests/unit/decisions.test.ts` |
 | Tech data model with a starter set | ✅ 93 techs across branches, validated graph | `tests/unit/tech.test.ts` |
-| Live on Pages, screenshots saved and linked, full suite passes, kill criteria clean, works on desktop and Android | Screenshots ✅, suite ✅ (see Tests), kill criteria ✅ except the two device-speed criteria, which are unmeasured (⚠ above). Pages: see Deploy. | |
+| Live on Pages, screenshots saved and linked, full suite passes, kill criteria clean, works on desktop and Android | Pages ✅ (deploy succeeded), screenshots ✅, unit + long + e2e suites ✅, kill criteria ✅ except the two device-speed criteria, which are unmeasured (⚠ above). | |
 
 **To close M1, please:** open the live site on the Chromebook and on the Pixel 9a, press `D` (or More → Detail) and read the fps, frame time and chosen tier, and report them. If the Chromebook is under 60 fps or the phone under 30 fps at the auto tier, session 2 starts by fixing that (see Next, item 1).
 
@@ -85,7 +85,9 @@ Full results: [e2e-report.json](docs/screenshots/m1/e2e-report.json)
 
 ## Deploy
 
-GitHub Actions (`.github/workflows/deploy.yml`) deploys `main` to <https://trombonesensei.github.io/worldgen/>. The Pages source must be set to **GitHub Actions** (Settings → Pages → Build and deployment → Source). The sandbox cannot reach github.io, so the live page was checked only through the workflow result.
+GitHub Actions (`.github/workflows/deploy.yml`) deploys `main` to <https://trombonesensei.github.io/worldgen/>. Session 1's deploy (run 49250555043): typecheck, unit tests and build passed on GitHub's runner, and the `github-pages` deployment reported success at that URL. The sandbox cannot reach github.io, so the live page itself was checked only through the workflow result.
+
+Branches: work happens on `claude/charming-allen-xi6i2k` and is pushed to `main` at the end of a session. The first push to the empty repository made `claude/charming-allen-xi6i2k` the default branch; the sandbox cannot change repository settings, so set the default back to `main` in Settings → General if you want it.
 
 ## Next
 
