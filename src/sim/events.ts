@@ -81,6 +81,6 @@ export interface WorldEvent {
 
 export const MAJOR_EVENTS: ReadonlySet<EventType> = new Set<EventType>([
   'world_created', 'crust_solidified', 'oceans_formed', 'first_land_emerges', 'supercontinent_formed',
-  'supercontinent_broke', 'glaciation_began', 'glaciation_ended', 'impact', 'mass_extinction', 'first_life', 'first_land_life', 'first_people',
+  'supercontinent_broke', 'glaciation_began', 'glaciation_ended', 'impact', 'supervolcano', 'mass_extinction', 'first_life', 'first_land_life', 'first_people',
   'first_farming', 'first_city', 'polity_collapsed', 'world_death',
 ]);

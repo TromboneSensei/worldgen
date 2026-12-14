@@ -46,7 +46,7 @@ describe('determinism', () => {
   });
   // Golden values: a change here means the simulation changed. Update them only on purpose (and
   // bump FORMAT_VERSION in serialize.ts when saved worlds would no longer continue the same way).
-  const GOLDEN: string[] = ['10000:be3f80f7c2b3ccac', '50000000:f3b1a925a3c00336', '150000000:0e40e684aef5e9ea', '300000000:2f6168b00950f910'];
+  const GOLDEN: string[] = ['10000:be3f80f7c2b3ccac', '50000000:dcece32bb35ae35c', '150000000:cf90d80f39c03b3a', '300000000:773945032ab14493'];
   it('golden fingerprints of the test planet', async () => {
     const a = await run('T', 'DETERM01', 0, quick);
     expect(a).toEqual(GOLDEN);

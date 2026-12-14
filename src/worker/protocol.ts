@@ -49,6 +49,9 @@ export interface FrameStats {
   landIce: number;
   /** Inside a glaciation (ice age). */
   glaciated: boolean;
+  /** Disasters below the logging size in the last tick, and the tick's length (years). */
+  tally: { quakes: number; eruptions: number; impacts: number; droughts: number };
+  tickYears: number;
   fingerprint: string;
   tickMs: number; // mean wall time per tick over the last second (driver measurement)
   yearsPerSecond: number; // achieved rate

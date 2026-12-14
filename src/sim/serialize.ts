@@ -50,6 +50,9 @@ interface Meta {
   /** Absent in format-2 saves made before the carbon cycle (loaded as 280 ppm, no glaciation). */
   co2?: number;
   glaciated?: boolean;
+  forcings?: { c: number; t0: number; tau: number }[];
+  dead?: boolean;
+  deathSince?: number;
   climatePending: boolean;
   reached: Record<string, number>;
   rngTect: number[];
@@ -92,6 +95,9 @@ export function serializeWorld(w: World): ArrayBuffer {
     landFraction: w.landFraction,
     co2: w.co2,
     glaciated: w.glaciated,
+    forcings: w.forcings,
+    dead: w.dead,
+    deathSince: w.deathSince,
     climatePending: w.climatePending,
     reached: w.reached,
     rngTect: w.rngTect.getState(),
@@ -191,6 +197,10 @@ export function deserializeWorld(buf: ArrayBuffer): World {
     landFraction: m.landFraction,
     co2: m.co2 ?? 280,
     glaciated: m.glaciated ?? false,
+    forcings: m.forcings ?? [],
+    dead: m.dead ?? false,
+    deathSince: m.deathSince ?? -1,
+    tally: { quakes: 0, eruptions: 0, impacts: 0, droughts: 0 },
     climatePending: m.climatePending,
     reached: m.reached,
     f: fields as Fields,

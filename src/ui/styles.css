@@ -282,3 +282,10 @@ kbd {
 .compass:hover { background: var(--panel-solid); }
 .compass.tilted { border-color: var(--accent); }
 .shell.compact .compass { bottom: 10px; right: 10px; }
+
+/* an event-log row that flies to its place */
+.linkish {
+  background: none; border: 0; padding: 0; margin: 0; color: inherit; font: inherit; text-align: left;
+  cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 28px;
+}
+.linkish:hover, .linkish:focus-visible { color: var(--accent); text-decoration: underline; }

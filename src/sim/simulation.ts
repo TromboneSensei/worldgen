@@ -2,6 +2,7 @@
 // This module never reads a clock: the driver decides when to call it.
 
 import { orbitalForcing, stepCarbon } from './carbon.ts';
+import { checkWorldDeath, disasterTick, forcingAt } from './disasters.ts';
 import { dexp } from './dmath.ts';
 import { fingerprint } from './fingerprint.ts';
 import type { ClimateHydroInput, ClimateHydroOutput, JobExecutor } from './jobs.ts';
@@ -71,6 +72,7 @@ export class Simulation {
     }
 
     tectonicStep(w, dtMyr, w.oceansExist);
+    w.tally = disasterTick(w, dt);
 
     const oceansWere = w.oceansExist;
     if (!w.oceansExist && w.surfaceTempK < 400) {
@@ -97,6 +99,7 @@ export class Simulation {
     if (!geo || w.geoTicks % CLIMATE_EVERY === 0 || w.oceansExist !== oceansWere) {
       stepCarbon(w);
       glaciationEvents(w);
+      checkWorldDeath(w);
       this.pending = this.exec.submit(climateInput(w));
       w.climatePending = true;
     }
@@ -194,7 +197,7 @@ export function climateInput(w: World): ClimateHydroInput {
       oceanFraction: w.params.oceanFraction,
       co2: w.co2,
       forcing: orbitalForcing(w.t, w.params.moons, climateStepYears(w)),
-      aerosolC: 0,
+      aerosolC: forcingAt(w.forcings, w.t),
     },
   };
 }

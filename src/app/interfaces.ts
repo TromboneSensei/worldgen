@@ -28,6 +28,8 @@ const TEMPLATES: Partial<Record<EventType, (e: WorldEvent, c: NarrationContext) 
   oceans_formed: (_e, c) => `Steam condenses into rain that falls for ages; the first oceans of ${c.worldName} fill the basins.`,
   first_land_emerges: () => 'Thickened crust rises above the waves: the first land.',
   glaciation_began: (e) => `An ice age begins: with CO₂ down to ${e.data.co2} ppm, ice sheets spread over ${Math.round(Number(e.data.iceShare) * 100)} % of the land and draw the sea down.`,
+  impact: (e) => `A ${e.data.diameterKm} km body strikes${Number(e.data.ocean) ? ' the sea, raising a great wave,' : ''} and leaves a ${e.data.craterKm} km crater; dust darkens the sky for years.`,
+  supervolcano: (e) => (Number(e.data.floodBasalt) ? `A flood basalt wells up: lava floods a region the size of a country, and its CO₂ warms the world.` : `A supereruption (VEI ${e.data.vei}) blows out a caldera; ash cools the whole world for a decade.`),
   glaciation_ended: (e) => `The ice age ends: CO₂ back up to ${e.data.co2} ppm, the sheets melt and the sea returns.`,
 };
 

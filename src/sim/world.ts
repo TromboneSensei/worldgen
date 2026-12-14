@@ -1,5 +1,6 @@
 // World state (DESIGN.md §2). Structure-of-arrays per-cell fields plus tectonic state.
 
+import type { DisasterTally, Forcing } from './disasters.ts';
 import { getGrid, type Grid } from './grid.ts';
 import { MinHeap } from './heap.ts';
 import { DEG, clamp, dsqrt } from './dmath.ts';
@@ -92,6 +93,14 @@ export interface World {
   landFraction: number;
   /** Atmospheric CO₂ (ppm), from the carbon cycle (carbon.ts). */
   co2: number;
+  /** Active short-lived climate forcings from eruptions and impacts (disasters.ts). */
+  forcings: Forcing[];
+  /** The world-death rule fired (§3.5): geology keeps running, life never returns. */
+  dead: boolean;
+  /** Year the mean temperature left the survivable range, or −1. */
+  deathSince: number;
+  /** Events below the notable size in the last tick (tier C counts; not saved). */
+  tally: DisasterTally;
   /** Inside a glaciation (land ice above 3 % of land; ends below 1 %), for the event log. */
   glaciated: boolean;
   climatePending: boolean;
@@ -346,6 +355,10 @@ export function createWorld(settings: WorldSettings): World {
     landFraction: 1,
     co2: 280,
     glaciated: false,
+    forcings: [],
+    dead: false,
+    deathSince: -1,
+    tally: { quakes: 0, eruptions: 0, impacts: 0, droughts: 0 },
     climatePending: false,
     reached: {},
     f,

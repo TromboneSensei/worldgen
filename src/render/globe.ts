@@ -127,6 +127,8 @@ export class Globe {
   /** Called when the view's heading or tilt changes noticeably (for the compass). */
   onView: ((heading: number, tilt: number) => void) | null = null;
   private viewSent = { h: NaN, t: NaN };
+  private markers: { mesh: THREE.Mesh; born: number; life: number; size: number; dir: THREE.Vector3 }[] = [];
+  private markerGeo = new THREE.RingGeometry(0.75, 1, 48);
   private stats: GlobeStats = { frameMs: 16.7, renderMs: 0, worstFrameMs: 0, drawCalls: 0, triangles: 0, fps: 60, patches: 0, pixelRatio: 1 };
   private worstWindow: number[] = [];
   private statsAt = 0;
@@ -632,6 +634,10 @@ export class Globe {
       if (b >= 1) this.blendMs = 0;
       this.dirty = true;
     }
+    if (this.markers.length > 0) {
+      this.animateMarkers(t);
+      this.dirty = true;
+    }
     this.onBeforeRender?.(dt);
     const moving = this.cam.isMoving();
     this.cam.update(dt);
@@ -762,6 +768,55 @@ export class Globe {
       : locate(this.grid as Grid, local.x, local.y, local.z, this.lastPick);
     this.lastPick = cell;
     return { cell, local, world };
+  }
+
+  /**
+   * Marks a disaster at a cell: a ring on the ground that grows and fades over `lifeMs`. `size`
+   * is its final radius in planet radii. At most 24 are shown; the oldest goes first.
+   */
+  addMarker(cell: number, color: number, size: number, lifeMs = 6000): void {
+    const d = this.cellDirection(cell);
+    if (!d) return;
+    d.normalize();
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(this.markerGeo, mat);
+    mesh.renderOrder = 3;
+    mesh.frustumCulled = false;
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), d);
+    this.body.add(mesh);
+    this.markers.push({ mesh, born: performance.now(), life: this.reducedMotion ? lifeMs / 2 : lifeMs, size, dir: d });
+    while (this.markers.length > 24) this.dropMarker(0);
+    this.kick();
+  }
+
+  /** Disaster markers on screen (tests and the inspector). */
+  get markerCount(): number {
+    return this.markers.length;
+  }
+
+  private dropMarker(i: number): void {
+    const m = this.markers[i];
+    this.body.remove(m.mesh);
+    (m.mesh.material as THREE.Material).dispose();
+    this.markers.splice(i, 1);
+  }
+
+  private animateMarkers(t: number): void {
+    for (let i = this.markers.length - 1; i >= 0; i--) {
+      const m = this.markers[i];
+      const u = (t - m.born) / m.life;
+      if (u >= 1) {
+        this.dropMarker(i);
+        continue;
+      }
+      // grows quickly, then holds and fades; reduced motion: no growth, just a fade
+      const grow = this.reducedMotion ? 1 : 1 - (1 - Math.min(1, u * 3)) ** 3;
+      const s = m.size * (0.25 + 0.75 * grow);
+      const r = (this.sampler ? this.sampler.radius(m.dir.x, m.dir.y, m.dir.z) : 1) + 0.002;
+      m.mesh.position.copy(m.dir).multiplyScalar(r);
+      m.mesh.scale.setScalar(s);
+      (m.mesh.material as THREE.MeshBasicMaterial).opacity = 0.9 * Math.min(1, u * 8) * (1 - u) ** 1.5;
+    }
   }
 
   /** World-frame direction of a planet-fixed direction (for flying the camera to a cell). */

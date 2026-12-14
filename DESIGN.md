@@ -321,8 +321,8 @@ Measured (session 1, test seed, size M): land hypsometry at 1.2 Gyr 11 % below 2
 - Each climate step moves CO₂ by (D/W)^0.7 in ratio, clamped 60–20,000 ppm. The carbon cycle's own time scale (~0.5 Myr) is shorter than a step, so CO₂ tracks the balance.
 - The EBM's CO₂ forcing is 5.35·ln(C/280) W/m² (Myhre 1998), about 2.5 °C per doubling with the ice-albedo feedback. The first build's 20·log2 gave about 10 °C and had never mattered while CO₂ was fixed.
 - So mountain belts in the wet tropics, continents drifting over the poles, land plants and quiet rifting each draw CO₂ down until ice sheets grow, and busy rifting brings it back.
-- K = 0.018 is a calibration of an unknown scale: it puts the median CO₂ after land plants at 490–770 ppm across five seeds, near the Phanerozoic proxy median.
-- Measured over 600–2,000 Myr (TESTWRLD, ALPHA001, BRAVO002, CHARLIE3, DELTA004): one to three glaciations per world, lasting 25–340 Myr, glaciated 10–28 % of the time (Earth's Phanerozoic is about 30 %). Before land plants, CO₂ runs at 2,000–9,000 ppm.
+- K = 0.018 is a calibration of an unknown scale: it puts the median CO₂ after land plants near the Phanerozoic proxy median (measured below).
+- Measured over 600–2,000 Myr (TESTWRLD, ALPHA001, BRAVO002, CHARLIE3, DELTA004, with the disasters of §3.5 on): one to five glaciations per world, lasting 20–205 Myr, glaciated 3–38 % of the time (Earth's Phanerozoic is about 30 %), median CO₂ 490–790 ppm. Before land plants, CO₂ runs at 2,000–9,000 ppm.
 - A glaciation starts in the event log when ice covers 5 % of the land (an Antarctica-sized sheet on an Earth) and ends below 2.5 %. The 3 %/1 % first tried labelled 80–97 % of all time an ice age, because high mountains and polar land keep some ice even at 900 ppm.
 
 *Glacial cycles (from the Biologic era): orbital forcing.* `m(t) = a₁·sin(2πt/100 kyr) + a₂·sin(2πt/41 kyr) + a₃·sin(2πt/23 kyr)` with `a = (0.018, 0.012·(moons = 0 ? 3 : 1), 0.008)` multiplies insolation in the energy balance model, and the ice-albedo feedback turns it into glacial cycles.
@@ -458,7 +458,29 @@ Rates are per year, multiplied by the harshness factor `H = 10^(2·(h − 0.65))
 | Drought | from the yearly anomaly (3.2) | farm carrying capacity × (0.5 + 0.5·(1 + z/3)) |
 | Plague (S5) | per settlement pair on trade routes, ∝ connectivity | 10–50 % mortality, 5 yr spread |
 
-**World death:** if the mean surface temperature leaves [−60, +90] °C for 5,000 years, or every producer species is extinct, the world is dead. The event `world_death` is recorded and the scheduler keeps running geology only.
+**World death:** if the mean surface temperature leaves [−60, +90] °C for 5,000 years, or every producer species is extinct, the world is dead. The event `world_death` is recorded and the scheduler keeps running geology only. "Leaves": the rule starts once the mean has first been inside the range; a young world condenses its oceans above 90 °C.
+
+**As built (session 2, `disasters.ts`).**
+
+*Notable sizes.* A tick can be 2.5 Myr long, when the per-year rates give ~60,000 M6+ quakes and ~130,000 VEI 4+ eruptions a tick. So each kind is split at a notable size, where `NOTABLE_PER_TICK = 0.25` events are expected per tick, never below the kind's floor:
+- Events at or above it are drawn one by one: placed, given their effects, logged and marked on the globe.
+- Events below it are counted (tier C), and the World panel's "Planet now" shows the last tick's counts.
+- Measured at Geologic ticks: a logged impact is a ≥ 4 km body, about one per 10 Myr (Earth's crater record agrees). A logged eruption is a flood basalt, VEI ≳ 10.8, about one per 10 Myr; Earth's large igneous provinces come every 20–30 Myr. Quakes, small eruptions and droughts are only counted: a quake can never be rare in a 2.5 Myr tick, because Gutenberg–Richter is capped at M 9.6 by fault length.
+- At yearly ticks the same code logs M7+ quakes, VEI 4+ eruptions and droughts one by one.
+- Each tick draws from its own sub-stream `streamKey(seed, 'disaster', tick)`, consumed in a fixed order (impacts, eruptions, quakes, droughts). No generator state needs saving.
+
+*Rates.* Impacts and quakes scale with surface area. Eruptions scale with the world's volcanism, relative to an Earth's (`outgassing / 0.015`). Quakes scale with the share of the surface on plate boundaries and mountain belts, relative to 12 %. Everything is multiplied by H.
+
+*Effects.*
+- Craters and calderas lower the crust's thickness in a bowl, by the isostasy (150 m per km of continental crust, 120 m per km of thickened ocean crust), so they last until erosion and sediment fill them:
+  - an impact: 12·D km across and min(3 km, 1 km + 100 m·D) deep, half depth at sea, ocean craters only from 10 km bodies;
+  - a supereruption caldera: 15·(VEI − 7) km in radius and 800 m deep.
+- Short forcings (°C, each decaying with its τ) go into the energy balance model as `aerosolC`: impacts −0.6·D (cap −25) with τ = 8 yr; supereruptions −4 °C over ~15 yr; eruptions −min(4, 0.1·10^(VEI−6)) for ~2 yr.
+- A flood basalt (VEI ≥ 10.5, ~3·10⁵ km³) is a warming of 2.5 °C per doubling of a CO₂ factor 1 + 0.5·(VEI − 10), decaying with τ = 0.5 Myr. It is a transient on top of the carbon balance; a permanent CO₂ step pushed five test worlds' median CO₂ from ~600 to ~1,000 ppm and ended every ice age.
+- Tsunamis come from every impact at sea and from offshore quakes of M ≥ 8.3, and carry `causes` pointing to their source event.
+- Population, plant and crop effects join with the life and people layers (sessions 4–5).
+
+*Shown.* Logged disasters glow on the globe as rings that grow and fade at their cell (24 at most; a loaded history marks only its last 10 Myr). They are listed in the Events panel with their size, and a row flies the camera to the place. Impacts of 10 km and more, supereruptions, flood basalts and glaciations are toasted.
 
 ### 3.6 Life (session 4)
 
@@ -879,7 +901,7 @@ The user added an outside review of the report, which the report agrees with on 
 
 ## Change log
 
-- Session 2 (finish M2): biomes classified on GDD5, aridity P/PET, the coldest month and the band's own seasonal curve, with Hargreaves PET (also used by recycling and lake evaporation) and a slope limit on wetland (§3.4); a test that every river path ends at the sea or a closed-basin floor. Carbon cycle (outgassing against weathering) driving glaciations, the CO₂ forcing corrected to 5.35·ln, land-ice volume taken from the sea, orbital forcing with an anti-alias filter (§3.3); `World.co2` and `glaciated` join format-2 saves (older saves load at 280 ppm).
+- Session 2 (finish M2): biomes classified on GDD5, aridity P/PET, the coldest month and the band's own seasonal curve, with Hargreaves PET (also used by recycling and lake evaporation) and a slope limit on wetland (§3.4); a test that every river path ends at the sea or a closed-basin floor. Carbon cycle (outgassing against weathering) driving glaciations, the CO₂ forcing corrected to 5.35·ln, land-ice volume taken from the sea, orbital forcing with an anti-alias filter (§3.3); `World.co2` and `glaciated` join format-2 saves (older saves load at 280 ppm). Disasters (§3.5): impacts with craters, supereruptions with calderas, flood basalts, quakes, tsunamis and droughts at notable sizes, counts below; markers on the globe; world-death rule. `World.forcings`, `dead` and `deathSince` join format-2 saves.
 - Session 1: initial design.
 - Session 1 (late): tectonics retuned after seeing the first globe. Continental target 1.08 → 1.4, oceanic freeboard 350 → 120 m/km, collision cap 80 → 70 km, in-plate hole healing, crustal spreading (6b), collision drag, erosion toward sea-level base level with sediment deposition on margins. Climate EBM retuned (700 SOR sweeps, ice albedo 0.62, ice-free albedo with a P₂ term, D ∝ √(24/day)/R). Render mesh changed to 4-byte encoded vertices.
 - Session 2 (research absorption): §2.6 history model locked; §3.1 pipeline and Earth-preset targets (§3.1a); planned stream-power erosion with deposition; §3.2 moisture recycling and planetary scaling notes; §3.3 hydrology targets; §3.4 four-axis biome classification; §3.7 farming-gate details; §3.8 NameRef and rule-draw determinism; §3.9 acquisition records and the session 6 audit; §4 the decision contract named; §8 `WorldEvent.causes` and `tier`; §10 diagnostics and stress worlds; §11 what was adopted, simplified and deferred, and why.

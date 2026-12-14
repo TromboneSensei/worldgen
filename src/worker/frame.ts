@@ -5,7 +5,7 @@ import { BIOME_NAMES } from '../sim/climate.ts';
 import { RIVER_THRESHOLD } from '../sim/hydrology.ts';
 import type { World } from '../sim/world.ts';
 import { BOUNDARY } from '../sim/world.ts';
-import { era } from '../sim/world.ts';
+import { era, geoDt } from '../sim/world.ts';
 import { fingerprint } from '../sim/fingerprint.ts';
 import { TEX_WIDTH, texHeight, type CellInfo, type FramePayload, type FrameStats } from './protocol.ts';
 
@@ -111,6 +111,8 @@ export function buildFrame(w: World, perf: { tickMs: number; yearsPerSecond: num
     co2: w.co2,
     landIce: landA > 0 ? iceA / landA : 0,
     glaciated: w.glaciated,
+    tally: { ...w.tally },
+    tickYears: geoDt(w),
     fingerprint: fingerprint(w),
     tickMs: perf.tickMs,
     yearsPerSecond: perf.yearsPerSecond,

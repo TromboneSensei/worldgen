@@ -17,6 +17,7 @@ import { validateTechWeb } from '../sim/tech/techLogic.ts';
 import {
   IconCopy, IconDice, IconDownload, IconGauge, IconGlobe, IconInfo, IconLayers, IconList, IconSave, IconSpark, IconTarget, IconTech, IconTrash, IconUpload,
 } from './icons.tsx';
+import type { WorldEvent } from '../sim/events.ts';
 import { VirtualList } from './VirtualList.tsx';
 
 export interface PanelDef {
@@ -305,6 +306,13 @@ function windText(e: number, n: number): string {
   return `${dirs[i]} ${sp.toFixed(1)} m/s`;
 }
 
+function fmtCount(n: number): string {
+  return n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e4 ? `${Math.round(n / 1e3)} k` : n.toLocaleString('en-US');
+}
+function formatSpan(y: number): string {
+  return y >= 1e6 ? `${y / 1e6} Myr` : y >= 1e3 ? `${y / 1e3} kyr` : `${y} yr`;
+}
+
 /** The planet's state now: climate, sea and ice (the readout ice ages and greenhouse spells show in). */
 function PlanetNow() {
   const f = S.frameStats.value;
@@ -319,6 +327,7 @@ function PlanetNow() {
         <dt>Land</dt><dd>{(f.landFraction * 100).toFixed(0)} % of the surface</dd>
         {f.oceansExist && <><dt>CO₂</dt><dd>{Math.round(f.co2).toLocaleString('en-US')} ppm</dd></>}
         {f.oceansExist && <><dt>Land ice</dt><dd>{(f.landIce * 100).toFixed(1)} %{f.glaciated ? ' · ice age' : ''}</dd></>}
+        {f.tally && <><dt>Last {formatSpan(f.tickYears)}</dt><dd>{fmtCount(f.tally.quakes)} quakes ≥ M6 · {fmtCount(f.tally.eruptions)} eruptions ≥ VEI 4 · {fmtCount(f.tally.impacts)} impacts ≥ 1 km</dd></>}
       </dl>
     </>
   );
@@ -517,6 +526,21 @@ async function importFile(input: HTMLInputElement): Promise<void> {
   input.value = '';
 }
 
+/** A few words of an event's size, for the log row. */
+function eventDetail(e: WorldEvent): string {
+  const d = e.data;
+  switch (e.type) {
+    case 'impact': return ` · ${d.diameterKm} km body, ${d.craterKm} km crater${d.ocean ? ', at sea' : ''}`;
+    case 'supervolcano': return d.floodBasalt ? ` · flood basalt, VEI ${d.vei}` : ` · VEI ${d.vei}`;
+    case 'eruption': return ` · VEI ${d.vei}`;
+    case 'earthquake': return ` · M${d.magnitude}`;
+    case 'tsunami': return d.cause ? ` · from the ${d.cause}` : '';
+    case 'glaciation_began': return ` · ${Math.round(Number(d.iceShare) * 100)} % of land iced, CO₂ ${d.co2} ppm`;
+    case 'glaciation_ended': return ` · CO₂ ${d.co2} ppm`;
+    default: return '';
+  }
+}
+
 // ---------------------------------------------------------------- Events
 function EventsPanel() {
   const ev = S.events.value;
@@ -535,7 +559,13 @@ function EventsPanel() {
           render={(e) => (
             <>
               <span class="muted mono" style={{ minWidth: '74px', fontSize: '12px' }}>{formatYear(e.year)}</span>
-              <span>{titleCase(e.type)}</span>
+              {e.places.length > 0 ? (
+                <button class="linkish" onClick={() => flyToCell(e.places[0].cell)} title="Fly to where it happened">
+                  {titleCase(e.type)}{eventDetail(e)}
+                </button>
+              ) : (
+                <span>{titleCase(e.type)}{eventDetail(e)}</span>
+              )}
             </>
           )}
         />

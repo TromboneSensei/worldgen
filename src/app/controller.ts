@@ -10,8 +10,18 @@ import * as S from './store.ts';
 import { effectiveConfig, type Overrides } from './tiers.ts';
 import { probeDevice } from './probe.ts';
 import { getPref, newWorldId, saveWorld, setPref, loadSnapshot, type WorldRecord } from './storage.ts';
-import { MAJOR_EVENTS } from '../sim/events.ts';
+import { MAJOR_EVENTS, type WorldEvent } from '../sim/events.ts';
 import { TemplateNarrator } from './interfaces.ts';
+
+/** Globe marker per disaster kind: colour and final ring radius in planet radii. */
+const DISASTER_MARK: Partial<Record<WorldEvent['type'], { color: number; size: (e: WorldEvent) => number }>> = {
+  impact: { color: 0xffd27a, size: (e) => Math.min(0.12, 0.015 + Number(e.data.craterKm ?? 0) / 6371 * 2) },
+  supervolcano: { color: 0xff5a36, size: (e) => (e.data.floodBasalt ? 0.08 : 0.04) },
+  eruption: { color: 0xff8a4a, size: () => 0.025 },
+  earthquake: { color: 0xffe066, size: (e) => 0.01 * Math.max(1, Number(e.data.magnitude ?? 7) - 6) },
+  tsunami: { color: 0x6fd3ff, size: () => 0.06 },
+  drought: { color: 0xd9a55b, size: () => 0.05 },
+};
 
 export class Controller {
   globe!: Globe;
@@ -198,8 +208,14 @@ export class Controller {
       case 'events': {
         S.events.value = [...S.events.value, ...msg.events];
         const name = S.worldInfo.value?.name ?? 'the world';
+        // disasters glow where they struck; a loaded or fast-forwarded history marks only its last 10 Myr
+        const latest = msg.events.length ? msg.events[msg.events.length - 1].year : 0;
         for (const e of msg.events) {
-          if (MAJOR_EVENTS.has(e.type) && e.type !== 'world_created') {
+          const mk = DISASTER_MARK[e.type];
+          if (mk && e.places.length > 0 && e.year >= latest - 10e6) this.globe.addMarker(e.places[0].cell, mk.color, mk.size(e));
+        }
+        for (const e of msg.events) {
+          if (MAJOR_EVENTS.has(e.type) && e.type !== 'world_created' && e.tier !== 'B') {
             this.narrator.narrateEvent(e, { worldName: name, nameOf: () => '' }).then((t) => S.toast(t, 6000));
           }
         }
