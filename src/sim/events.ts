@@ -5,9 +5,27 @@ export type EntityKind =
   | 'world' | 'plate' | 'species' | 'culture' | 'language' | 'religion' | 'polity'
   | 'settlement' | 'person' | 'artifact' | 'ruin' | 'tech' | 'war' | 'battle';
 
+/** An entity: a per-kind integer serial, allocated in simulation order and never reused (DESIGN.md §2.6). */
 export interface EntityRef {
   kind: EntityKind;
   id: number;
+}
+
+const KINDS: ReadonlySet<string> = new Set<EntityKind>([
+  'world', 'plate', 'species', 'culture', 'language', 'religion', 'polity', 'settlement', 'person', 'artifact', 'ruin', 'tech', 'war', 'battle',
+]);
+
+/** Text form of an entity reference, `kind:base36(id)` (saves, URLs, search, `{id}` tokens in text). */
+export function refKey(r: EntityRef): string {
+  return `${r.kind}:${r.id.toString(36)}`;
+}
+
+/** Inverse of `refKey`; null for anything that is not a well-formed reference. */
+export function parseRefKey(s: string): EntityRef | null {
+  const m = /^([a-z]+):([0-9a-z]+)$/.exec(s);
+  if (!m || !KINDS.has(m[1])) return null;
+  const id = parseInt(m[2], 36);
+  return Number.isSafeInteger(id) ? { kind: m[1] as EntityKind, id } : null;
 }
 
 export interface PlaceRef {
@@ -49,6 +67,10 @@ export interface WorldEvent {
   places: PlaceRef[];
   objects: EntityRef[];
   data: Record<string, number | string>;
+  /** Seqs of the events that led to this one (DESIGN.md §2.6 item 3; filled from session 5). */
+  causes?: number[];
+  /** A: always kept; B: kept but cullable. Tier C is aggregated, never logged singly. Default A. */
+  tier?: 'A' | 'B';
 }
 
 export const MAJOR_EVENTS: ReadonlySet<EventType> = new Set<EventType>([

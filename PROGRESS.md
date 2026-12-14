@@ -14,29 +14,68 @@ Read this first every session. Then check that the session's model and effort ma
 | 8 | Sonnet high | Milestones, soundtrack, exports, narrator, offline |
 | 9 | Opus ultracode | Tuning and hardening |
 
-## Where things stand (end of session 1)
+## Where things stand (session 2, in progress)
 
-**Milestone 1 (Core): built and tested here. Two of its "done when" items still need checking on real devices (marked ⚠).** It is not claimed done until those are checked.
+**Session 2 is under way and nothing from it is on `main` yet.** The live site still runs session 1. Work is on `claude/charming-allen-xi6i2k`. Part A is deployed to `main` only when unit, long and e2e are all green and the after-screenshots are retaken.
 
-| M1 "done when" | Status | Evidence |
+**Long-term architecture is locked in DESIGN.md §2.6.** That covers ids, time-bounded edges, the causal event log, claims, `NameRef`, the farming gate, the decision contract, acquisition records and memory discipline. What was taken from the research report, simplified or deferred is in DESIGN.md §11. None of the history layers (life, peoples, languages, claims, encyclopedia) are started. They stay in their sessions.
+
+### Session 2, Part A
+
+| Item | State |
+|---|---|
+| A1 Grab-the-globe navigation | ✅ committed (`2db9b37`); gesture e2e all pass (grab error ≤ 0.04 px) |
+| A2 Stars never show through the planet | ✅ occluder + placeholder planet + fade-in; e2e star probe: 0 leaking frames at startup and on world change (negative control leaks, so the probe works) |
+| A3 Rigid, blobby continents; displaced sub-cell detail | Built: warped-ellipse cratons, volume-conserving collisions, CDLOD terrain with an exact GPU cell lookup, `TerrainSampler` shared by drawing and picking, exaggeration and drain-the-oceans through it, save format 2, new goldens. After the research absorption: sediment routed down the rivers and erosion graded to the open sea, so continents stay coherent (farthest point from the sea 1,000–1,900 km, was under 1,000). **Open:** retake the after-screenshots; run the full e2e on the final build; the phone tier looks flat (sim-gradient normals), so check whether phone detail can rise once device numbers exist. |
+| A4 | nothing listed |
+| A5 Dynamic resolution | ✅ built (`dynres.ts`, unit-tested); not measured on devices |
+
+### Session 2, Part B (M2)
+
+| Item | State |
+|---|---|
+| 1 Plate sutures | not built; next (supercontinent diagnostics below band on 2 of 3 seeds) |
+| 2 Mass-conserving erosion to mouths, deltas, endorheic basins, real lakes | **Partly built:** eroded volume walks `flowTo` to its mouth and fills deltas, shelves, inland seas and closed-basin lakes, with a deep-sea share as the continental-volume sink. Unit-tested to conserve volume. Water-balance lakes and closed basins are built, with a tested budget. **Open:** stream-power detachment (DESIGN §3.1 "Planned") in place of the relaxation; endorheic share is low (10–12 % vs 15–22 %). |
+| 3 Climate tuning | **Partly built:** moisture recycling with Budyko ET (recycled share 36–40 %, in band). **Open:** four-axis biomes (GDD5/AI/Tmin/S), Hargreaves PET, rain-shadow checks. |
+| 4 Ice-volume sea level, ice ages | not started |
+| 5 Disasters (sim, globe, log) | not started |
+| 6 Globe: clouds with shadows, seasons, better lakes, city-light hooks | CDLOD done (A3); the rest not started |
+| 7 M2 "done when" items (supercontinent ~1 Gyr, stress worlds, tilted flyover, frame budget) | not started |
+
+Part C (DESIGN §5 plan for the M3 visual modes) is not started.
+
+### Earth-target diagnostics (measured, size S, 3 seeds, 300–1,200 Myr)
+
+Full table with bands in DESIGN.md §3.1a; reproduce with `node scripts/worldstats.ts S 1200 300 TESTWRLD ALPHA001 BRAVO002`.
+
+| | Target | Measured |
 |---|---|---|
-| Running skeleton live: seed → spinning globe at 60 fps on the desktop reference, with time controls | ⚠ Built, deployed by CI on `main` (see Deploy). **60 fps on the reference Chromebook is not measured**: this sandbox only has software WebGL (SwiftShader), which draws the M globe at 7–9 fps while the app's own main-thread time is under 2 ms per frame. | `npm run e2e`, `docs/screenshots/m1/e2e-report.json` |
-| Responsive shell on desktop and Android (docking panels, bottom sheets, mouse, keyboard, touch) | ⚠ Passes in Chromium with desktop and Pixel-class phone emulation (real touch events through DevTools: orbit, pinch, two-finger pan and tilt, tap, long press, back). **Not yet tried on a real Pixel 9a.** | e2e checks, screenshots below |
-| Fingerprint tests pass across repeated runs and worker setups | ✅ Node: inline vs 1 vs 3 helper workers, T and XS sizes, checkpoints to 300 Myr; long mode (S size, 100 kyr, 1 Myr, 250 Myr, 1 Gyr; 0/1/3 workers). Browser: reload, 0/2/3 helpers, and equal to headless Node. | `tests/unit/determinism.test.ts`, e2e |
-| Device auto-scaling with concrete tier numbers | ✅ Probe (CPU kernel in the sim worker, GPU fill test), six tiers with fixed numbers (DESIGN.md §1.2), shown and overridable in the Detail panel, persisted. The two reference constants are **estimates** to calibrate on the real Chromebook: `REFERENCE_KERNEL_MS = 80` (src/worker/bench.ts), `REFERENCE_GPU_MP_PER_MS = 1.5` (src/app/probe.ts). | `tests/unit/tiers.test.ts` |
-| Save/load round-trips exactly | ✅ Bytes identical after re-serialising; fingerprints equal; continues identically. Browser: IndexedDB save, load, reload, load again, continue. | `tests/unit/save.test.ts`, e2e |
-| The small test planet runs the minimal plates, rivers and climate loop | ✅ T size (162 cells) | `tests/unit/testplanet.test.ts` |
-| Decision interface as typed code with a working stub agent | ✅ `src/sim/decisions/` (broker, UtilityAgent, ReplayAgent, player hand-over) | `tests/unit/decisions.test.ts` |
-| Tech data model with a starter set | ✅ 93 techs across branches, validated graph | `tests/unit/tech.test.ts` |
-| Live on Pages, screenshots saved and linked, full suite passes, kill criteria clean, works on desktop and Android | Pages ✅ (deploy succeeded), screenshots ✅, unit + long + e2e suites ✅, kill criteria ✅ except the two device-speed criteria, which are unmeasured (⚠ above). | |
+| Land fraction | 26–32 % | 25–35 % |
+| Land below 200 m | 22–30 % | 22–34 % (one early checkpoint at 8 %) |
+| Median / mean land height | 380–500 / 750–900 m | 369–577 / 763–1,025 m |
+| Land above 3 km | 1–3 % | 5–7 % ⚠ |
+| Endorheic land | 15–22 % | 4–17 % ⚠ |
+| Lakes | 1–3 % of land | 2.1–3.1 % |
+| Rain recycled from land | 35–45 % | 36–40 % (after land plants) |
+| Farthest point from the sea | ≈ 2,500 km | 1,000–1,900 km |
+| Supercontinent (crust body ≥ 75 %) | 1–3 per Gyr, 15–30 % of time | 0–4 in 1.5 Gyr, 0–50 % ⚠ |
 
-**To close M1, please:** open the live site on the Chromebook and on the Pixel 9a, press `D` (or More → Detail) and read the fps, frame time and chosen tier, and report them. If the Chromebook is under 60 fps or the phone under 30 fps at the auto tier, session 2 starts by fixing that (see Next, item 1).
+### Milestone 1 (unchanged since session 1)
+
+M1 is built and tested here, but two "done when" items still need real devices, so it is not claimed done.
+- 60 fps on the reference Chromebook is unmeasured. This sandbox only has software WebGL.
+- The Pixel 9a has not been tried.
+
+The two reference constants are estimates waiting for the Chromebook's numbers: `REFERENCE_KERNEL_MS = 80` and `REFERENCE_GPU_MP_PER_MS = 1.5`.
+
+**To close M1, please:** open the live site on the Chromebook and on the Pixel 9a, press `D` (or More → Detail) and report the fps, frame time and chosen tier. Session 1's full M1 table is in git history (`fa24138:PROGRESS.md`).
 
 ## What exists
 
 - `src/sim/`: the simulation, browser-free and deterministic: geodesic grid, xoshiro128** streams, fdlibm-style math, world state, plate-frame tectonics, energy-balance climate, winds and moisture, priority-flood hydrology, scheduler, fingerprint, save format (WGEN + JSON header + typed arrays), events, settings and world codes, decisions, tech web.
 - `src/worker/`: sim worker (paced play, fast-forward, frames every ≥ 80 ms as transferable buffers), helper workers (climate and hydrology jobs over MessageChannels), mesh worker, CPU bench.
-- `src/render/`: WebGL2 globe on three.js. 4-byte encoded vertices displaced from data textures, natural colour plus 6 data modes, atmosphere, stars, rivers, orbit camera with inertia and auto-tilt.
+- `src/render/`: WebGL2 globe on three.js: CDLOD terrain patches (`cdlod.ts`) with an exact GPU cell lookup (`lattice.ts`), domain-warped displaced relief and its JS mirror for picking (`terrain.ts`), occluder and placeholder planet, dynamic resolution (`dynres.ts`), natural colour plus 6 data modes, atmosphere, stars, rivers, grab-the-globe camera.
+- `src/sim/landstats.ts`, `scripts/worldstats.ts`, `scripts/mapdump.ts`, `scripts/map2png.py`: Earth-target diagnostics and maps (session 2).
 - `src/app/`: device probe and tiers, controller, IndexedDB storage, layout model, signals store, interfaces for later sessions (narrator, sound, exporter, alerts, snapshots).
 - `src/ui/`: Preact shell. Desktop docks (drag to re-dock, resize, collapse, remembered); compact mode with bottom sheets, full pages and the back gesture; help overlay; tooltips; toasts.
 - `public/`: manifest, icons. `scripts/sw-plugin.ts` writes the service worker (precache of every built file). The app runs without it (the e2e checks that).
@@ -44,9 +83,10 @@ Read this first every session. Then check that the session's model and effort ma
 
 ## Tests
 
-- `npm test`: 15 files, 74 tests (+1 long test, skipped by default). Last full run: all pass.
-- `npm run test:long`: long determinism checkpoints (S size: 100 kyr, 1 Myr, 250 Myr, 1 Gyr; 0, 1 and 3 helper workers). Last run: pass, 61 s.
-- `npm run e2e` (needs `npm run build` and Playwright; uses software GL unless `HARDWARE_GL=1`): screenshots at the five sizes, shell and input checks, Event Timing and long tasks, browser determinism, IndexedDB round trip, offline.
+- `npm test`: 18 files, 94 tests (+1 long test, skipped by default). Last run (session 2, before this commit): all pass.
+- `npm run test:long`: long determinism checkpoints (S size: 100 kyr, 1 Myr, 250 Myr, 1 Gyr; 0, 1 and 3 helper workers). Last run (session 2): pass, 116 s (61 s in session 1; the five recycling passes cost the rest).
+- `npm run e2e` (needs `npm run build` and Playwright; software GL unless `HARDWARE_GL=1`). Last full run was before the sea-level datum fix (76 pass, 14 gesture failures, all since fixed); the gesture suite alone now passes completely. A full re-run is due before the Part A deploy.
+- `node scripts/worldstats.ts [size] [maxMyr] [stepMyr] [seeds…]`: the Earth-target diagnostics above. `node scripts/mapdump.ts` + `python3 scripts/map2png.py`: elevation maps for eyeballing.
 
 ## Measurements (this sandbox; 4 cores; software GL)
 
@@ -73,15 +113,15 @@ Full results: [e2e-report.json](docs/screenshots/m1/e2e-report.json)
 
 ## Known issues and honest notes
 
-- **Device speed is unmeasured** (see above). There is no dynamic resolution yet: if a device misses its frame target, only the tier override helps.
-- **Interior deserts.** Big continents are green only near coasts; moisture does not reach far enough inland, and land recycling is weak. Climate tuning is session-2 work.
-- **Vegetation is an interim rule**: land is barren until oceans have existed for a fixed time, then coloured from temperature and rain (`INTERIM_VEGETATION_DELAY`, src/sim/simulation.ts). Session 4 replaces it with real producers.
-- **Relief**: land hypsometry at 1.2 Gyr (test seed, M) is 11 % below 200 m, 48 % at 0.2–1 km, 33 % at 1–3 km, 7 % at 3–5 km, 1 % above 5 km. Earth has more lowland (≈ 25 % below 200 m).
-- **Coastlines follow simulation cells** (hexagonal steps). Detail relief is applied to normals only; displaced detail comes with the zoom LOD in session 2.
-- **Sutures** (merging collided plates) are designed but not implemented; collision drag stops grinding meanwhile.
-- The **"first people" start** fast-forwards the whole geologic history: about a minute at M in this sandbox.
-- Long single-cell volcanic islands look like small pyramids at 10× exaggeration.
-- The phone tier on this sandbox's software GL chose phone-low (XS world); real phones will score differently.
+- **Device speed is unmeasured** (see M1). Dynamic resolution now exists, but nothing has run on the real devices.
+- **Too much land above 3 km** (5–7 % vs 1–3 %): plateaus from collisions stand too long. Stream-power erosion (Part B item 2) is the planned fix.
+- **Endorheic share is low** (10–12 % typical vs 15–22 %): the subtropical interiors are not dry or wide enough yet. Recheck after the four-axis climate work and sutures (bigger continents).
+- **No supercontinent cycle on most seeds** until sutures exist; plates only multiply (17 → 26 in 1.2 Gyr).
+- **A cell below sea level is sea** even when no strait reaches the ocean. Such inland seas silt up over time; low dry lakes like the Caspian are not modelled.
+- **Vegetation is still the interim rule** (barren until 500 Myr after the oceans), so recycling is bare-soil (13–14 %) before then.
+- **Phone tier looks flat** at phone-low (no displaced normals); judge it on the real Pixel.
+- The **"first people" start** fast-forwards the whole geologic history; at M it is slower now (5 climate passes). Measure it in the browser before the deploy.
+- Fixed in session 2: a 0/0 in tectonic hole healing gave a few crust particles NaN thickness (present in the WIP commit); a unit test now checks every visible value is finite.
 
 ## Deploy
 
@@ -91,9 +131,13 @@ Branches: work happens on `claude/charming-allen-xi6i2k` and is pushed to `main`
 
 ## Next
 
-**Next session: 2. Opus, high effort. Paste: "Read PROGRESS.md and continue."**
+**Session 2 continues (Opus, high effort). Paste: "Read PROGRESS.md and continue."**
 
-1. If the devices report misses: add dynamic resolution (lower DPR in steps when the frame interval stays over target for ~1.5 s, raise it back with headroom) and recalibrate the two reference constants from the reported numbers.
-2. Planet sim (DESIGN.md §3.1–3.3, the items marked "session 2"): sutures, mass-conserving erosion along `flowTo` to river mouths (deltas), endorheic basins, sea level with ice volume, ice ages, impacts and the disaster table (§3.5), and climate tuning for wetter interiors (moisture recycling over land).
-3. Natural-colour globe (DESIGN.md §5): CDLOD zoom detail with displaced detail relief, clouds with shadows, seasons and sea ice, city-light hooks, better coastlines (sub-cell coast from the elevation field), lake rendering.
-4. Re-run the full unit suite, `npm run test:long` and `npm run e2e` at the end; save screenshots to `docs/screenshots/m2/`.
+In order:
+1. **Sutures** (Part B item 1, DESIGN §3.1 step 7): merge colliding plates; then re-run the 50 Myr supercontinent diagnostic (target 1–3 assemblies per Gyr, 15–30 % of the time).
+2. **Finish Part A and deploy it:** full e2e on a fresh build, retake the after-screenshots (`node tests/e2e/shots.mjs after`), measure the "first people" fast-forward, then push to `main`.
+3. **Stream-power erosion** (Part B item 2) to bring land above 3 km into band; keep the sediment routing.
+4. **Climate tuning** (Part B item 3): Hargreaves PET, four-axis biomes, rain-shadow checks; re-measure endorheic share.
+5. Ice-volume sea level and ice ages; disasters; globe clouds, seasons, lakes and city-light hooks; then the M2 "done when" checks (stress worlds, tilted flyover, frame budget).
+6. Part C if room: the M3 visual-mode plan in DESIGN §5.
+7. End of session: full unit, long and e2e suites, screenshots in `docs/screenshots/m2/`, this file, a handoff asking for device numbers.

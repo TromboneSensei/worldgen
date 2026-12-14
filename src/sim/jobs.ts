@@ -48,6 +48,7 @@ export function runJob(input: JobInput): JobOutput {
         oceansExist: input.oceansExist,
         surfaceTempK: input.surfaceTempK,
         orogeny: input.orogeny,
+        vegetated: input.vegetated,
         params: input.params,
       });
       const hy = computeHydrology(g, {
@@ -57,6 +58,7 @@ export function runJob(input: JobInput): JobOutput {
         precip: cl.precip,
         tempMean: cl.tempMean,
         radiusKm: input.radiusKm,
+        vegetated: input.vegetated,
       });
       const biome = computeBiomes(g.N, {
         elev: input.elev,

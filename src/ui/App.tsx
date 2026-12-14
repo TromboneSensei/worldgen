@@ -673,6 +673,8 @@ const LOCK_PX = 10;
 const LOCK_RAD = (5 * Math.PI) / 180;
 const TAP_PX = 6;
 const DOUBLE_TAP_MS = 320;
+/** A hold is judged only after this many animation frames (13–27 on a 30–60 fps device in 450 ms). */
+const LONG_PRESS_MIN_FRAMES = 10;
 
 type Pt = { x: number; y: number; sx: number; sy: number; t0: number };
 type Two = {
@@ -694,6 +696,16 @@ function useGlobeInput(): void {
     let lastTap: { t: number; x: number; y: number } | null = null;
     let downAt = 0;
     let lastEventAt = 0;
+    // animation frames since the first finger went down: input arrives with frames, so a hold is
+    // only judged once enough frames have run to have delivered any movement (a slow device or
+    // software GL can take longer than the hold time to deliver the first move)
+    let framesSinceDown = 0;
+    let countingFrames = false;
+    const countFrame = () => {
+      if (!countingFrames) return;
+      framesSinceDown++;
+      requestAnimationFrame(countFrame);
+    };
     let twoTap: { t0: number; x: number; y: number } | null = null;
     let moved = 0;
     let longTimer: ReturnType<typeof setTimeout> | null = null;
@@ -767,21 +779,34 @@ function useGlobeInput(): void {
           startGrab(x, y);
         }
         if (e.pointerType !== 'mouse' && mode === 'grab') {
-          longTimer = setTimeout(() => {
-            // wait one frame: the browser dispatches pending input before animation frames, so
-            // a finger lifted while the main thread was busy is seen before deciding on a hold
-            requestAnimationFrame(() => {
-              // moves that did arrive carry the finger's own clock: if they say the hold is still
-              // young, the events are just late (a busy main thread), not a long press
-              const young = lastEventAt > downAt && lastEventAt - downAt < 400;
-              if (moved < 8 && pointers.size === 1 && !longFired && mode === 'grab' && !young) {
-                longFired = true;
-                const p = pointers.values().next().value as Pt;
-                const q = rel({ clientX: p.x, clientY: p.y });
-                inspectAt(q.x, q.y, true);
-              }
-            });
-          }, 450);
+          framesSinceDown = 0;
+          if (!countingFrames) {
+            countingFrames = true;
+            requestAnimationFrame(countFrame);
+          }
+          const decide = () => {
+            if (moved >= 8 || pointers.size !== 1 || longFired || mode !== 'grab') {
+              countingFrames = false;
+              return;
+            }
+            // too few frames to have delivered the finger's moves: look again next frame
+            if (framesSinceDown < LONG_PRESS_MIN_FRAMES) {
+              requestAnimationFrame(decide);
+              return;
+            }
+            // moves that did arrive carry the finger's own clock: if they say the hold is still
+            // young, the events are just late (a busy main thread), not a long press
+            const young = lastEventAt > downAt && lastEventAt - downAt < 400;
+            if (young) return;
+            countingFrames = false;
+            longFired = true;
+            const p = pointers.values().next().value as Pt;
+            const q = rel({ clientX: p.x, clientY: p.y });
+            inspectAt(q.x, q.y, true);
+          };
+          // wait one frame after the timer: the browser dispatches pending input before animation
+          // frames, so a finger lifted while the main thread was busy is seen first
+          longTimer = setTimeout(() => requestAnimationFrame(decide), 450);
         }
       } else if (pointers.size === 2) {
         mode = 'two';
@@ -888,6 +913,7 @@ function useGlobeInput(): void {
       const p = pointers.get(e.pointerId);
       pointers.delete(e.pointerId);
       if (longTimer) clearTimeout(longTimer);
+      if (pointers.size === 0) countingFrames = false;
       const gl = g();
       if (!gl) return;
       const cam = gl.cam;

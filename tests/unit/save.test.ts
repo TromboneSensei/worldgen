@@ -33,3 +33,14 @@ describe('save / load', () => {
     expect(() => deserializeWorld(bytes)).toThrow(/older version of Worldgen.*new world from the same seed code/);
   });
 });
+
+describe('entity references', () => {
+  it('round-trip through their text form and reject malformed ones', async () => {
+    const { refKey, parseRefKey } = await import('../../src/sim/events.ts');
+    for (const r of [{ kind: 'polity', id: 0 }, { kind: 'settlement', id: 35 }, { kind: 'person', id: 1234567 }] as const) {
+      expect(parseRefKey(refKey(r))).toEqual(r);
+    }
+    expect(refKey({ kind: 'polity', id: 100 })).toBe('polity:2s');
+    for (const bad of ['polity', 'polity:', 'dragon:1', 'polity:-1', 'Polity:1', 'polity:1:2']) expect(parseRefKey(bad)).toBeNull();
+  });
+});

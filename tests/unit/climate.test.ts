@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeClimate, energyBalance, type ClimateParams } from '../../src/sim/climate.ts';
+import { computeClimate, energyBalance, landET, type ClimateParams } from '../../src/sim/climate.ts';
 import { buildGrid } from '../../src/sim/grid.ts';
 import { computeHydrology } from '../../src/sim/hydrology.ts';
 
@@ -40,7 +40,7 @@ describe('energy balance model', () => {
 
 describe('climate on a ridge continent', () => {
   const elev = ridgeWorld();
-  const out = computeClimate(g, { elev, seaLevel: 0, oceansExist: true, surfaceTempK: 288, orogeny: new Float32Array(g.N), params: EARTH });
+  const out = computeClimate(g, { elev, seaLevel: 0, oceansExist: true, surfaceTempK: 288, orogeny: new Float32Array(g.N), vegetated: true, params: EARTH });
   const band = (latLo: number, latHi: number, lonLo: number, lonHi: number) => {
     let s = 0, n = 0;
     for (let c = 0; c < g.N; c++) {
@@ -69,6 +69,22 @@ describe('climate on a ridge continent', () => {
     }
     expect(lo / loN - hi / hiN).toBeGreaterThan(15);
   });
+  it('land recycles its rain: vegetated land returns more, and more of it falls on land', () => {
+    const inp = { elev, seaLevel: 0, oceansExist: true, surfaceTempK: 288, orogeny: new Float32Array(g.N), params: EARTH, diagnostics: true };
+    const veg = computeClimate(g, { ...inp, vegetated: true }).diag!;
+    const bare = computeClimate(g, { ...inp, vegetated: false }).diag!;
+    expect(veg.landRecycledShare).toBeGreaterThan(0.15);
+    expect(veg.landRecycledShare).toBeLessThan(0.6);
+    expect(veg.landRecycledShare).toBeGreaterThan(bare.landRecycledShare * 1.5);
+    expect(veg.landMeanPrecip).toBeGreaterThan(bare.landMeanPrecip);
+  });
+  it('Budyko ET: wet places return about PET, dry places nearly all their rain', () => {
+    expect(landET(3000, 1000, true)).toBeGreaterThan(850);
+    expect(landET(3000, 1000, true)).toBeLessThanOrEqual(1000);
+    expect(landET(200, 1500, true) / 200).toBeGreaterThan(0.9);
+    expect(landET(200, 1500, false)).toBeLessThan(landET(200, 1500, true));
+    expect(landET(0, 1500, true)).toBe(0);
+  });
   it('subtropics (~25-30°) are drier than the equator', () => {
     expect(band(-5, 5, -180, 180)).toBeGreaterThan(band(24, 32, -180, 180));
   });
@@ -78,7 +94,7 @@ describe('climate on a ridge continent', () => {
     let pit = -1;
     for (let c = 0; c < g.N; c++) if (Math.abs(g.lat[c] * D - 20) < 3 && Math.abs(g.lon[c] * D + 30) < 3) { pit = c; break; }
     e[pit] = -50;
-    const hy = computeHydrology(g, { elev: e, seaLevel: 0, oceansExist: true, precip: out.precip, tempMean: out.tempMean, radiusKm: 6371 });
+    const hy = computeHydrology(g, { elev: e, seaLevel: 0, oceansExist: true, precip: out.precip, tempMean: out.tempMean, radiusKm: 6371, vegetated: true });
     // pit is below sea level but not connected to the ocean → treated as ocean in session 1; neighbours drain
     for (let c = 0; c < g.N; c++) {
       let cur = c, steps = 0;
@@ -89,7 +105,21 @@ describe('climate on a ridge continent', () => {
     const ring = [pit];
     for (let q = g.nbrStart[pit]; q < g.nbrStart[pit + 1]; q++) ring.push(g.nbr[q]);
     e2[pit] = 20;
-    const hy2 = computeHydrology(g, { elev: e2, seaLevel: 0, oceansExist: true, precip: out.precip, tempMean: out.tempMean, radiusKm: 6371 });
-    expect(hy2.lake[pit]).toBeGreaterThan(100);
+    const uniform = (v: number) => new Float32Array(g.N).fill(v);
+    const run = (P: number) => computeHydrology(g, { elev: e2, seaLevel: 0, oceansExist: true, precip: uniform(P), tempMean: uniform(15), radiusKm: 6371, vegetated: true });
+    // wet climate: the pit fills to its rim and spills on toward the sea
+    const wet = run(3000);
+    expect(wet.lake[pit]).toBeGreaterThan(100);
+    let cur = pit, steps = 0;
+    while (wet.flowTo[cur] >= 0) { cur = wet.flowTo[cur]; steps++; }
+    expect(e2[cur]).toBeLessThan(0); // reached the sea
+    expect(steps).toBeGreaterThan(0);
+    // dry climate: evaporation beats inflow, so the basin is closed and its lake shallow
+    const dry = run(150);
+    expect(dry.lake[pit]).toBeGreaterThan(0.5);
+    expect(dry.lake[pit]).toBeLessThan(wet.lake[pit]);
+    cur = pit;
+    while (dry.flowTo[cur] >= 0) cur = dry.flowTo[cur];
+    expect(e2[cur]).toBeGreaterThanOrEqual(0); // ends on land: endorheic
   });
 });

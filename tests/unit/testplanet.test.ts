@@ -1,3 +1,4 @@
+import { computeHydrology } from '../../src/sim/hydrology.ts';
 // The small test planet (f = 4, 162 cells) runs the real loop: plates, climate, rivers.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { InlineExecutor } from '../../src/sim/jobs.ts';
@@ -75,23 +76,20 @@ describe('test planet (162 cells)', () => {
     await sim.settle();
     expect(drainsToSink(sim)).toBe(true);
     const w = sim.world;
-    // discharge arriving in sinks equals the total runoff generated on land
+    // the water budget closes: what land and lakes take in reaches the sea or evaporates from lakes
+    const hy = computeHydrology(w.grid, {
+      elev: w.f.elev, seaLevel: w.seaLevel, oceansExist: w.oceansExist, precip: w.f.precip,
+      tempMean: w.f.tempMean, radiusKm: w.params.radiusKm, vegetated: w.vegetated,
+    });
+    const b = hy.budget;
+    expect(b.input).toBeGreaterThan(0);
+    expect(Math.abs(b.toSea + b.evaporated - b.input)).toBeLessThan(1e-6 * b.input);
+    // and the sea's inflow is what the cells beside it pass on
     let sinkIn = 0;
-    let generated = 0;
-    const R2 = w.params.radiusKm * w.params.radiusKm;
     for (let c = 0; c < w.grid.N; c++) {
-      if (w.f.elev[c] < w.seaLevel) {
-        for (let q = w.grid.nbrStart[c]; q < w.grid.nbrStart[c + 1]; q++) {
-          const n = w.grid.nbr[q];
-          if (w.f.flowTo[n] === c) sinkIn += w.f.discharge[n];
-        }
-      } else {
-        const et = Math.min(1200, Math.max(0, 300 + 25 * w.f.tempMean[c]));
-        const r = w.f.precip[c] - et;
-        if (r > 0) generated += (r * w.grid.area[c] * R2 * 1e3) / 31557600;
-        if (w.f.flowTo[c] < 0) sinkIn += w.f.discharge[c];
-      }
+      const t = hy.flowTo[c];
+      if (w.f.elev[c] >= w.seaLevel && t >= 0 && w.f.elev[t] < w.seaLevel) sinkIn += hy.discharge[c];
     }
-    expect(Math.abs(sinkIn - generated)).toBeLessThan(1e-3 * Math.max(1, generated));
+    expect(Math.abs(sinkIn - b.toSea)).toBeLessThan(1e-6 * Math.max(1, b.toSea));
   });
 });

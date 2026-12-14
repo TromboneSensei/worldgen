@@ -335,7 +335,8 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
       let nCont = 0, nAll = 0, thick = 0, age = 0, orog = 0;
       for (let q = g.nbrStart[c]; q < g.nbrStart[c + 1]; q++) {
         const n = g.nbr[q];
-        if (isHole[n] || winnerPlate[n] !== p) continue;
+        // holes before c are already filled this pass (valid cellPart); later ones are not
+        if ((isHole[n] && n > c) || winnerPlate[n] !== p) continue;
         const kn = cellPart[n];
         nAll++;
         if (T.pType[kn] === 1) nCont++;
@@ -344,7 +345,7 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
       let m = 0;
       for (let q = g.nbrStart[c]; q < g.nbrStart[c + 1]; q++) {
         const n = g.nbr[q];
-        if (isHole[n] || winnerPlate[n] !== p) continue;
+        if ((isHole[n] && n > c) || winnerPlate[n] !== p) continue;
         const kn = cellPart[n];
         if (T.pType[kn] !== type) continue;
         thick += T.pThick[kn];
@@ -365,10 +366,11 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
         if (T.cap > scratchCap) ensureScratch(N, T.cap + N);
         T.pPlate[k] = p;
         T.pFrame[k] = s;
-        T.pType[k] = type;
-        T.pThick[k] = thick / m;
-        T.pAge[k] = age / m;
-        T.pOrog[k] = orog / m;
+        // no usable neighbour to copy (all still unfilled): fresh oceanic crust, never 0/0
+        T.pType[k] = m > 0 ? type : 0;
+        T.pThick[k] = m > 0 ? thick / m : 7;
+        T.pAge[k] = m > 0 ? age / m : 0;
+        T.pOrog[k] = m > 0 ? orog / m : 0;
         T.pVolc[k] = 0;
         T.frameMap[p * N + s] = k;
         found = k;
@@ -515,7 +517,11 @@ export function tectonicStep(w: World, dtMyr: number, withErosion = false): Tect
     }
   }
 
-  if (withErosion) depositSediment(w, erode(w, dtMyr));
+  if (withErosion) {
+    const sed = new Float64Array(N);
+    erode(w, dtMyr, sed);
+    depositSediment(w, routeSediment(w, sed));
+  }
   rasterize(w, winnerPlate);
   return stats;
 }
@@ -723,10 +729,11 @@ export function spreadCrust(w: World, dtMyr: number): void {
 }
 
 /**
- * Wears down continental crust thicker than 35 km (rate grows with rainfall). Returns the
- * eroded crustal volume (km·sr), which depositSediment puts back on continental margins.
+ * Wears down continental crust above its graded base level (rate grows with rainfall and relief).
+ * Returns the eroded crustal volume (km·sr); with `sed`, also adds each cell's share to it, for
+ * routeSediment to carry down the rivers.
  */
-export function erode(w: World, dtMyr: number): number {
+export function erode(w: World, dtMyr: number, sed?: Float64Array): number {
   const T = w.tect;
   const f = w.f;
   const g = w.grid;
@@ -734,8 +741,10 @@ export function erode(w: World, dtMyr: number): number {
   const L = w.seaLevel;
   const gr = w.params.gravity;
   // Graded rivers: the level land wears down to rises inland from the coast, about
-  // GRADE_M_PER_KM per km of distance to the sea (coastal plains low, interiors a few hundred m).
-  const dist = distanceToSea(w);
+  // GRADE_M_PER_KM per km of distance to the open sea (coastal plains low, interiors a few hundred
+  // m). Seas closed off on continental crust do not count: they are filled with sediment instead
+  // (routeSediment), so a flooded interior does not drag the land around it down.
+  const dist = distanceToSea(w, true);
   const kmPerCell = g.spacing * w.params.radiusKm;
   const eroded = new Uint8Array(T.hi);
   let volume = 0;
@@ -756,23 +765,40 @@ export function erode(w: World, dtMyr: number): number {
     const tau = (ERODE_TAU / (0.3 + f.precip[c] / 1500)) * (1 + ERODE_LOW_RELIEF / (r + 100)) * (1500 / (r + 1500));
     const before = T.pThick[k];
     T.pThick[k] = base + (before - base) * dexp(-dtMyr / tau);
-    volume += (before - T.pThick[k]) * g.area[c];
+    const v = (before - T.pThick[k]) * g.area[c];
+    volume += v;
+    if (sed) sed[c] += v;
   }
   return volume;
 }
 
-/** Land cells' distance to the sea in grid steps (breadth-first; sea cells 0, unreachable large). */
-export function distanceToSea(w: World): Int32Array {
+/**
+ * Land cells' distance to the sea in grid steps (breadth-first; sea cells 0, unreachable large).
+ * With `openOnly`, only sea connected to oceanic crust counts (not seas closed off on continents),
+ * unless there is no such sea.
+ */
+export function distanceToSea(w: World, openOnly = false): Int32Array {
   const g = w.grid;
   const N = g.N;
   const e = w.f.elev;
   const L = w.seaLevel;
   const dist = new Int32Array(N).fill(1 << 20);
   let front: number[] = [];
-  for (let c = 0; c < N; c++) {
-    if (e[c] < L) {
-      dist[c] = 0;
-      front.push(c);
+  if (openOnly) {
+    const open = openSea(w);
+    for (let c = 0; c < N; c++) {
+      if (open[c]) {
+        dist[c] = 0;
+        front.push(c);
+      }
+    }
+  }
+  if (front.length === 0) {
+    for (let c = 0; c < N; c++) {
+      if (e[c] < L) {
+        dist[c] = 0;
+        front.push(c);
+      }
     }
   }
   let d = 0;
@@ -791,6 +817,148 @@ export function distanceToSea(w: World): Int32Array {
     front = next;
   }
   return dist;
+}
+
+/** Sea connected to oceanic crust (1), as opposed to seas closed off on continental crust (0). */
+export function openSea(w: World): Uint8Array {
+  const g = w.grid;
+  const N = g.N;
+  const e = w.f.elev;
+  const L = w.seaLevel;
+  const ct = w.f.crustType;
+  const open = new Uint8Array(N);
+  const front: number[] = [];
+  for (let c = 0; c < N; c++) {
+    if (e[c] < L && ct[c] === 0) {
+      open[c] = 1;
+      front.push(c);
+    }
+  }
+  for (let i = 0; i < front.length; i++) {
+    const c = front[i];
+    for (let q = g.nbrStart[c]; q < g.nbrStart[c + 1]; q++) {
+      const n = g.nbr[q];
+      if (!open[n] && e[n] < L) {
+        open[n] = 1;
+        front.push(n);
+      }
+    }
+  }
+  return open;
+}
+
+/** Sediment fills a closed sea on continental crust to this depth (m)… */
+export const INLAND_FILL_DEPTH_M = 20;
+/** …flooded continent open to the ocean to a shelf of this depth, and oceanic crust to SLOPE_DEPTH_M. */
+export const SHELF_DEPTH_M = 130;
+export const SLOPE_DEPTH_M = 200;
+/**
+ * Share of a load reaching the open sea that stays on the delta and shelf; the rest is carried down
+ * the slope into the deep ocean (depositSediment), where most of it is later subducted. This is the
+ * sink that keeps continental volume, and so freeboard and land fraction, in balance (tune).
+ */
+export const DELTA_KEEP = 0.25;
+/** How far (grid rings over the sea) sediment spreads from a river mouth before the rest goes to all margins. */
+export const DELTA_RINGS = 8;
+
+/**
+ * Carries each cell's eroded volume down the river network (`flowTo`, from the last climate job)
+ * to the mouth: the first cell under the sea, or the floor of a closed basin. There it fills water
+ * ring by ring (sea, and lakes up to their surface), closed seas on continental crust to
+ * INLAND_FILL_DEPTH_M, the open sea to its shelf, so deltas build out and inland seas and closed
+ * basins silt up into lowland plains. Returns the volume that
+ * found no room within DELTA_RINGS (for depositSediment). Mouths are processed in cell order and
+ * the rings in breadth-first order, so the result does not depend on anything but the state.
+ */
+export function routeSediment(w: World, sed: Float64Array): number {
+  const g = w.grid;
+  const T = w.tect;
+  const N = g.N;
+  const e = w.f.elev;
+  const L = w.seaLevel;
+  const to = w.f.flowTo;
+  const gr = w.params.gravity;
+  if (!w.oceansExist) {
+    let v = 0;
+    for (let c = 0; c < N; c++) v += sed[c];
+    return v;
+  }
+  // mouth of every cell with sediment (path-compressed walk down flowTo)
+  const mouth = new Int32Array(N).fill(-1);
+  const atMouth = new Float64Array(N);
+  const path: number[] = [];
+  for (let c0 = 0; c0 < N; c0++) {
+    if (!(sed[c0] > 0)) continue;
+    let c = c0;
+    path.length = 0;
+    let m = -1;
+    for (let steps = 0; steps <= N; steps++) {
+      if (mouth[c] >= 0) { m = mouth[c]; break; }
+      path.push(c);
+      const t = to[c];
+      if (e[c] < L || t < 0 || t >= N) { m = c; break; }
+      c = t;
+    }
+    if (m < 0) m = c;
+    for (const x of path) mouth[x] = m;
+    atMouth[m] += sed[c0];
+  }
+  // fill outward from each mouth; a particle that shows in two cells (rare aliasing) takes fill
+  // only through its first cell, so the volume placed is exactly the volume routed
+  const open = openSea(w);
+  const lakeD = w.f.lake;
+  // lakes above sea level and their water surface, fixed before anything is filled
+  const isLake = new Uint8Array(N);
+  const lakeTop = new Float64Array(N);
+  for (let c = 0; c < N; c++) {
+    if (lakeD[c] > 0 && e[c] >= L) {
+      isLake[c] = 1;
+      lakeTop[c] = e[c] + lakeD[c];
+    }
+  }
+  const first = new Int32Array(T.hi).fill(-1);
+  for (let c = N - 1; c >= 0; c--) first[T.cellPart[c]] = c;
+  const stamp = new Int32Array(N).fill(-1);
+  const queue = new Int32Array(N);
+  const ring = new Int32Array(N);
+  let left = 0;
+  for (let m = 0; m < N; m++) {
+    let v = atMouth[m];
+    if (!(v > 0)) continue;
+    if (open[m]) {
+      left += v * (1 - DELTA_KEEP);
+      v *= DELTA_KEEP;
+    }
+    let head = 0, tail = 0;
+    queue[tail++] = m;
+    ring[m] = 0;
+    stamp[m] = m;
+    while (head < tail && v > 0) {
+      const c = queue[head++];
+      const k = T.cellPart[c];
+      const cont = T.pType[k] === 1;
+      // a lake (closed basins' floors) silts up to its water surface; the sea to its fill depth
+      const target = isLake[c] ? lakeTop[c] : e[c] >= L ? e[c] : L - (!cont ? SLOPE_DEPTH_M : open[c] ? SHELF_DEPTH_M : INLAND_FILL_DEPTH_M);
+      if (e[c] < target && first[k] === c) {
+        const slope = cont ? 150 : 120; // isostatic m of surface per km of crust (world.ts isostasy)
+        const room = ((target - e[c]) * gr / slope) * g.area[c];
+        const put = v < room ? v : room;
+        T.pThick[k] += put / g.area[c];
+        e[c] += (put / g.area[c]) * slope / gr;
+        v -= put;
+      }
+      if (ring[c] >= DELTA_RINGS) continue;
+      for (let q = g.nbrStart[c]; q < g.nbrStart[c + 1]; q++) {
+        const n = g.nbr[q];
+        if (stamp[n] === m || (e[n] >= L && !isLake[n])) continue;
+        stamp[n] = m;
+        ring[n] = ring[c] + 1;
+        queue[tail++] = n;
+      }
+    }
+    left += v;
+  }
+  return left;
 }
 
 /**

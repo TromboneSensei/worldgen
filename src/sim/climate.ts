@@ -1,6 +1,6 @@
 // Climate (DESIGN.md §3.2) and biomes (§3.4). Pure functions of their inputs.
 
-import { DEG, PI, clamp, dacos, dcos, dlog, dsin, dsqrt, smoothstep } from './dmath.ts';
+import { DEG, PI, clamp, dacos, dcos, dexp, dlog, dsin, dsqrt, dtanh, smoothstep } from './dmath.ts';
 import type { Grid } from './grid.ts';
 
 export interface ClimateParams {
@@ -21,7 +21,19 @@ export interface ClimateInput {
   oceansExist: boolean;
   surfaceTempK: number;
   orogeny: Float32Array;
+  /** Land plants exist (the interim rule in simulation.ts until session 4): sets how much rain land returns. */
+  vegetated: boolean;
   params: ClimateParams;
+  /** Also measure where land rain came from (tuning scripts and tests only; costs one more transport). */
+  diagnostics?: boolean;
+}
+
+/** Tuning diagnostics, filled only when `ClimateInput.diagnostics` is set. */
+export interface ClimateDiagnostics {
+  /** Share of precipitation on land that evaporated from land (Earth ≈ 0.40). */
+  landRecycledShare: number;
+  /** Mean precipitation on land (mm/yr). */
+  landMeanPrecip: number;
 }
 
 export interface ClimateOutput {
@@ -33,6 +45,34 @@ export interface ClimateOutput {
   cloud: Float32Array;
   ice: Float32Array;
   bandT: Float64Array; // diagnostic: EBM band temperatures (°C)
+  diag?: ClimateDiagnostics;
+}
+
+/** Outer precipitation passes; each carries recycled moisture one transport range further inland. */
+export const RECYCLE_PASSES = 5;
+/** Evaporation from bare ground relative to the Budyko curve, before land plants exist (tune). */
+export const BARE_SOIL_ET = 0.35;
+
+/**
+ * Potential evapotranspiration (mm/yr) from the annual mean temperature (°C): a linear
+ * Thornthwaite-like stand-in, ≈ 150 at 0 °C, 650 at 10 °C, 1,400 at 25 °C, nothing below −3 °C.
+ * Session 2 item 3 replaces it with the Hargreaves-style PET of §3.4.
+ */
+export function petMm(T: number): number {
+  return clamp(50 * (T + 3), 0, 1900);
+}
+
+/**
+ * Actual evapotranspiration (mm/yr) on land from rain P and PET by the Budyko curve,
+ * ET/P = √(φ·tanh(1/φ)·(1 − e^−φ)) with dryness φ = PET/P: wet places return about PET, dry
+ * places nearly all their rain. The curve is fitted to vegetated catchments, so it stands for the
+ * cover the climate supports; bare ground before land plants returns BARE_SOIL_ET of it.
+ */
+export function landET(P: number, pet: number, vegetated: boolean): number {
+  if (P <= 0 || pet <= 0) return 0;
+  const phi = pet / P;
+  const ratio = dsqrt(phi * dtanh(1 / phi) * (1 - dexp(-phi)));
+  return P * ratio * (vegetated ? 1 : BARE_SOIL_ET);
 }
 
 export const BANDS = 180;
@@ -267,39 +307,74 @@ export function computeClimate(g: Grid, inp: ClimateInput): ClimateOutput {
     const slope = uplift / spacingKm; // m per km along the wind
     rain[c] = clamp(0.04 + 0.12 * ascend[c] + 0.55 * clamp(slope / 12, 0, 1), 0.02, 0.92);
     const T = tempMean[c];
-    E[c] = isOcean[c] ? clamp((T + 2) / 28, 0.05, 1.4) : 0.12 * clamp((T + 5) / 30, 0, 1);
+    E[c] = isOcean[c] ? clamp((T + 2) / 28, 0.05, 1.4) : 0;
   }
+  // Steady-state column moisture q for sources src: q = src + Σ upwind q·(1 − rain)·w (Jacobi).
   const iters = clamp(Math.round(0.35 * g.f), 10, 40);
-  let q = Float64Array.from(E);
-  let q2 = new Float64Array(N);
-  for (let it = 0; it < iters; it++) {
-    q2.set(E);
-    for (let c = 0; c < N; c++) {
-      const out = q[c] * (1 - rain[c]);
-      if (out <= 0) continue;
-      for (let s = NS[c]; s < NS[c + 1]; s++) q2[NB[s]] += out * wts[s];
+  const qa = new Float64Array(N);
+  const qb = new Float64Array(N);
+  const transport = (src: Float64Array): Float64Array<ArrayBuffer> => {
+    let q = qa;
+    let q2 = qb;
+    q.set(src);
+    for (let it = 0; it < iters; it++) {
+      q2.set(src);
+      for (let c = 0; c < N; c++) {
+        const out = q[c] * (1 - rain[c]);
+        if (out <= 0) continue;
+        for (let s = NS[c]; s < NS[c + 1]; s++) q2[NB[s]] += out * wts[s];
+      }
+      const t = q;
+      q = q2;
+      q2 = t;
     }
-    const t = q;
-    q = q2;
-    q2 = t;
-  }
-  let pSum = 0;
+    return q;
+  };
+  // Moisture recycling (§3.2): land returns the Budyko ET of the previous pass's rain to the air
+  // above it, which the next pass carries further downwind. Global precipitation is held at
+  // the target, so recycling moves rain from the oceans onto the continents rather than adding water.
   let aSum = 0;
-  for (let c = 0; c < N; c++) {
-    const v = rain[c] * q[c];
-    precip[c] = v;
-    pSum += v * g.area[c];
-    aSum += g.area[c];
-  }
+  for (let c = 0; c < N; c++) aSum += g.area[c];
   const target = 1000 * clamp(p.oceanFraction / 0.7, 0.2, 1.3);
-  const scale = pSum > 0 ? (target * aSum) / pSum : 0;
+  const src = Float64Array.from(E);
+  const landSrc = new Float64Array(N);
+  let scale = 0;
+  let q: Float64Array<ArrayBuffer> = qa;
+  for (let pass = 0; pass < RECYCLE_PASSES; pass++) {
+    if (pass > 0 && scale > 0) {
+      for (let c = 0; c < N; c++) {
+        if (isOcean[c]) continue;
+        const P = rain[c] * q[c] * scale;
+        landSrc[c] = landET(P, petMm(tempMean[c]), inp.vegetated) / scale;
+        src[c] = E[c] + landSrc[c];
+      }
+    }
+    q = transport(src);
+    let pSum = 0;
+    for (let c = 0; c < N; c++) pSum += rain[c] * q[c] * g.area[c];
+    scale = pSum > 0 ? (target * aSum) / pSum : 0;
+  }
+  for (let c = 0; c < N; c++) precip[c] = rain[c] * q[c];
+  let diag: ClimateDiagnostics | undefined;
+  if (inp.diagnostics) {
+    // moisture is linear in its sources, so the land-evaporated part is the transport of landSrc alone
+    const ql = transport(landSrc);
+    let pl = 0, pAll = 0, aL = 0;
+    for (let c = 0; c < N; c++) {
+      if (isOcean[c]) continue;
+      pl += rain[c] * ql[c] * g.area[c];
+      pAll += precip[c] * g.area[c];
+      aL += g.area[c];
+    }
+    diag = { landRecycledShare: pAll > 0 ? pl / pAll : 0, landMeanPrecip: aL > 0 ? (pAll * scale) / aL : 0 };
+  }
   for (let c = 0; c < N; c++) {
     precip[c] *= scale;
     cloud[c] = clamp(0.1 + 0.5 * clamp(precip[c] / 2000, 0, 1) + 0.25 * ascend[c], 0, 1);
     const T = tempMean[c];
     ice[c] = isOcean[c] ? smoothstep(-8, -14, T) : smoothstep(-6, -14, T) * (precip[c] > 50 ? 1 : 0.5);
   }
-  return { tempMean, tempAmp, precip, windE, windN, cloud, ice, bandT: bands.T };
+  return { tempMean, tempAmp, precip, windE, windN, cloud, ice, bandT: bands.T, diag };
 }
 
 // ---------- biomes ----------

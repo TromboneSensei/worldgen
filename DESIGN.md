@@ -118,7 +118,7 @@ The dock layout is also mirrored to `localStorage` (`worldgen.layout.v1`), so it
 
 ### 2.1 Layout principle
 
-All per-cell state is **structure-of-arrays**: one typed array per field, owned by the `World` object in the sim worker. Each array is backed by its own `ArrayBuffer`, so any field can be copied and transferred to the main thread or a helper without serializing. Entities live in **tables** with stable integer ids. Ids are never reused within a world, and id 0 means none. Entities link to each other only by id. Strings (names) are never stored as final text. A name is a reference to a *lexeme* (language id plus proto-form), and the display form is derived for a given year (see 3.8).
+All per-cell state is **structure-of-arrays**: one typed array per field, owned by the `World` object in the sim worker. Each array is backed by its own `ArrayBuffer`, so any field can be copied and transferred to the main thread or a helper without serializing. Entities live in **tables** with stable integer ids. Ids are never reused within a world, and id 0 means none. Entities link to each other only by id. Strings (names) are never stored as final text. A name is a reference to a *lexeme* (a `NameRef`: language id plus morphemes, §2.6), and the display form is derived for a given year (see 3.8). The history model (ids, edges, events, claims) is fixed in §2.6.
 
 ### 2.2 Grid (static, from f)
 
@@ -180,6 +180,25 @@ Event      { seq, year, type, actors[], places[], objects[], data{} }    ← app
 
 All entity tables are append-only within a world, with end dates instead of deletion, so links never break. Every major event has the ids of the people, places and things involved; encyclopedia pages, the chronicle, follow alerts and the soundtrack all read from the event log.
 
+### 2.6 History model: locked decisions (Dec 2026)
+
+These are fixed now, before any life or peoples code, so sessions 4–8 build on one model instead of inventing parallel ones. Sessions implement them when their systems need them; nothing here is built in session 2 beyond the type helpers noted.
+
+1. **Identity.** Every entity is `EntityRef {kind, id}` with `id` a per-kind integer serial, allocated in simulation order and **never reused** (end dates instead of deletion; id 0 means none). Its text form, used in save files, URLs, search and `{id}` tokens in generated text, is `kind:base36(id)`, e.g. `polity:2s` (`refKey`/`parseRefKey` in `src/sim/events.ts`). Every entity has `born`, optional `ended` and a `NameRef` (item 5).
+2. **Relationships are time-bounded edges** `{from, to, type, start, end?, eventId}` and nothing else: ancestry, membership, ownership, location, naming (`namedBy`), vassalage, war. The entity tables in §2.4 keep only identity and intrinsic fields; fields there such as `parent`, `polity`, `holders[]` and `names[]` are views over edges. One edge table, append-only, sorted by (start, from, type) so iteration is deterministic.
+3. **The event log is the source of truth for history.** `WorldEvent` (§8) is append-only and typed, and gains `causes: seq[]` (the events that led to it; the chronicle's "Weakened by the famine of 412, …" comes from these) and a tier:
+   - **A** always kept: polity changes, wars, migrations, tech acquisitions and losses, disasters, supercontinents, first-of-kind events;
+   - **B** kept but cullable: individual deeds, artifacts;
+   - **C** aggregated into per-decade statistics, never stored singly.
+   Scrubbing uses keyframes plus deterministic replay (`SnapshotStore`, §8): a keyframe every 50 years on desktop and every 100 on the phone in the historic era. Derived fields are recomputed after loading a keyframe, never stored.
+4. **True vs believed history.** Truth is the event log. Belief is the log plus **claims**: `Claim {id, holder (people), about (event or entity), assertion, kind: 'as-told' | 'misattributed' | 'mythic', createdBy (event)}`. The UI offers "true" and "as told by …" views of any page and of the chronicle. Ruin discovery (§3.11) is the first producer of claims.
+5. **Names are etymons, not strings.** `NameRef {language, morphemes[], coinedAt, coinedBy (event)}`. The surface form at year y applies the language's ordered sound-change rules dated ≤ y along its ancestry (§3.8), memoized on (NameRef, rule cursor) in an LRU. A rename is a new `namedBy` edge, so every place keeps its name history. Conquerors keep an old name (repaired to their phonotactics), translate it (via the morphemes' meanings) or replace it, chosen by xenophilia, language distance and time.
+6. **The farming gate is an invariant, not a tunable** (kill criterion "a city before farming"). No settlement at all exists without `cultivation`, and agriculture needs domesticable plants in reach (§3.7). The session 9 batch fails any world that violates it.
+7. **Decision contract** (§4): observe → legal actions → submit → validate → apply, the same for AI agents and human players, with human choices recorded as events so replays are exact.
+8. **Tech nodes** have knowledge (with OR-groups), society and resource requirements (§7), and every acquisition is recorded with its method (§3.9).
+9. **Memory discipline.** Hot state (typed arrays, struct-of-arrays tables) holds only live entities. Dead individuals are culled unless a tier-A event, an artifact or a claim references them (the Dwarf Fortress pattern). Territory history is stored as run-length diffs per keyframe. Budgets are soft and enforced by culling, not by hard caps on languages or peoples.
+10. **Overlay/query boundary.** The UI never reverse-engineers state. Ranges, territories, influence and heatmaps come from a simulation `overlay(entity, kind, year)` query that returns per-cell values for the colorizers (§5 layer system).
+
 ### 2.5 State fingerprint
 
 `fingerprint = hash64(…)` is two independent MurmurHash3-style 32-bit lanes with different seeds, printed as 16 hex digits. It is fed, in this fixed order:
@@ -212,6 +231,32 @@ The **scheduler** keeps a `nextTick` per system and processes the earliest due t
 
 ### 3.1 Planet formation and tectonics
 
+**Pipeline (adopted Dec 2026, see §11).** The physical world is built by processes, not decorated afterwards: *warped tectonic shape → tectonic uplift and isostasy → erosion that also deposits (sediment moves downhill along the river network) → hydrology → climate with moisture recycled over land*, and every stage is judged against Earth-calibrated diagnostics (§3.1a, §10), not by eye alone. Relief that only a renderer adds (§5.1) never changes the land/sea or the sim's numbers.
+
+#### 3.1a Earth-preset targets (judged by `scripts/worldstats.ts`, the unit tests and the session 9 batch)
+
+Measured with `node scripts/worldstats.ts S 1200 300 TESTWRLD ALPHA001 BRAVO002` (and 50 Myr steps to 1.5 Gyr for the supercontinent), after the session 2 sediment routing, recycling and lakes. Ranges are over the three seeds at 300–1,200 Myr unless noted.
+
+| Diagnostic | Target band (Earth preset) | Measured (Dec 2026, size S) |
+|---|---|---|
+| Land fraction | 26–32 % at ocean 71 % | 25–35 % (in band or slightly high) |
+| Land below 200 m | 22–30 % (interpolated: 17 % of land is below 100 m) | 22–34 % ✅, except BRAVO002 at 300 Myr (8 %) |
+| Land below 1 km | 65–75 % | 69–77 % ✅ |
+| Median land elevation | 380–500 m (ETOPO1 ≈ 420 m, Kossinna ≈ 466 m) | 369–577 m, mostly in band ✅ |
+| Mean land elevation | 750–900 m | 763–1,025 m, mostly in band ✅ |
+| Land above 3 km | 1–3 % | 5–7 % ⚠ high (above 5 km: 0–2 % ✅) |
+| Endorheic land | 15–22 % (MERIT: 18.8 %) | 4–17 %, typically 10–12 % ⚠ low |
+| Lake area | 1–3 % of land, long-tailed sizes | 2.1–3.1 % ✅ (size distribution not measured) |
+| Continental share of precipitation from land ET | 35–45 % (van der Ent: 40 %) | 36–40 % once land plants exist ✅ (13–14 % before, bare soil) |
+| Mean land precipitation | ≈ 800 mm/yr | 455–842 mm/yr |
+| Precipitation 2,000 km inland ÷ coast (mid-latitude westerlies) | ≥ 0.45 | rarely measurable: few points are 1,500–2,500 km from the sea at 35–60° |
+| Farthest point from the sea | ≈ 2,500 km (Eurasia; Africa 1,800, N. America 1,650) | 1,000–1,900 km (was 835–990 km before sediment routing) |
+| Supercontinent (largest continental-crust body ≥ 75 % of continental crust) | 1–3 assemblies per Gyr, 15–30 % of time assembled; median cycle 300–700 Myr | 0–4 assemblies in 1.5 Gyr, 0–50 % of the time assembled ⚠ (one seed in band, others low; sutures, §3.1 step 7) |
+| Craton elongation (PCA axis ratio) | median 1.8–3 | aspect 1.6–3.2 by construction; to measure after drift |
+| Plate speeds | slab-attached oceanic 4–10 cm/yr, continent-heavy 1–4 cm/yr | ω 0.02–1.6 °/Myr ≈ 0.2–18 cm/yr at R⊕; to measure the distribution |
+
+The bands are wide on purpose: single worlds vary, and several are interpolations (the "below 200 m" bin is not printed in any source). The numbers that produce them are engineering starting points for session 9, not literature constants.
+
 **Planet parameters** come from the settings: radius R = R⊕ · size, surface gravity g (in g⊕), axial tilt ε, day length D (hours), suns {Lᵢ}, moon count, ocean fraction o, magic μ, harshness h.
 
 **Surface temperature during formation:** `Ts(t) = Teq + (1800 − Teq) · exp(−t / 30 Myr)` (K), where `Teq` is the radiative equilibrium from the suns. The surface is a magma ocean while Ts > 1300 K (shown as glowing lava). Oceans condense once Ts < 400 K; until then sea level is −∞ and there is no hydrology.
@@ -237,7 +282,7 @@ The **scheduler** keeps a `nextTick` per system and processes the earliest due t
 5. *Aging and decay:* `age += dt`; `orogeny ← orogeny · exp(−dt / 60 Myr)`; `volc ← volc · exp(−dt / 5 Myr)`.
 6. *Kinematics* (ω in °/Myr): `ω ← ω·(1 − 0.02·dt·contFrac) + 0.25·dt·subFrac + 0.02·dt·(0.6 − ω)`, then **collision drag** `ω ← ω·exp(−1.2·dt·collFrac)`, clamped to [0.02°, 1.6°]. `contFrac` is the plate's continental fraction, `subFrac` the fraction of its boundary where its oceanic crust is consumed (slab pull), and `collFrac = min(1, collisionCells / (3.5·√plateCells))`, so continents that have collided lock up instead of grinding each other away. The axis random-walks by `0.05·dt` radians, using a hash keyed by (plate, tick).
 6b. *Crustal spreading:* continental thickness diffuses between continental neighbours (Jacobi, from a snapshot, so order-independent and volume-conserving). The flow is **nonlinear**: only thick, hot crust flows fast (orogenic collapse), with factor `a·S(t_max) + a_low`, where `a = min(0.6, κ·dt/ℓ²)/6` with κ = 1500 km²/Myr, `a_low` the same with κ = 300 (slow creep and sediment redistribution), ℓ the cell spacing, t_max the thicker of the pair and S the smoothstep from 38 to 50 km. So cratons at normal thickness keep their roots instead of draining into thin accreted margins. Thickness is then clamped to [5, 110] km, and any continental crust still above 70 km gives its excess at once to continental neighbours below 70 km, in proportion to their room (what finds no room waits for the next tick). Continental crust thicker than 35 km also sheds `a·0.5·(thick − 35)` onto oceanic neighbours of the same plate (passive margins build out). This is orogenic collapse plus sediment spreading, and it keeps continents coherent instead of spiky.
-7. *Suture* (from session 2): if `collisionArea[p][q] > 0.35 · area(smaller plate)` for 3 consecutive ticks, merge the smaller plate into the larger. Each particle moves to frame cell `locate(Q_larger⁻¹·Q_smaller·pos[s])` of the larger plate; a collision keeps the thicker particle. Record the event `suture`.
+7. *Suture* (session 2, Part B item 1; **not built yet** — collision drag stops the grinding meanwhile; sutures are also stored with their age, `sutureAge`, so later rifts can reopen them): if `collisionArea[p][q] > 0.35 · area(smaller plate)` for 3 consecutive ticks, merge the smaller plate into the larger. Each particle moves to frame cell `locate(Q_larger⁻¹·Q_smaller·pos[s])` of the larger plate; a collision keeps the thicker particle. Record the event `suture`.
 8. *Rift* (from session 2; the rift line is roughened by `0.16·fbm(pos·3.5)`, 5 octaves, keyed by tick, so new margins are ragged): `heat_p += dt · (contArea_p / A − 0.08)` and `heat ≥ 0`. When `heat_p > 22·(1 − 0.5h)` Myr (tune) and the plate holds more than 12 % of the sphere, split it. The split is the great circle through the plate's area-weighted centroid, with its normal drawn from the plate's random stream. One half becomes a new plate id with the same Q_p and the same frame cells. The two halves get axes chosen so they diverge: the new Euler axis is the old axis rotated by 90° about the centroid. `heat` resets. Record the event `rift`.
 
    This insulation, rifting and suturing is what produces a supercontinent cycle with a period of roughly 300–700 Myr.
@@ -246,7 +291,18 @@ The **scheduler** keeps a `nextTick` per system and processes the earliest due t
    - continental: `e = 300 + 150·(thick − 35)` m
    - then `e = e_sea_relative / g` for positive relief (lower gravity, higher mountains), clamped to `[−11000, 9000/g]`.
 
-**Erosion (every tectonic tick, once oceans exist):** each continental particle above sea level relaxes toward a **graded base level**: the level land wears down to is `ℓ_c = L + 40 m + 0.16 m/km · d_c`, with d_c the cell's distance to the sea (breadth-first over the grid, times the cell spacing in km), so coastal plains end up low and interiors a few hundred metres up, as graded river profiles do. The base thickness is `b = clamp(35 + (ℓ_c·g − 300)/150, 28, 40)` km (the thickness whose isostatic surface stands at ℓ_c), and `thick ← b + (thick − b)·exp(−dt / τ_e)` with `τ_e = 18 Myr / (0.3 + P/1500) · (1 + 150/(r + 100)) · 1500/(r + 1500)`, r = max(0, e − ℓ_c) the relief: wet mountains wear down faster, high ranges quickly and low plains slowly. Accretion (arc growth turning oceanic crust continental) only takes crust that stands within 1.5 km of sea level, so deep sediment-filled basins stay ocean floor. Erosion is **mass-conserving**: the removed volume (thickness × area) is spread by area over the oceanic cells that touch continental crust of their own plate (sediment on the margins, thickness capped at 40 km), and margins that grow thick enough convert to continental crust in the arc-growth rule while the continental area is below target. From session 2 the volume follows `flowTo` to river mouths instead, building deltas.
+**Erosion (every tectonic tick, once oceans exist):** each continental particle above sea level relaxes toward a **graded base level**: the level land wears down to is `ℓ_c = L + 40 m + 0.16 m/km · d_c`, with d_c the cell's distance to the sea (breadth-first over the grid, times the cell spacing in km), so coastal plains end up low and interiors a few hundred metres up, as graded river profiles do. The base thickness is `b = clamp(35 + (ℓ_c·g − 300)/150, 28, 40)` km (the thickness whose isostatic surface stands at ℓ_c), and `thick ← b + (thick − b)·exp(−dt / τ_e)` with `τ_e = 18 Myr / (0.3 + P/1500) · (1 + 150/(r + 100)) · 1500/(r + 1500)`, r = max(0, e − ℓ_c) the relief: wet mountains wear down faster, high ranges quickly and low plains slowly. Accretion (arc growth turning oceanic crust continental) only takes crust that stands within 1.5 km of sea level, so deep sediment-filled basins stay ocean floor.
+
+**Planned (session 2, Part B item 2): transport-limited erosion and deposition along the river tree.** The relaxation above is the current lowland generator. It is replaced by stream power on the hydrology tree: detachment `E = K·A^m·S^n` (m/n ≈ 0.5, n = 1, solved implicitly in O(N) from the outlets upward) and deposition wherever the transport capacity `Kt·A·S` falls below the incoming sediment flux, with Airy rebound of about 0.8·Δh when crust is removed (so old orogens persist as uplands) and the rest of the flux carried to the mouth to build deltas and shelves. Order per tectonic tick: uplift → isostasy → 3–10 erosion sub-steps → hydrology; climate every 2–5 tectonic ticks and at the end. Mass is conserved exactly (a unit test sums crust volume plus sediment before and after). K is set so an orogen's height half-life is 60–120 Myr; Kt (0.3–3) is tuned against the land-below-200 m band. A monotone shaping curve on non-orogenic land is allowed only as the last ±5-point correction, never as the main lowland source. The routing below is kept: stream power changes where and how fast crust is removed, not where the sediment goes.
+
+**Built (session 2): sediment follows the rivers.** Erosion is **mass-conserving** and local. Each cell's eroded volume (thickness × area) walks down `flowTo` (from the last climate job, lag-1) to its *mouth*: the first cell under the sea, or the end of a closed basin. There it fills the sea ring by ring, breadth-first, for up to `DELTA_RINGS = 8` rings:
+- a sea closed off on continental crust is filled to `INLAND_FILL_DEPTH_M = 20` m below sea level, so inland seas silt up into lowland plains;
+- flooded continent open to the ocean is filled to a shelf at `SHELF_DEPTH_M = 130` m (Earth's shelf break);
+- oceanic crust is filled to `SLOPE_DEPTH_M = 200` m.
+
+A mouth on the open sea keeps only `DELTA_KEEP = 0.25` of its load. The rest goes down the slope to the deep ocean and is spread over the oceanic margins of the continents, as in session 1 (thickness capped at 40 km), where most of it is later subducted. That deep-sea share is the sink that holds continental volume, and so freeboard and land fraction, in balance: without it, land rose to 35–39 %. A particle that shows in two cells takes fill only through its first cell, so the volume placed equals the volume routed (unit-tested to float32 precision). Mouths are processed in cell order, so the result depends only on the state.
+
+**Built (session 2): graded to the open sea.** The erosion base level rises `GRADE_M_PER_KM` per km of distance to the *open* sea: sea water connected to oceanic crust. A closed sea on a continent is not a base level for the land around it. Before this change it was, and it caused a feedback that shattered continents: a flooded interior lowered the base of the land around it, which then flooded too. By 900 Myr the test seeds were archipelagos whose deepest interior was under 1,000 km from the sea.
 
 Measured (session 1, test seed, size M): land hypsometry at 1.2 Gyr 11 % below 200 m, 48 % at 0.2–1 km, 33 % at 1–3 km, 7 % at 3–5 km, 1 % above 5 km (Earth: about 25/40/26/8/1). Session 2 (`scripts/worldstats.ts`, three seeds at size S, 150 Myr–1.2 Gyr): land 21–30 %; cumulative land below 200 m ~20–40 % (dipping to 4–14 % at checkpoints just after a sea-level fall), below 500 m 50–64 %, below 1 km 70–80 %, below 2 km 86–92 %, above 5 km 1–2 %; 2–8 land masses over 1 % of the land, the largest ≤ 56 %.
 
@@ -261,6 +317,8 @@ Measured (session 1, test seed, size M): land hypsometry at 1.2 Gyr 11 % below 2
 Inputs: per-cell latitude φ, elevation, ocean or land, ice, the suns, tilt ε, day length D, orbital forcing, and the global aerosol and impact forcing from disasters.
 
 **Insolation.** For declination δ (k = 0..11 months, `δ = ε·sin(2πk/12)`), daily-mean insolation is `Q(φ,δ) = (S/π)·(h₀ sinφ sinδ + cosφ cosδ sin h₀)` with `cos h₀ = clamp(−tanφ·tanδ, −1, 1)`, where `S = 1361 W/m² · ΣLᵢ`. The annual mean and seasonal amplitude are computed for 180 latitude bands and linearly interpolated per cell. Two suns sum their luminosity; a distant companion adds a second annual cycle used only for rendering.
+
+**Planetary scaling (session 9 tuning candidate).** The equator-to-pole contrast rises with rotation rate, gravity and radius and falls with atmospheric mass (Kaspi & Showman 2015). Above 54° obliquity the poles receive more annual sunlight than the equator. A heuristic diffusivity fit, `D = D⊕·(Ω/Ω⊕)^−0.6·(g/g⊕)^−0.3·(R/R⊕)^−0.5·(p/p⊕)^0.7` clamped to 0.2–5× Earth, replaces the current `(24/D_h)^0.5/R` form only if the stress worlds (§10) show they look too alike. The exponents are fits to published trends, not published values.
 
 **Energy balance model** (North 1975) on the 180 bands, relaxed to steady state by 700 SOR sweeps (ω = 1.8, fixed band order):
 `0 = Q(φ)·(1−α(T)) − (A + B·T) + D·∂/∂x((1−x²)∂T/∂x)` with x = sin φ, A = 203.3 W/m², B = 2.09 W/m²/°C, and `D = 0.55 · (24/D_h)^0.5 / R` (R in Earth radii; faster spin and a bigger planet mean less heat transport). Albedo: α = 0.62 where T < −10 °C, otherwise the ice-free `α = 0.31 + 0.08·P₂(x)` (`P₂ = 1.5x² − 0.5`, brighter at high latitude from low sun and cloud), with a smooth step 4 °C wide. Measured: Earth settings give a global mean of 16.3 °C, equator 28.7 °C and pole −8.5 °C; luminosity 0.85 freezes into a snowball. Greenhouse: `A − 20·log₂(CO₂/280)`. CO₂ evolves from 280 ppm, raised by volcanism and lowered by plant cover (session 4).
@@ -278,6 +336,10 @@ Inputs: per-cell latitude φ, elevation, ocean or land, ice, the suns, tilt ε, 
 - Iteration: `q'[c] = E_c + Σ_n w(n→c)·q[n]·(1 − r[n])`, where `r[c] = clamp(0.12·P_lat + 0.6·uplift_c + 0.1·conv_c, 0, 0.9)` and `uplift_c = max(0, ŵ_c · ∇e_c)/(500 m per cell)`, which is what produces orographic rain on windward slopes.
 - `precip_c = 1250 mm · r[c]·q[c] / q̄`, scaled so that the global area-weighted mean equals `1000 · clamp(o/0.7, 0.2, 1.3)` mm/yr (a drier world rains less). The rain shadow emerges because moisture is depleted on the windward side.
 
+**Moisture recycling over land (session 2; the main fix for dry continental interiors).** Without it, rain over a continent is only ocean moisture being used up, so interiors dry out after a few cells. On Earth about 40 % of land precipitation comes from land evaporation, and 57 % of land evaporation falls again on land (van der Ent et al. 2010). Each land cell returns part of the rain that fell on it to the column above it, which carries it on downwind. **Built (session 2):** `ET_c = P_c·B(PET_c/P_c)` with the Budyko curve `B(φ) = √(φ·tanh(1/φ)·(1 − e^−φ))`, so wet cells return about PET and dry cells nearly all their rain; before land plants exist the result is multiplied by `BARE_SOIL_ET = 0.35`. PET is a linear temperature stand-in, `clamp(50·(T + 3), 0, 1900)` mm/yr, until the Hargreaves-style PET of §3.4 replaces it. The precipitation solve runs `RECYCLE_PASSES = 5` outer passes: each turns the previous pass's land rain into a land moisture source and re-runs the Jacobi transport above. Global precipitation stays at its target, so recycling moves rain from the oceans onto land rather than adding water. With `diagnostics` set, a second transport of the land source alone measures the recycled share (moisture is linear in its sources). *Why Budyko and not the first plan's `r·min(P, PET)·veg` with r ≈ 0.62:* that form plateaued at a 21–23 % recycled share however many passes ran, because it under-evaporates dry land. The Budyko form gives 33–36 % with the same transport, and it is the standard catchment-scale law. Targets (§3.1a): the land-ET share of continental precipitation 35–45 %; precipitation 2,000 km inland at least 0.45 of the coastal value in the mid-latitude westerlies; a Eurasia-sized interior gets at least 250 mm/yr outside rain shadows.
+
+**Rain shadows** come from depletion on the windward side (above). Planned refinements (session 9, if the transects need them): foehn drying in the lee (PET × (1 + 0.1 per km of barrier height), decaying over about 300 km); scaling checks so that a range under 1 km keeps the lee at ≥ 70 % of the windward rain and one of 4 km or more cuts it to ≤ 25 %.
+
 **Clouds:** `cloud = clamp(0.15 + 0.5·r·q/q̄ + 0.25·P_lat − 0.2·subsidence, 0, 1)`.
 
 **Ice:** land `ice = smoothstep(−8, −14, tempMean)`; ocean `seaIce = smoothstep(−1, −4, tempMean − tempAmp)` (the renderer animates it seasonally from tempMean ± tempAmp).
@@ -287,12 +349,14 @@ Inputs: per-cell latitude φ, elevation, ocean or land, ice, the suns, tilt ε, 
 ### 3.3 Hydrology
 
 1. **Priority-flood** (Barnes et al. 2014, the ε variant). Seeds are all ocean cells (e < L). If there are none, the seed is the lowest cell, which becomes a terminal basin. Cells are popped in ascending `(filledElevation, cellIndex)` order from a binary heap. Each neighbour gets `filled = max(e, filled_parent + 0.01 m)` and `flowTo = parent`. Every land cell therefore drains along a non-ascending path to the ocean or to a basin. Ties are broken by index.
-2. **Lakes:** `lake_c = filled_c − e_c` where that is above 0.5 m.
-3. **Endorheic basins (from session 2):** for each depression (a connected set of cells with lake > 0), compute inflow `I` (accumulated runoff) and evaporation `E_lake(h) = area(h)·ev(T)`, with ev = 1.2·clamp((T+5)/30, 0.05, 1.5) m/yr. If I < E_lake at the spill level, the lake is terminal: its level is lowered to the h where E = I, its outlet `flowTo = −1`, and its basin id is marked endorheic. Otherwise it spills.
-4. **Flow accumulation:** visit cells in reverse priority-flood order (highest first) and `acc[c] += runoff_c` with `runoff = max(0, P − ET(T))·area`, where `ET = clamp(300 + 25·T, 0, 1200)` mm/yr, then `acc[flowTo[c]] += acc[c]`. `discharge = acc / 31.5e6` m³/s.
+2. **Depressions:** connected land cells with `filled_c − e_c > 0.5 m`. The ε fill drains each toward one outlet, the cell whose receiver lies outside it.
+3. **Water-balance lakes and closed basins (built, session 2).** Depression cells take all the rain that falls on them, and evaporate as open water at `LAKE_EVAP·PET` (1.2 × the §3.2 PET). When the upstream-first accumulation reaches an outlet, the full lake's evaporation is taken from what arrived. A surplus spills on downstream, and the whole depression is lake (`lake = filled − e`). A deficit closes the basin, and three things follow. Only its lowest cells are wet: in order of ground height, until their evaporation uses the inflow, with the surface at the highest wet cell's ground. Every cell of the depression drains to the floor (its lowest cell), whose `flowTo = −1`. And no discharge is drawn across the bed, so rivers end where the basin begins. The budget is returned and tested: inflow = to the sea + evaporated. Simplification: a cell below sea level is sea even when no strait connects it to the ocean (a Caspian- or Dead-Sea-like low lake is not modelled); such inland seas silt up instead (§3.1).
+4. **Flow accumulation:** visit cells in reverse priority-flood order (highest first) and `acc[c] += runoff_c` with land `runoff = max(0, P − ET)·area`, where ET is the Budyko ET of §3.2 (so runoff and moisture recycling agree), then `acc[flowTo[c]] += acc[c]`. `discharge = acc / 31.5e6` m³/s.
 5. **Rivers:** cells with discharge > 40 m³/s. Discharge is physical (m³/s), so the same rivers appear at every resolution; finer grids just trace them with more segments. Strahler order is computed from the tree. A delta is where a river with Q > 500 m³/s enters an ocean cell shallower than 200 m.
 
 **Guarantee (tested):** following `flowTo` from any land cell reaches an ocean cell or a terminal basin in at most N steps. It never cycles.
+
+**Targets and status.** Endorheic land 15–22 % on the Earth preset (MERIT-Plus: 7,738 basins, 18.8 % of land), under 5 % on wet worlds, 30–50 % on harsh dry ones; lakes 1–3 % of land with a long-tailed size distribution. The water-balance lakes of step 3 make endorheism climate-driven. Measured (Dec 2026, size S, 3 seeds, 300–1,200 Myr): endorheic land 4–17 % (typically 10–12 %, below band), lakes 2.1–3.1 % of land (in band). Lake identities with `firstSeen`/`lastSeen` (so history can name "the dried sea of X") come with the feature registry in session 7. River **sinuosity** (meanders), braided reaches and drawn distributaries are visual only, stored per reach and drawn by the renderer (session 3); the flow tree stays the simulation truth. On near-ties (receiver slopes within 5 %) the priority flood already resolves by the total order (elevation, then cell id).
 
 ### 3.4 Biomes
 
@@ -322,6 +386,30 @@ From `T = tempMean`, `A = tempAmp`, `P = precip` and elevation, checked in this 
 | 19 wetland | discharge > 200 m³/s, slope < 0.2 %, P > 500 |
 | 20 barren | no land plants yet (Formation, Geologic and early Biologic) |
 | 21 lava | Ts > 1300 K |
+
+**Target classification (adopted Dec 2026; implemented with the session 2 climate tuning, Part B item 3).** A Whittaker (T, P) lookup breaks on extreme tilt, very long days and two suns, where a mean temperature hides the seasons. Land biomes are instead classified on four axes computed from the climate already available (monthly temperature from `tempMean ± tempAmp` on the 12 insolation months, the sign set by hemisphere):
+- **GDD5**: growing degree-days above 5 °C;
+- **AI = P/PET**: aridity index, PET from a temperature-based formula (Hargreaves-style, scaled by day length);
+- **Tmin**: the coldest month's mean;
+- **S**: seasonality (the annual range relative to the mean).
+
+| Biome | GDD5 | AI | Tmin (°C) | Other |
+|---|---|---|---|---|
+| Ice sheet | < 50 | — | — | snow balance > 0 |
+| Tundra | 50–600 | > 0.2 | — | |
+| Boreal forest | 600–1,500 | > 0.5 | < −10 | |
+| Temperate forest (broadleaf) | 1,500–4,000 | > 0.75 | −15 to 5 | |
+| Temperate rainforest | 1,000–4,000 | > 1.5 | > −5 | |
+| Temperate grassland / steppe | > 800 | 0.2–0.6 | < 0 | high S |
+| Mediterranean shrubland | > 2,000 | 0.3–0.8 | > 0 | winter-wet |
+| Tropical rainforest | > 5,500 | > 1.3 | > 18 | low S |
+| Tropical seasonal forest | > 5,500 | 0.7–1.3 | > 15 | high S |
+| Savanna | > 4,000 | 0.3–0.8 | > 10 | |
+| Hot / cold desert | > 4,000 / < 4,000 | < 0.2 | — | |
+| Wetland (overlay) | — | — | — | flat, high flow accumulation |
+| Alpine | lapse-reduced | — | — | 6.5 K/km scaled by g |
+
+The biome ids above stay the same (saves and colours keep working); only the rule that picks them changes, and the ocean, ice, lake, barren and lava rules stay first. Köppen–Geiger is a derived display layer (session 3), never a simulation input.
 
 ### 3.5 Disasters
 
@@ -376,7 +464,7 @@ Rates are per year, multiplied by the harshness factor `H = 10^(2·(h − 0.65))
 
 Growth: `pop' = pop + r·pop·(1 − pop/K)·dt`, clamped to ≥ 0. r = 0.0008 for foragers, 0.003 for farmers and 0.006 classical. After Industrialization, r = 0.012 falls to 0.002 with Medicine and urbanization (the demographic transition). Migration is a conservative Jacobi flux `F = 0.02·(pop_c/K_c − pop_n/K_n)·pop_c/deg` when positive and passable. Sea crossings need Rafts (≤ 1 cell), Sailing (≤ 3) or Navigation (any).
 
-**Settlements require Cultivation.** This is a hard check in `foundSettlement`: a polity without Cultivation is never offered the option, and the engine rejects it anyway. A settlement is founded at a cell with farmed population ≥ 100 urban-equivalent and no settlement within 2 cells; the best attractiveness (river, coast, fertility, defensibility) wins. Urban population `U = u(tech)·Σ_catchment pop·area·attract`, with u = 0.05 (farming), 0.12 (classical), 0.2 (medieval), 0.5 (industrial) and 0.8 (modern). Size classes: village ≥ 100, town ≥ 2,000, city ≥ 10,000, metropolis ≥ 1,000,000. A settlement under 50 people for 30 years is abandoned and becomes a **Ruin**.
+**Settlements require Cultivation** (the farming gate, §2.6 item 6). Cultivation itself needs intensified foraging first (a sedentary band using a rich, reliable food base) and **at least two domesticable plant species within about 300 km**; mixed farming (`K_pastoral` plus `K_farm`) also needs a domesticable animal. Earth-like worlds should get 3–10 independent farming origins; a high-oddness world may get none, which is a valid hunter-gatherer world, not a failure. (A sedentary fishing village without farming is a possible later addition, capped at village size; it is not planned.) This is a hard check in `foundSettlement`: a polity without Cultivation is never offered the option, and the engine rejects it anyway. A settlement is founded at a cell with farmed population ≥ 100 urban-equivalent and no settlement within 2 cells; the best attractiveness (river, coast, fertility, defensibility) wins. Urban population `U = u(tech)·Σ_catchment pop·area·attract`, with u = 0.05 (farming), 0.12 (classical), 0.2 (medieval), 0.5 (industrial) and 0.8 (modern). Size classes: village ≥ 100, town ≥ 2,000, city ≥ 10,000, metropolis ≥ 1,000,000. A settlement under 50 people for 30 years is abandoned and becomes a **Ruin**.
 
 **Polity levels:** band (≤ 150; splits at 150 into a new band whose culture drifts) → tribe (connected culture population > 500) → chiefdom (> 5,000, Cultivation, surplus) → kingdom (> 50,000, a town ≥ 5,000, Writing or Law Code) → nation (Printing and > 1 M) → empire (≥ 3 cultures, or conquered 2 or more kingdoms). Every transition is an event.
 
@@ -402,6 +490,8 @@ Growth: `pop' = pop + r·pop·(1 − pop/K)·dt`, clamped to ≥ 0. r = 0.0008 f
 
 **Sound change:** a language draws a new change every 80–250 years from a catalogue of about 40 realistic rules: lenition (p > f, t > θ, k > x > h), intervocalic voicing, palatalization (k > tʃ before front vowels), final-consonant loss, cluster simplification, vowel chain shifts, unstressed-vowel reduction, umlaut, nasal assimilation, rare metathesis. The **display form of a name at year y** is the proto-form passed through every rule of its language (and its ancestors) dated ≤ y. The same river therefore has different names in different eras, and related languages share recognizable cognates.
 
+**Names** are `NameRef` etymons (§2.6 item 5), never stored strings. The rule draw for a language uses the random stream keyed by `(worldSeed, languageId, epochIndex)`, so adding a language never changes another's history. Rules that would undo a recent rule (within 500 years) are not drawn, and a light guard skips a rule if it would make more than about 15 % of the core roots homophonous or shrink a word below 2 segments. The catalogue stays at about 40 rules in session 5; a larger parameterized library (the research report suggests about 150 templates) is a later refinement, judged by whether names drift coherently: the session 5 test is that at least 70 % of names change by an edit distance of 2 or more over 2,000 years while staying pronounceable.
+
 **Splits:** a culture group cut off for over 400 years, or split politically, forks its language (the child copies the rule history). Family trees come from parent links.
 
 **Romanization:** every phoneme maps to one Latin spelling (ʃ→sh, θ→th, x→kh, ŋ→ng, …), with an optional diacritics mode.
@@ -414,6 +504,8 @@ Growth: `pop' = pop + r·pop·(1 − pop/K)·dt`, clamped to ≥ 0. r = 0.0008 f
 - **Conquest:** taking a city of B gives each T known by B and available to A with probability 0.5. Method: `conquered`.
 - **Loss:** for each known T whose society or resource requirement has failed for 25 or more years, `p_loss = fragility_T·0.02·dt`. Loss is recorded with its year, and dependents of the lost tech get ×3 fragility. **Rediscovery** costs 40 % of cost if the polity holds ruins or artifacts of a culture that knew T. Method: `rediscovered`.
 - **Branch points:** at a tech flagged `branchPoint`, the agent gets a `chooseBranch` decision over the paradigms it qualifies for. Arcane needs magic ≥ 0.15 and mana in the territory; biotech needs a domesticated-species count of at least 6. The chosen paradigm is stored and multiplies the costs of the other paradigms by 3.
+- **Acquisition record:** every gain or loss appends `{tech, holder, year, method: initial|invented|traded|conquered|gifted|rediscovered|lost, source?, event}` to the holder's `techLog` and a tier-A event; the tech page, the chronicle and rediscovery read from it.
+- **Session 6 audit of the tech graph:** every node should have at least one society or resource requirement, and at least 20 % of nodes an OR-path (`knowledgeAny`, e.g. bronze from copper and tin *or* arsenical copper), so the graph is a web, not a ladder. Resource fit makes paths depend on geography (an iron-poor people goes bronze → maritime). This is an audit of the existing 93 nodes, not a rewrite.
 - **Invariant (kill criterion):** every acquisition calls `assertAvailable(polity, tech)`, so all five methods (invented, traded, conquered, rediscovered, initial) pass through one gate. A test runs batches and counts violations, which must be 0.
 
 ### 3.10 Legends (session 7)
@@ -452,6 +544,17 @@ Code: `src/sim/decisions/types.ts`, `broker.ts`, `utilityAgent.ts`, `replayAgent
 - The agent returns an option id, synchronously or as a Promise. A pending Promise (a human player) pauses the simulation at that decision point; AI agents are synchronous.
 - The broker **validates** the response: an option id that is not in the request is rejected, the default option is used, and an `illegal_decision` diagnostic is logged. Every resolved decision is appended to the decision log `(seq, year, actor, kind, optionId)`, so a `ReplayAgent` can reproduce a run exactly.
 - Agents get randomness only through the `DecisionRng` passed in, which is keyed by `hash32(worldSeed, 'decision', seq)`. That keeps them deterministic and independent of evaluation order.
+- **The contract, named** (locked Dec 2026, §2.6 item 7). The broker already implements it; the names are how later sessions should talk about it:
+
+  | Phase | Current code | Rule |
+  |---|---|---|
+  | observe | `DecisionRequest.context` (numbers about the actor) | Only what the actor could know: filtered by its knowledge (fog of war, believed history from session 7). Agents never get raw world state. |
+  | legal actions | `DecisionRequest.options` | The engine enumerates every legal option with typed parameters. |
+  | submit | the agent returns an option id | Plain serializable data. |
+  | validate | the broker rejects unknown ids (`illegal_decision`) | Pure; re-checked when applied. |
+  | apply | the engine applies the chosen option | Effects happen only through events; simultaneous choices are applied in ascending actor id. |
+
+  A human player is an actor whose choices come from the UI through the same functions, recorded in the decision log (and as events), so a replay is exact. The action families grow per session: research focus and branches (6); found settlement, migrate, war and peace, trade, policy and government (5); wonders, artifacts and religious reform (7).
 - The `UtilityAgent` scores `U(o) = Σ_k weight_k(context)·feature_k(o) + τ·Gumbel(rng)` and takes the argmax. The weights come from the actor's culture values (militarism weights `gain_territory` and `risk`, curiosity weights `research_speed`, and so on); τ is the temperature (0.15).
 
 ---
@@ -610,7 +713,10 @@ All of these exist as typed interfaces from session 1, so later sessions only ad
 
 ```ts
 // Event stream: every system appends WorldEvents. The sim worker batches them to the main thread.
-interface WorldEvent { seq: number; year: number; type: EventType; actors: EntityRef[]; places: PlaceRef[]; objects: EntityRef[]; data: Record<string, number|string>; }
+interface WorldEvent { seq: number; year: number; type: EventType; actors: EntityRef[]; places: PlaceRef[]; objects: EntityRef[]; data: Record<string, number|string>;
+  causes?: number[];   // seqs of the events that led to this one (§2.6 item 3; filled from session 5)
+  tier?: 'A' | 'B';    // A always kept, B cullable (C is aggregated, never logged singly); default A
+}
 
 // Narrator (session 8): template default, with Claude, Ollama and API-key slots.
 interface Narrator { id: string; label: string; available(): Promise<boolean>;
@@ -671,9 +777,59 @@ interface SnapshotStore { put(year, bytes): Promise<void>; nearestBefore(year): 
 
 ---
 
+## 10. Diagnostics, stress worlds and the tuning harness
+
+**Diagnostics** (`src/sim/landstats.ts` now; a dashboard in the Detail panel and the session 9 batch later), each compared with its §3.1a band:
+- hypsometric curve against Earth's, with the 200 m and 1 km marks; median and mean land elevation;
+- largest continental component over time, assembly count, inter-assembly interval (mean and spread), fraction of time assembled, continent rank-size slope; plate count and RMS speed; orogen-age histogram; passive vs active margin length; suture count;
+- craton elongation (PCA axis ratio) and coast fractal dimension (target 1.15–1.3);
+- endorheic land fraction, lake area and lake rank-size; Strahler order counts;
+- recycling-ratio map, five fixed precipitation transects (coast to interior), biome areas against Earth's, a Köppen map (display only);
+- render/pick agreement (§5.1).
+
+**Stress worlds.** `tests/unit/stress.test.ts` runs ten extremes at size T for invariants (no NaN, no negative quantities, land fractions at the ocean extremes, mana only with magic). Session 9 extends them to the frozen set below at real sizes, each with its own diagnostic band, plus cross-platform hashes, acyclic hydrology and render/pick agreement:
+1. Earth preset with 3 golden seeds; 2. waterworld (97 % ocean); 3. harsh dry Pangaea (15 % ocean); 4. tilt 90° (hot poles); 5. 2 g, 2 R⊕ (super-Earth flatlands); 6. 0.4 g, 0.3 R⊕ (low-gravity spires); 7. 30-day day; 8. binary suns; 9. a stagnant-lid world (no plate cycle, from a hidden regime parameter, session 9); 10. the smallest (phone) and largest cell counts.
+
+**Sameness is a failure.** These classes must look and behave differently, not only differ in numbers; the batch measures distances between their diagnostic signatures and flags worlds that are statistically boring (one blob continent, no rivers) or cluttered.
+
+## 11. Research absorption (Dec 2026)
+
+An external systems-design report ("Worldgen: Complete Systems Design & Tuning Report") was written without access to this repository. It was read against the code and this document in session 2. It is a map, not a mandate: where it agrees with what exists, nothing changes; where it improves the plan, the plan above now says so, with a session; where it over-specifies, it is simplified or deferred here.
+
+**Adopted** (now in this document):
+- The physical pipeline and Earth-calibrated targets (§3.1, §3.1a): lowlands from deposition and freeboard, not from a remapping curve.
+- Moisture recycling over land (§3.2): built in session 2, with the Budyko curve in place of the report's `r·min(P, PET)·veg`, which under-recycled (§3.2 says why).
+- Transport-limited erosion with deposition and isostatic rebound (§3.1), session 2.
+- Water-balance endorheic lakes and their targets (§3.3), session 2.
+- Biome classification on GDD5, aridity, coldest month and seasonality, with Köppen as a derived layer (§3.4), session 2 climate tuning.
+- Supercontinent, hypsometry, hydrology and climate diagnostics, and the frozen stress-world set (§10), built up through session 9.
+- The history model (§2.6): `kind:base36` references over per-kind serials, time-bounded edges as the only relationship mechanism, a causal tiered event log as the source of truth with keyframes, claims for believed history, `NameRef` etymons, the farming gate as an invariant, the named decision contract, acquisition records, memory culling and the overlay query boundary.
+
+**Already done before the report was read** (session 1 and the session 2 work in progress):
+- Domain-warped, elongated cratons with fractal margins (§3.1). The report's *seed chains* (2–5 seeds along an arc, optional kink) are a possible session 9 refinement if elongation diagnostics fall below band; the warped ellipses already give aspect 1.6–3.2.
+- Ragged rifts (noise-roughened); volume-conserving collisions; graded erosion base level; accretion only near sea level.
+- One shared surface function for drawing and picking, with the land/sea sign preserved exactly (§5.1, `TerrainSampler` is the report's `surfaceAt`), and drain-the-oceans and exaggeration going through it.
+- Priority-flood with a total order (elevation, then cell id) (§3.3).
+- 12 monthly insolation slices; tech nodes with knowledge, OR-groups, society and resource requirements; acquisition methods; a decision broker that enumerates legal options and validates choices; a decision log for exact replays; append-only entity tables and an event log; names derived from proto-forms through dated sound changes.
+
+**Simplified:**
+- Sound change: about 40 rules with light guards, not a 150-template library with strict homophony caps (§3.8). The idea that matters, ordered rules and `NameRef`s, is kept.
+- Claims: three kinds (as-told, misattributed, mythic) instead of a full distortion taxonomy (§2.6).
+- Values: the existing 8 culture values; no expansion until a decision needs one.
+- Memory: soft budgets with culling, no hard caps on living languages or entities.
+- Settlement tiers and the farming gate keep the stricter existing rule (no settlement of any size without cultivation); a fishing-village exception is not planned.
+
+**Deferred to session 9 tuning, as starting points rather than constants:** the report's diffusivity exponents, rift-hazard form `h0·(1+(t/τ)²)`, slab-pull speed law, collision e-fold, random plume rifts, plate count ∝ R^1.5, hidden tectonic regime, foehn and rain-shadow scalings, and the harshness multipliers. The tectonics already have slab pull, continental drag, collision drag and heat-driven rifting; these forms replace them only if the supercontinent diagnostics fall outside band after sutures exist.
+
+**Not adopted:** anything that would rewrite the working decision broker or the 93-node tech graph now. They are audited in session 6 (§3.9), not rebuilt.
+
+---
+
 ## Change log
 
 - Session 1: initial design.
 - Session 1 (late): tectonics retuned after seeing the first globe. Continental target 1.08 → 1.4, oceanic freeboard 350 → 120 m/km, collision cap 80 → 70 km, in-plate hole healing, crustal spreading (6b), collision drag, erosion toward sea-level base level with sediment deposition on margins. Climate EBM retuned (700 SOR sweeps, ice albedo 0.62, ice-free albedo with a P₂ term, D ∝ √(24/day)/R). Render mesh changed to 4-byte encoded vertices.
+- Session 2 (research absorption): §2.6 history model locked; §3.1 pipeline and Earth-preset targets (§3.1a); planned stream-power erosion with deposition; §3.2 moisture recycling and planetary scaling notes; §3.3 hydrology targets; §3.4 four-axis biome classification; §3.7 farming-gate details; §3.8 NameRef and rule-draw determinism; §3.9 acquisition records and the session 6 audit; §4 the decision contract named; §8 `WorldEvent.causes` and `tier`; §10 diagnostics and stress worlds; §11 what was adopted, simplified and deferred, and why.
+- Session 2 (physical work after the research absorption): moisture recycling over land with Budyko ET (§3.2); sediment routed down the rivers to deltas, shelves and silting inland seas, with a deep-sea share as the continental-volume sink; erosion graded to the open sea; a 0/0 in hole healing (stage 3d) that gave a few crust particles NaN thickness fixed; diagnostics for exact median and mean height, endorheic share, interior/coast rain, farthest inland point, recycled share and the crust-body supercontinent measure (§3.1a).
 - Session 2: camera rebuilt as a quaternion "grab the globe" trackball (§5 Camera). Continents: warped-ellipse cratons, volume-conserving collisions, nonlinear crustal flow, graded erosion base level, ragged rifts, slower arc growth, accretion only near sea level (§3.1). Terrain rebuilt as CDLOD with an exact GPU cell lookup, domain-warped sampling and multiplicative relief (§5.1); occluder and placeholder planet (§5.1b); dynamic resolution (§5.4). Tier render refinement k replaced by a LOD pixel target. Save format 2.
 - Session 1 (end): default height exaggeration 18× → 10×; camera altitude fits the viewport; rivers fade in with zoom; water shaded with a flat normal; tap and hold by event timestamps with a one-frame-deferred long press; long press opens the inspector sheet at full height (not a page); sheets rise above the time and nav bars inside a clipping wrapper; hidden panels remember their dock; e2e judging rules for software GL (§9).
