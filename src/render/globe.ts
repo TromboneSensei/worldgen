@@ -134,6 +134,8 @@ export class Globe {
   afterRender: ((r: THREE.WebGLRenderer) => void) | null = null;
   /** Called when the view's heading or tilt changes noticeably (for the compass). */
   onView: ((heading: number, tilt: number) => void) | null = null;
+  /** Called on frames where the view moves (camera motion or auto-spin). */
+  onMove: (() => void) | null = null;
   private viewSent = { h: NaN, t: NaN };
   private markers: { mesh: THREE.Mesh; born: number; life: number; size: number; dir: THREE.Vector3 }[] = [];
   private markerGeo = new THREE.RingGeometry(0.75, 1, 48);
@@ -724,6 +726,8 @@ export class Globe {
     }
     this.onBeforeRender?.(dt);
     const moving = this.cam.isMoving();
+    // the ground under a still cursor changes: whatever a hover tooltip said is stale
+    if ((moving || spinning) && this.onMove) this.onMove();
     this.cam.update(dt);
     const alt = this.cam.alt;
     const hd = this.cam.heading, tl = this.cam.tilt;

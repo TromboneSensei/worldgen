@@ -82,6 +82,9 @@ export class Controller {
       this.tickDisplayYear();
       this.tickSeason(dt);
     };
+    this.globe.onMove = () => {
+      if (S.hover.value) S.hover.value = null;
+    };
     this.globe.onView = (h, t) => {
       S.viewHeading.value = h;
       S.viewTilt.value = t;
