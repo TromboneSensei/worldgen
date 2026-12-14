@@ -61,6 +61,10 @@ export class Controller {
     this.globe.setDetail(cfg.detail);
     this.globe.onStats = (s) => (S.globeStats.value = s);
     this.globe.onBeforeRender = () => this.tickDisplayYear();
+    this.globe.onView = (h, t) => {
+      S.viewHeading.value = h;
+      S.viewTilt.value = t;
+    };
     await this.globe.start();
 
     effect(() => this.globe.setMode(S.mode.value));

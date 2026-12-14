@@ -1,54 +1,169 @@
-// Orbit camera (DESIGN.md §5): eased state, inertia, exponential zoom, automatic tilt
-// toward the horizon near the surface.
+// "Grab the globe" camera (DESIGN.md §5.2).
+//
+// The view is a rigid frame (quaternion `q`) around the planet's centre: up = q·Z is the
+// direction of the surface point the camera looks at, fwd = q·Y points to the top of the
+// screen when the view is untilted, right = q·X. There are no pole limits: the frame can
+// take any orientation, and "north up" is only an action.
+//
+// Live finger input changes the frame directly, with no easing. Grabbing is exact: a grabbed
+// surface point P is kept under the finger by rotating the whole camera rig about the
+// planet's centre by the minimal rotation that takes the point now under the finger (Q) to P.
+// That is a rigid motion, so it is exact at every altitude, tilt and view offset. Beyond the
+// globe's silhouette the finger is mapped past the limb onto the far side, so a drag that
+// leaves the globe keeps turning it smoothly.
+//
+// Animated moves (fly-to, keyboard, wheel, double-tap) ease toward a target. Anchored zooms
+// (wheel, pinch, double-tap) keep the surface point under a screen position fixed while the
+// altitude changes, preserving the heading.
 import * as THREE from 'three';
 
-export interface CameraState {
-  yaw: number; // longitude of the point under the camera (world frame), radians
-  pitch: number; // latitude, radians
-  alt: number; // altitude above the unit sphere, planet radii
-  heading: number; // radians, 0 = north up
-  tilt: number; // user tilt offset, radians
+export const MIN_ALT = 0.003; // planet radii above the surface at the view target
+export const MAX_ALT = 9;
+const FLING_TAU = 0.55; // s, decay of a fling
+const FLING_WINDOW = 80; // ms of motion used to measure release velocity
+const FLING_PAUSE = 45; // ms without motion before release: no fling
+const EASE_TAU = 0.11; // s
+const NORTH = new THREE.Vector3(0, 1, 0);
+const X = new THREE.Vector3(1, 0, 0);
+const Y = new THREE.Vector3(0, 1, 0);
+const Z = new THREE.Vector3(0, 0, 1);
+
+export interface ViewState {
+  lat: number; // radians, of the view target
+  lon: number; // radians, world frame
+  alt: number; // planet radii above the target
+  heading: number; // radians, 0 = north up, positive = view turned toward east
+  tilt: number; // radians from looking straight down
 }
 
-const MIN_ALT = 0.03;
-const MAX_ALT = 9;
-const MAX_PITCH = 1.45;
-const INERTIA_TAU = 0.35;
-const EASE_TAU = 0.11;
+/** Largest tilt allowed at an altitude: a near-horizon view close to the ground, a modest one from orbit. */
+export function maxTilt(alt: number): number {
+  return 0.6 + 0.75 * smoothstep(1.6, 0.12, alt);
+}
 
-export class OrbitCamera {
+export class GlobeCamera {
   readonly camera: THREE.PerspectiveCamera;
-  cur: CameraState = { yaw: 0.9, pitch: 0.32, alt: 2.7, heading: 0, tilt: 0 };
-  target: CameraState = { yaw: 0.9, pitch: 0.32, alt: 2.7, heading: 0, tilt: 0 };
-  private velYaw = 0;
-  private velPitch = 0;
+  /** View frame (world): up = q·Z, fwd = q·Y, right = q·X. */
+  readonly q = new THREE.Quaternion();
+  alt = 2.7;
+  tilt = 0;
   dragging = false;
   reducedMotion = false;
+  /** True until the user zooms: the altitude then follows the viewport so the whole globe fits. */
+  autoFit = true;
+  /** Height of the highest terrain above the unit sphere (planet radii), for clipping planes. */
+  terrainTop = 0;
+  /** Radius of the displayed surface along a world direction (the globe installs its terrain sampler). */
+  ground: (dir: THREE.Vector3) => number = () => 1;
+
+  // animation targets (null: not animating that quantity)
+  private qT: THREE.Quaternion | null = null;
+  private altT: number | null = null;
+  private tiltT: number | null = null;
+  private anchor: { p: THREE.Vector3; x: number; y: number; r: number } | null = null;
+  // fling
+  private omega = new THREE.Vector3(); // world axis × rad/s
+  private history: { t: number; q: THREE.Quaternion }[] = [];
+  private lastMoveT = 0;
+  // view offset (panels)
   private offX = 0;
   private offY = 0;
   private wantOffX = 0;
   private wantOffY = 0;
   private width = 1;
   private height = 1;
+  private sized = false;
+  private changed = true;
 
   constructor(fovDeg = 38) {
     this.camera = new THREE.PerspectiveCamera(fovDeg, 1, 0.01, 20);
+    this.setView({ lat: 0.32, lon: 0.9, heading: 0, tilt: 0, alt: 2.7 }, true);
   }
 
-  /** True until the user zooms: the altitude then follows the viewport so the whole globe fits. */
-  autoFit = true;
-  private sized = false;
+  // ---------------------------------------------------------------- frame helpers
+  get up(): THREE.Vector3 {
+    return Z.clone().applyQuaternion(this.q);
+  }
+  get fwd(): THREE.Vector3 {
+    return Y.clone().applyQuaternion(this.q);
+  }
+  get right(): THREE.Vector3 {
+    return X.clone().applyQuaternion(this.q);
+  }
 
+  /** Frame looking down at `dir` with the given heading (radians from north). */
+  static frameAt(dir: THREE.Vector3, heading: number): THREE.Quaternion {
+    const up = dir.clone().normalize();
+    let north = NORTH.clone().addScaledVector(up, -NORTH.dot(up));
+    if (north.lengthSq() < 1e-10) north = Z.clone().addScaledVector(up, -Z.dot(up)); // at a pole
+    north.normalize();
+    const east = new THREE.Vector3().crossVectors(north, up).normalize();
+    const fwd = north.multiplyScalar(Math.cos(heading)).addScaledVector(east, Math.sin(heading));
+    const right = new THREE.Vector3().crossVectors(fwd, up);
+    return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, fwd, up));
+  }
+
+  static headingOf(q: THREE.Quaternion): number {
+    const up = Z.clone().applyQuaternion(q);
+    const fwd = Y.clone().applyQuaternion(q);
+    let north = NORTH.clone().addScaledVector(up, -NORTH.dot(up));
+    if (north.lengthSq() < 1e-10) north = Z.clone().addScaledVector(up, -Z.dot(up));
+    north.normalize();
+    const east = new THREE.Vector3().crossVectors(north, up).normalize();
+    return Math.atan2(fwd.dot(east), fwd.dot(north));
+  }
+
+  get heading(): number {
+    return GlobeCamera.headingOf(this.q);
+  }
+
+  /** Current view, or the view an animation is heading for (`final`). */
+  view(final = false): ViewState {
+    const q = final && this.qT ? this.qT : this.q;
+    const up = Z.clone().applyQuaternion(q);
+    return {
+      lat: Math.asin(clamp(up.y, -1, 1)),
+      lon: Math.atan2(up.x, up.z),
+      alt: final && this.altT !== null ? this.altT : this.alt,
+      heading: GlobeCamera.headingOf(q),
+      tilt: final && this.tiltT !== null ? this.tiltT : this.tilt,
+    };
+  }
+
+  setView(v: Partial<ViewState>, instant = false): void {
+    const cur = this.view(true);
+    const lat = v.lat ?? cur.lat, lon = v.lon ?? cur.lon;
+    const dir = new THREE.Vector3(Math.sin(lon) * Math.cos(lat), Math.sin(lat), Math.cos(lon) * Math.cos(lat));
+    const q = GlobeCamera.frameAt(dir, v.heading ?? cur.heading);
+    if (v.alt !== undefined) this.autoFit = false;
+    if (instant || this.reducedMotion) {
+      this.q.copy(q);
+      if (v.alt !== undefined) this.alt = clamp(v.alt, MIN_ALT, MAX_ALT);
+      if (v.tilt !== undefined) this.tilt = clamp(v.tilt, 0, maxTilt(this.alt));
+      this.qT = this.altT = this.tiltT = null;
+      this.place();
+    } else {
+      this.qT = q;
+      if (v.alt !== undefined) this.altT = clamp(v.alt, MIN_ALT, MAX_ALT);
+      if (v.tilt !== undefined) this.tiltT = v.tilt;
+    }
+    this.anchor = null;
+    this.omega.set(0, 0, 0);
+    this.changed = true;
+  }
+
+  // ---------------------------------------------------------------- size and insets
   setSize(w: number, h: number): void {
     this.width = w;
     this.height = h;
     this.camera.aspect = w / h;
     this.applyOffset();
     if (this.autoFit) {
-      this.target.alt = this.fitAlt();
-      if (!this.sized) this.cur.alt = this.target.alt;
+      if (!this.sized) this.alt = this.fitAlt();
+      else this.altT = this.fitAlt();
     }
     this.sized = true;
+    this.place();
   }
 
   /** Altitude at which the globe spans 88 % of the narrower field of view (portrait phones fit by width). */
@@ -69,137 +184,283 @@ export class OrbitCamera {
     this.camera.updateProjectionMatrix();
   }
 
-  /** Radians of rotation per CSS pixel of drag at the current altitude. */
-  radiansPerPixel(): number {
-    const fov = (this.camera.fov * Math.PI) / 180;
-    return (fov * Math.min(this.cur.alt, 2.5) * 0.9) / Math.max(200, this.height);
+  // ---------------------------------------------------------------- screen ↔ surface
+  /** Normalised device coordinates of a canvas-relative CSS pixel. */
+  ndc(x: number, y: number): THREE.Vector2 {
+    return new THREE.Vector2((x / this.width) * 2 - 1, -(y / this.height) * 2 + 1);
   }
 
-  drag(dx: number, dy: number, dtMs: number): void {
-    const k = this.radiansPerPixel();
-    const c = Math.cos(this.cur.heading);
-    const s = Math.sin(this.cur.heading);
-    const ex = dx * c + dy * s;
-    const ey = -dx * s + dy * c;
-    const dYaw = -ex * k / Math.max(0.3, Math.cos(this.target.pitch));
-    const dPitch = ey * k;
-    this.target.yaw += dYaw;
-    this.target.pitch = clamp(this.target.pitch + dPitch, -MAX_PITCH, MAX_PITCH);
-    const dt = Math.max(8, dtMs) / 1000;
-    this.velYaw = this.velYaw * 0.5 + (dYaw / dt) * 0.5;
-    this.velPitch = this.velPitch * 0.5 + (dPitch / dt) * 0.5;
+  /** Canvas-relative CSS pixel of a world point (and whether it faces the camera). */
+  project(p: THREE.Vector3): { x: number; y: number; front: boolean } {
+    const v = p.clone().project(this.camera);
+    const toCam = this.camera.position.clone().sub(p);
+    return { x: ((v.x + 1) / 2) * this.width, y: ((1 - v.y) / 2) * this.height, front: toCam.dot(p) > 0 };
   }
 
-  endDrag(idleMs: number): void {
-    this.dragging = false;
-    if (idleMs > 80 || this.reducedMotion) {
-      this.velYaw = 0;
-      this.velPitch = 0;
+  /**
+   * World point on a sphere of radius r under a canvas pixel. Off the globe, the pixel maps
+   * past the limb onto the far side, continuously, so grabbing and dragging work anywhere.
+   */
+  surfacePoint(x: number, y: number, r = 1): THREE.Vector3 {
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(this.ndc(x, y), this.camera);
+    const o = ray.ray.origin, d = ray.ray.direction;
+    const b = o.dot(d);
+    const c = o.lengthSq() - r * r;
+    const disc = b * b - c;
+    if (disc >= 0) {
+      const t = -b - Math.sqrt(disc);
+      if (t > 0) return o.clone().addScaledVector(d, t);
     }
+    // past the silhouette: rotate the limb point further around, in the plane of the camera,
+    // the centre and the ray, by an angle proportional to the ray's angle beyond the limb
+    const cl = o.length();
+    const ch = o.clone().divideScalar(cl);
+    const perp = d.clone().addScaledVector(ch, -d.dot(ch));
+    if (perp.lengthSq() < 1e-12) perp.copy(this.right);
+    perp.normalize();
+    const rr = Math.min(r, cl * 0.999);
+    const alpha = Math.acos(clamp(-d.dot(ch), -1, 1));
+    const alpha0 = Math.asin(rr / cl);
+    const gamma0 = Math.acos(rr / cl);
+    const g = gamma0 + Math.max(0, alpha - alpha0) * (cl / rr);
+    return ch.multiplyScalar(Math.cos(g) * r).addScaledVector(perp, Math.sin(g) * r);
   }
 
-  startDrag(): void {
+  /** True when the ray through a pixel meets the sphere of radius r. */
+  hits(x: number, y: number, r = 1): boolean {
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(this.ndc(x, y), this.camera);
+    return ray.ray.intersectsSphere(new THREE.Sphere(new THREE.Vector3(), r));
+  }
+
+  /**
+   * Rigidly turns the view so the world point p (on the sphere of radius r) lies under pixel
+   * (x, y). With `keepHeading`, the heading is then restored by turning about the axis through
+   * p itself: a rotation about that axis leaves p's place on screen exactly where it is.
+   */
+  putUnder(p: THREE.Vector3, x: number, y: number, r = 1, keepHeading = false): void {
+    const h0 = keepHeading ? this.heading : 0;
+    const qp = this.surfacePoint(x, y, r);
+    const axis = p.clone().normalize();
+    this.q.premultiply(new THREE.Quaternion().setFromUnitVectors(qp.normalize(), axis)).normalize();
+    if (keepHeading && Math.abs(this.up.y) < 0.995) {
+      for (let i = 0; i < 4; i++) {
+        let dh = this.heading - h0;
+        dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+        if (Math.abs(dh) < 1e-9) break;
+        this.q.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, dh)).normalize();
+      }
+    }
+    this.place();
+    this.changed = true;
+  }
+
+  // ---------------------------------------------------------------- live input
+  /** Starts a direct-manipulation gesture: stops animations and any fling. */
+  beginGesture(): void {
     this.dragging = true;
-    this.velYaw = 0;
-    this.velPitch = 0;
+    this.qT = this.altT = this.tiltT = null;
+    this.anchor = null;
+    this.omega.set(0, 0, 0);
+    this.history = [];
+    this.autoFit = false;
   }
 
-  /** Zoom by a factor (<1 zooms in). Optionally drift toward a picked direction (world frame). */
-  zoom(factor: number, toward?: THREE.Vector3): void {
-    const before = this.target.alt;
-    this.autoFit = false;
-    this.target.alt = clamp(before * factor, MIN_ALT, MAX_ALT);
-    if (toward && factor < 1) {
-      const frac = 1 - this.target.alt / before;
-      const yaw = Math.atan2(toward.x, toward.z);
-      const pitch = Math.asin(clamp(toward.y, -1, 1));
-      let dy = yaw - this.target.yaw;
-      dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-      this.target.yaw += dy * frac;
-      this.target.pitch = clamp(this.target.pitch + (pitch - this.target.pitch) * frac, -MAX_PITCH, MAX_PITCH);
+  /** Records the frame at an input timestamp (for the release velocity). */
+  sample(t: number): void {
+    this.history.push({ t, q: this.q.clone() });
+    this.lastMoveT = t;
+    while (this.history.length > 2 && this.history[1].t < t - FLING_WINDOW * 2) this.history.shift();
+  }
+
+  /** Ends a gesture; flings with the release velocity unless the finger paused or `fling` is false. */
+  endGesture(t: number, fling: boolean): void {
+    this.dragging = false;
+    this.omega.set(0, 0, 0);
+    if (!fling || this.reducedMotion || t - this.lastMoveT > FLING_PAUSE || this.history.length < 2) return;
+    const last = this.history[this.history.length - 1];
+    let first = this.history[0];
+    for (const h of this.history) {
+      if (h.t >= last.t - FLING_WINDOW) {
+        first = h;
+        break;
+      }
     }
+    const dt = (last.t - first.t) / 1000;
+    if (dt < 0.008) return;
+    const dq = last.q.clone().multiply(first.q.clone().invert()).normalize();
+    if (dq.w < 0) dq.set(-dq.x, -dq.y, -dq.z, -dq.w);
+    const ang = 2 * Math.acos(clamp(dq.w, -1, 1));
+    const s = Math.sqrt(Math.max(0, 1 - dq.w * dq.w));
+    if (ang < 1e-6 || s < 1e-9) return;
+    this.omega.set(dq.x / s, dq.y / s, dq.z / s).multiplyScalar(ang / dt);
+  }
+
+  /** Current fling angular velocity (world axis × rad/s). */
+  get flingVelocity(): THREE.Vector3 {
+    return this.omega.clone();
+  }
+
+  /** Twists the view by `angle` about the axis through the planet's centre and world point p. */
+  twistAbout(p: THREE.Vector3, angle: number): void {
+    this.q.premultiply(new THREE.Quaternion().setFromAxisAngle(p.clone().normalize(), angle)).normalize();
+    this.place();
+    this.changed = true;
+  }
+
+  setTilt(t: number): void {
+    this.tilt = clamp(t, 0, maxTilt(this.alt));
+    this.tiltT = null;
+    this.place();
+    this.changed = true;
+  }
+
+  setAlt(a: number): void {
+    this.alt = clamp(a, MIN_ALT, MAX_ALT);
+    this.altT = null;
+    this.autoFit = false;
+    if (this.tilt > maxTilt(this.alt)) this.tilt = maxTilt(this.alt);
+    this.place();
+    this.changed = true;
+  }
+
+  // ---------------------------------------------------------------- animated moves
+  /** Eased zoom by a factor (<1 zooms in), keeping the surface point under (x, y) fixed if it is on the globe. */
+  zoom(factor: number, at?: { x: number; y: number }): void {
+    this.autoFit = false;
+    const base = this.altT ?? this.alt;
+    this.altT = clamp(base * factor, MIN_ALT, MAX_ALT);
+    this.omega.set(0, 0, 0);
+    if (at && this.hits(at.x, at.y)) {
+      if (!this.anchor || Math.abs(this.anchor.x - at.x) > 2 || Math.abs(this.anchor.y - at.y) > 2) this.anchor = { p: this.surfacePoint(at.x, at.y), x: at.x, y: at.y, r: 1 };
+    } else this.anchor = null;
+    if (this.reducedMotion) this.update(0);
+    this.changed = true;
   }
 
   tiltBy(d: number): void {
-    this.target.tilt = clamp(this.target.tilt + d, -0.5, 1.2);
+    const base = this.tiltT ?? this.tilt;
+    this.tiltT = clamp(base + d, 0, maxTilt(this.altT ?? this.alt));
+    this.changed = true;
   }
 
   turn(d: number): void {
-    this.target.heading += d;
+    const base = this.qT ?? this.q;
+    const up = Z.clone().applyQuaternion(base);
+    this.qT = new THREE.Quaternion().setFromAxisAngle(up, -d).multiply(base).normalize();
+    this.changed = true;
   }
 
-  orbitBy(dYaw: number, dPitch: number): void {
-    this.target.yaw += dYaw;
-    this.target.pitch = clamp(this.target.pitch + dPitch, -MAX_PITCH, MAX_PITCH);
+  /** Moves the view target across the surface: dx toward the screen's right, dy toward its top (radians). */
+  orbitBy(dx: number, dy: number): void {
+    const base = this.qT ?? this.q;
+    const right = X.clone().applyQuaternion(base), fwd = Y.clone().applyQuaternion(base);
+    // rotating the rig about `right` by −dy moves the target toward fwd; about fwd by dx toward right
+    const r = new THREE.Quaternion().setFromAxisAngle(right, -dy).multiply(new THREE.Quaternion().setFromAxisAngle(fwd, dx));
+    this.qT = r.multiply(base).normalize();
+    this.anchor = null;
+    this.omega.set(0, 0, 0);
+    this.changed = true;
   }
 
-  flyTo(dir: THREE.Vector3, alt?: number): void {
-    this.target.yaw = this.cur.yaw + wrapAngle(Math.atan2(dir.x, dir.z) - this.cur.yaw);
-    this.target.pitch = clamp(Math.asin(clamp(dir.y, -1, 1)), -MAX_PITCH, MAX_PITCH);
-    if (alt !== undefined) this.target.alt = clamp(alt, MIN_ALT, MAX_ALT);
+  /** Flies to look down at a world direction, keeping the heading unless one is given. */
+  flyTo(dir: THREE.Vector3, alt?: number, heading?: number, tilt?: number): void {
+    this.qT = GlobeCamera.frameAt(dir, heading ?? this.heading);
+    if (alt !== undefined) {
+      this.altT = clamp(alt, MIN_ALT, MAX_ALT);
+      this.autoFit = false;
+    }
+    if (tilt !== undefined) this.tiltT = tilt;
+    this.anchor = null;
+    this.omega.set(0, 0, 0);
+    if (this.reducedMotion) this.update(0);
+    this.changed = true;
+  }
+
+  /** Turns north to the top of the screen; `flat` also removes the tilt. */
+  northUp(flat = false): void {
+    this.qT = GlobeCamera.frameAt(this.up, 0);
+    if (flat) this.tiltT = 0;
+    this.omega.set(0, 0, 0);
+    if (this.reducedMotion) this.update(0);
+    this.changed = true;
   }
 
   isMoving(): boolean {
-    const a = this.cur, b = this.target;
     return (
-      Math.abs(a.yaw - b.yaw) > 1e-5 || Math.abs(a.pitch - b.pitch) > 1e-5 || Math.abs(a.alt - b.alt) > 1e-5 ||
-      Math.abs(a.heading - b.heading) > 1e-5 || Math.abs(a.tilt - b.tilt) > 1e-5 ||
-      Math.abs(this.velYaw) > 1e-4 || Math.abs(this.velPitch) > 1e-4 ||
+      this.changed || this.qT !== null || this.altT !== null || this.tiltT !== null || this.omega.lengthSq() > 0 ||
       Math.abs(this.offX - this.wantOffX) > 0.3 || Math.abs(this.offY - this.wantOffY) > 0.3
     );
   }
 
   update(dtSec: number): void {
     const dt = Math.min(0.1, Math.max(0, dtSec));
-    if (!this.dragging && (this.velYaw !== 0 || this.velPitch !== 0)) {
-      this.target.yaw += this.velYaw * dt;
-      this.target.pitch = clamp(this.target.pitch + this.velPitch * dt, -MAX_PITCH, MAX_PITCH);
-      const decay = Math.exp(-dt / INERTIA_TAU);
-      this.velYaw *= decay;
-      this.velPitch *= decay;
-      if (Math.abs(this.velYaw) < 1e-4) this.velYaw = 0;
-      if (Math.abs(this.velPitch) < 1e-4) this.velPitch = 0;
+    this.changed = false;
+    // fling
+    if (!this.dragging && this.omega.lengthSq() > 0) {
+      const w = this.omega.length();
+      this.q.premultiply(new THREE.Quaternion().setFromAxisAngle(this.omega.clone().divideScalar(w), w * dt)).normalize();
+      this.omega.multiplyScalar(Math.exp(-dt / FLING_TAU));
+      if (this.omega.length() < 0.004) this.omega.set(0, 0, 0);
     }
-    const k = this.reducedMotion ? 1 : 1 - Math.exp(-dt / EASE_TAU);
-    const kz = this.reducedMotion ? 1 : 1 - Math.exp(-dt / (EASE_TAU * 1.6));
-    const c = this.cur, t = this.target;
-    c.yaw += (t.yaw - c.yaw) * k;
-    c.pitch += (t.pitch - c.pitch) * k;
-    c.alt = Math.exp(Math.log(c.alt) + (Math.log(t.alt) - Math.log(c.alt)) * kz);
-    c.heading += (t.heading - c.heading) * k;
-    c.tilt += (t.tilt - c.tilt) * k;
+    const k = this.reducedMotion || dt === 0 ? 1 : 1 - Math.exp(-dt / EASE_TAU);
+    const kz = this.reducedMotion || dt === 0 ? 1 : 1 - Math.exp(-dt / (EASE_TAU * 1.6));
+    if (this.qT) {
+      this.q.slerp(this.qT, k);
+      if (this.q.angleTo(this.qT) < 1e-5) {
+        this.q.copy(this.qT);
+        this.qT = null;
+      }
+    }
+    if (this.altT !== null) {
+      this.alt = Math.exp(Math.log(this.alt) + (Math.log(this.altT) - Math.log(this.alt)) * kz);
+      if (Math.abs(Math.log(this.alt / this.altT)) < 1e-4) {
+        this.alt = this.altT;
+        this.altT = null;
+      }
+    }
+    const mt = maxTilt(this.alt);
+    if (this.tiltT !== null) {
+      this.tiltT = Math.min(this.tiltT, mt);
+      this.tilt += (this.tiltT - this.tilt) * k;
+      if (Math.abs(this.tilt - this.tiltT) < 1e-5) {
+        this.tilt = this.tiltT;
+        this.tiltT = null;
+      }
+    }
+    if (this.tilt > mt) this.tilt = mt;
     const ko = this.reducedMotion ? 1 : 1 - Math.exp(-dt / 0.18);
     this.offX += (this.wantOffX - this.offX) * ko;
     this.offY += (this.wantOffY - this.offY) * ko;
     this.applyOffset();
     this.place();
+    if (this.anchor) {
+      const a = this.anchor;
+      this.putUnder(a.p, a.x, a.y, a.r, true);
+      if (this.altT === null) this.anchor = null;
+    }
   }
 
-  private place(): void {
-    const { yaw, pitch, alt, heading } = this.cur;
-    const up = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
-    const east = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
-    const north = new THREE.Vector3().crossVectors(up, east);
-    const fwd = north.clone().multiplyScalar(Math.cos(heading)).addScaledVector(east, Math.sin(heading));
-    const autoTilt = smoothstep(0.45, 0.05, alt) * 1.15;
-    const tilt = clamp(autoTilt + this.cur.tilt, 0, 1.3);
-    // tilt limited so the camera stays above the surface
-    const target = up.clone();
-    const pos = target.clone().addScaledVector(up, alt * Math.cos(tilt)).addScaledVector(fwd, -alt * Math.sin(tilt));
-    if (pos.length() < 1 + alt * 0.35) pos.setLength(1 + alt * 0.35);
+  /** Positions the three.js camera from the frame, altitude and tilt. */
+  place(): void {
+    const up = this.up, fwd = this.fwd;
+    const tilt = this.tilt;
+    const target = up.clone().multiplyScalar(this.ground(up));
+    const pos = target.clone().addScaledVector(up, this.alt * Math.cos(tilt)).addScaledVector(fwd, -this.alt * Math.sin(tilt));
+    // stay above the ground under the camera as well as above the target
+    const minR = this.ground(pos.clone().normalize()) + Math.max(0.0006, this.alt * 0.25);
+    if (pos.length() < minR) pos.setLength(minR);
     const camUp = up.clone().multiplyScalar(Math.sin(tilt)).addScaledVector(fwd, Math.cos(tilt)).normalize();
     const cam = this.camera;
     cam.position.copy(pos);
     cam.up.copy(camUp);
     cam.lookAt(target);
     const d = pos.length();
-    cam.near = Math.max(0.0005, (d - 1) * 0.2);
+    cam.near = Math.max(0.00005, (d - 1 - this.terrainTop) * 0.5);
     cam.far = d + 3;
     cam.updateProjectionMatrix();
-  }
-
-  get state(): CameraState {
-    return { ...this.target };
+    cam.updateMatrixWorld();
   }
 }
 
@@ -209,7 +470,4 @@ function clamp(x: number, a: number, b: number): number {
 function smoothstep(a: number, b: number, x: number): number {
   const t = clamp((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
-}
-function wrapAngle(a: number): number {
-  return Math.atan2(Math.sin(a), Math.cos(a));
 }

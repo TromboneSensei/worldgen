@@ -283,7 +283,7 @@ export function flyToCell(cell: number): void {
   const d = g.cellDirection(cell);
   if (!d) return;
   g.holdSpin(20000);
-  g.cam.flyTo(g.toWorld(d), Math.min(g.cam.target.alt, 0.6));
+  g.cam.flyTo(g.toWorld(d), Math.min(g.cam.view(true).alt, 0.6));
 }
 
 function fmtLat(d: number): string {

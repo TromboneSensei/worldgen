@@ -274,3 +274,11 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
 }
+
+/* compass: north up on tap, level on double tap */
+.compass { position: absolute; right: 12px; bottom: 12px; width: 44px; height: 44px; border-radius: 50%; pointer-events: auto;
+  display: flex; align-items: center; justify-content: center; color: var(--text); background: var(--panel); border: 1px solid var(--line);
+  box-shadow: 0 2px 10px rgba(0,0,0,.35); cursor: pointer; padding: 0; }
+.compass:hover { background: var(--panel-solid); }
+.compass.tilted { border-color: var(--accent); }
+.shell.compact .compass { bottom: 10px; right: 10px; }

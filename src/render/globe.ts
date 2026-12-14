@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { locate, type Grid } from '../sim/grid.ts';
 import { CHUNKS } from './meshBuild.ts';
-import { OrbitCamera } from './camera.ts';
+import { GlobeCamera } from './camera.ts';
 import { ATMO_FS, ATMO_VS, MODE, RIVER_FS, RIVER_VS, STAR_FS, STAR_VS, TERRAIN_FS, TERRAIN_VS, type ModeName } from './shaders.ts';
 import { TEX_WIDTH, texHeight, type FramePayload, type MeshResult, type WorldInfo } from '../worker/protocol.ts';
 
@@ -55,7 +55,7 @@ function mulberry32(seed: number): () => number {
 
 export class Globe {
   readonly renderer: THREE.WebGLRenderer;
-  readonly cam: OrbitCamera;
+  readonly cam: GlobeCamera;
   readonly scene = new THREE.Scene();
   /** Spins about world +Y. */
   readonly planet = new THREE.Group();
@@ -94,6 +94,9 @@ export class Globe {
   maxDpr = 1.5;
   onStats: ((s: GlobeStats) => void) | null = null;
   onBeforeRender: ((dt: number) => void) | null = null;
+  /** Called when the view's heading or tilt changes noticeably (for the compass). */
+  onView: ((heading: number, tilt: number) => void) | null = null;
+  private viewSent = { h: NaN, t: NaN };
   private stats: GlobeStats = { frameMs: 16.7, renderMs: 0, worstFrameMs: 0, drawCalls: 0, triangles: 0, fps: 60 };
   private worstWindow: number[] = [];
   private statsAt = 0;
@@ -107,7 +110,7 @@ export class Globe {
     this.renderer.setClearColor(0x03050a, 1);
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.maxDpr));
-    this.cam = new OrbitCamera();
+    this.cam = new GlobeCamera();
     this.body.rotation.x = -Math.PI / 2;
     this.planet.add(this.body);
     this.scene.add(this.planet);
@@ -457,7 +460,8 @@ export class Globe {
       this.body.add(c);
       this.dirty = true;
     }
-    const spinning = this.spinEnabled && !this.reducedMotion && t > this.spinHoldUntil && !this.cam.dragging;
+    // the automatic spin never runs close to the ground or under a finger
+    const spinning = this.spinEnabled && !this.reducedMotion && t > this.spinHoldUntil && !this.cam.dragging && this.cam.alt > 1.0;
     if (spinning) {
       this.planet.rotation.y += this.spinRate * dt;
       this.dirty = true;
@@ -471,7 +475,12 @@ export class Globe {
     this.onBeforeRender?.(dt);
     const moving = this.cam.isMoving();
     this.cam.update(dt);
-    const alt = this.cam.cur.alt;
+    const alt = this.cam.alt;
+    const hd = this.cam.heading, tl = this.cam.tilt;
+    if (this.onView && !(Math.abs(hd - this.viewSent.h) < 0.005 && Math.abs(tl - this.viewSent.t) < 0.005)) {
+      this.viewSent = { h: hd, t: tl };
+      this.onView(hd, tl);
+    }
     const fade = alt >= 2 ? 0 : alt <= 1 ? 1 : (2 - alt) * (2 - alt) * (1 + 2 * (alt - 1));
     this.uniforms.uRiverFade.value = fade;
     if (this.rivers) this.rivers.visible = this.riversVisible && fade > 0.01;
@@ -531,13 +540,16 @@ export class Globe {
     }
   }
 
+  /** Radius of the displayed ground under a canvas-relative pixel (1 when the ray misses). */
+  groundRadiusAt(_x: number, _y: number): number {
+    return 1;
+  }
+
   /** Cell under a canvas-relative CSS pixel, or null when the ray misses the planet. */
   pick(x: number, y: number): PickResult | null {
     if (!this.grid) return null;
-    const rect = this.canvas.getBoundingClientRect();
-    const ndc = new THREE.Vector2(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1);
     const ray = new THREE.Raycaster();
-    ray.setFromCamera(ndc, this.cam.camera);
+    ray.setFromCamera(this.cam.ndc(x, y), this.cam.camera);
     const hit = ray.ray.intersectSphere(new THREE.Sphere(new THREE.Vector3(), 1), new THREE.Vector3());
     if (!hit) return null;
     const world = hit.clone().normalize();

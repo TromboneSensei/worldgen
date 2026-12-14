@@ -12,6 +12,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runGestures } from './gestures.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MILESTONE = process.env.MILESTONE ?? 'm1';
@@ -45,12 +46,13 @@ function check(name, ok, detail = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`);
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const moved = (a, b) => Math.acos(Math.max(-1, Math.min(1, a.up[0] * b.up[0] + a.up[1] * b.up[1] + a.up[2] * b.up[2])));
 
 // ------------------------------------------------------------------ server
 let server = null;
 let BASE = process.env.BASE_URL;
 if (!BASE) {
-  server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { cwd: ROOT, stdio: 'ignore' });
+  server = spawn(process.execPath, [join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js'), 'preview', '--port', String(PORT), '--strictPort'], { cwd: ROOT, stdio: 'ignore' });
   BASE = `http://localhost:${PORT}/`;
   for (let i = 0; i < 100; i++) {
     try {
@@ -108,7 +110,11 @@ async function state(page, fn) {
 }
 
 async function camTarget(page) {
-  return page.evaluate(() => ({ ...window.worldgen.globe.cam.target }));
+  return page.evaluate(() => {
+    const cam = window.worldgen.globe.cam;
+    const u = cam.up;
+    return { ...cam.view(true), up: [u.x, u.y, u.z] };
+  });
 }
 
 async function frameStats(page, ms = 3000) {
@@ -344,7 +350,7 @@ try {
     }
     await page.mouse.up();
     let c1 = await camTarget(page);
-    check('mouse drag orbits', Math.abs(c1.yaw - c0.yaw) > 0.05, `yaw ${c0.yaw.toFixed(2)} → ${c1.yaw.toFixed(2)}`);
+    check('mouse drag turns the globe', moved(c0, c1) > 0.05, `view moved ${(moved(c0, c1) * 57.3).toFixed(1)}°`);
     c0 = c1;
     await page.mouse.move(cx, cy);
     await page.mouse.wheel(0, -500);
@@ -390,8 +396,7 @@ try {
       }
       if (best < 0) best = 0;
       g.holdSpin(120000);
-      g.cam.flyTo(g.toWorld(g.cellDirection(best)), 0.2);
-      g.cam.target.heading = 0.6;
+      g.cam.flyTo(g.toWorld(g.cellDirection(best)), 0.2, 0.6, 1.0);
     });
     await sleep(4000);
     await shot(page, 'desktop-1366x768-closeup');
@@ -399,8 +404,7 @@ try {
     check('close-up view reaches low altitude with tilt', closeAlt < 0.3, `alt ${closeAlt.toFixed(2)}`);
     await page.evaluate(() => {
       const g = window.worldgen.globe;
-      g.cam.target.alt = g.cam.fitAlt();
-      g.cam.target.heading = 0;
+      g.cam.setView({ alt: g.cam.fitAlt(), heading: 0, tilt: 0 });
     });
     await sleep(1500);
 
@@ -496,7 +500,7 @@ try {
     let c0 = await camTarget(page);
     await touchGesture(cdp, [[cx, cy]], [[cx + 140, cy + 20]], 12);
     let c1 = await camTarget(page);
-    check('touch: one finger orbits', Math.abs(c1.yaw - c0.yaw) > 0.05, `yaw ${c0.yaw.toFixed(2)} → ${c1.yaw.toFixed(2)}`);
+    check('touch: one finger turns the globe', moved(c0, c1) > 0.05, `view moved ${(moved(c0, c1) * 57.3).toFixed(1)}°`);
     c0 = c1;
     await touchGesture(cdp, [[cx - 40, cy], [cx + 40, cy]], [[cx - 150, cy], [cx + 150, cy]], 14);
     c1 = await camTarget(page);
@@ -504,7 +508,7 @@ try {
     c0 = c1;
     await touchGesture(cdp, [[cx - 60, cy], [cx + 60, cy]], [[cx + 40, cy], [cx + 160, cy]], 14);
     c1 = await camTarget(page);
-    check('touch: two-finger sideways drag pans', Math.abs(c1.yaw - c0.yaw) > 0.03, `yaw ${c0.yaw.toFixed(2)} → ${c1.yaw.toFixed(2)}`);
+    check('touch: two-finger sideways drag pans', moved(c0, c1) > 0.03, `view moved ${(moved(c0, c1) * 57.3).toFixed(1)}°`);
     c0 = c1;
     await touchGesture(cdp, [[cx - 60, cy], [cx + 60, cy]], [[cx - 60, cy - 120], [cx + 60, cy - 120]], 14);
     c1 = await camTarget(page);
@@ -557,6 +561,9 @@ try {
     check('phone: no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
     await context.close();
   }
+
+  // ================================================================ gestures (grab-the-globe camera)
+  await runGestures(browser, BASE, check, info);
 
   // ================================================================ phone landscape
   {

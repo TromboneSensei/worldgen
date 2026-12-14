@@ -96,7 +96,7 @@ export function App() {
       <div ref={shellRef} class={`shell ${compact ? 'compact' : 'regular'}`} style={vars}>
         <TopBar compact={compact} />
         {!compact && (['left', 'right', 'bottom'] as DockId[]).map((d) => <Dock id={d} key={d} shell={shellRef} />)}
-        <div class="center" />
+        <div class="center"><Compass /></div>
         <TimeBar compact={compact} />
         {compact && <NavBar />}
       </div>
@@ -548,14 +548,15 @@ const SHORTCUTS: [string, string][] = [
   ['Space', 'Play / pause'], ['+ / −', 'Faster / slower'], ['.', 'Step one tick'], ['N', 'New random world'],
   ['W', 'World panel'], ['L', 'Layers panel'], ['I', 'Inspector'], ['T', 'Tech web'], ['D', 'Detail & performance'], ['V', 'Events'],
   ['F', 'Focus the globe'], ['1–7', 'Map modes'], ['O', 'Drain the oceans'], ['E / Shift+E', 'More / less height'],
-  ['Arrows', 'Orbit (globe focused)'], ['PgUp / PgDn', 'Zoom'], ['?', 'This help'], ['Esc', 'Close'],
+  ['Arrows', 'Move across the globe (globe focused)'], ['PgUp / PgDn', 'Zoom'], ['U / Shift+U', 'North up / north up and level'], ['?', 'This help'], ['Esc', 'Close'],
 ];
 const MOUSE: [string, string][] = [
-  ['Drag', 'Orbit'], ['Wheel', 'Zoom toward the cursor'], ['Right-drag or Shift+drag', 'Pan the view (turn and tilt)'], ['Hover', 'Quick info'],
-  ['Click', 'Inspect'], ['Double-click', 'Fly to'],
+  ['Drag', 'Grab and turn the globe'], ['Wheel', 'Zoom toward the cursor'], ['Right-drag or Shift+drag', 'Turn and tilt the view'], ['Hover', 'Quick info'],
+  ['Click', 'Inspect'], ['Double-click', 'Zoom in there'], ['Compass', 'North up (double-click: also level)'],
 ];
 const TOUCH: [string, string][] = [
-  ['One finger', 'Orbit'], ['Pinch', 'Zoom'], ['Two fingers sideways', 'Pan'], ['Two fingers up/down', 'Tilt'], ['Two-finger twist', 'Turn'], ['Tap', 'Inspect'], ['Long press', 'Full inspector'],
+  ['One finger', 'Grab and turn the globe (flick to spin)'], ['Pinch', 'Zoom'], ['Two fingers up/down', 'Tilt'], ['Two-finger twist', 'Turn'],
+  ['Double tap', 'Zoom in'], ['Two-finger tap', 'Zoom out'], ['Double tap and drag', 'One-handed zoom'], ['Tap', 'Inspect'], ['Long press', 'Full inspector'], ['Compass', 'North up (double tap: also level)'],
 ];
 
 function Help() {
@@ -649,9 +650,10 @@ function useKeyboard(): void {
       } else if (k >= '1' && k <= '9' && MODES[Number(k) - 1]) S.mode.value = MODES[Number(k) - 1].id;
       else if (g && document.activeElement === document.getElementById('globe') && k.startsWith('Arrow')) {
         const a = 0.08;
-        g.holdSpin();
+        if (S.autoSpin.value) S.autoSpin.value = false;
         g.cam.orbitBy(k === 'ArrowLeft' ? -a : k === 'ArrowRight' ? a : 0, k === 'ArrowUp' ? a : k === 'ArrowDown' ? -a : 0);
       } else if (g && (k === 'PageUp' || k === 'PageDown')) g.cam.zoom(k === 'PageUp' ? 0.8 : 1.25);
+      else if (g && (k === 'u' || k === 'U')) g.cam.northUp(k === 'U');
       else handled = false;
       if (handled) {
         e.preventDefault();
@@ -664,21 +666,50 @@ function useKeyboard(): void {
 }
 
 // ------------------------------------------------------------------ globe pointer input
+// Direct manipulation (DESIGN.md §5.2): one finger or the left mouse button grabs the globe;
+// two fingers lock to pinch-zoom, twist or tilt after a small threshold (zoom and twist may
+// combine once both are clear). A tap inspects; a drag never does.
+const LOCK_PX = 10;
+const LOCK_RAD = (5 * Math.PI) / 180;
+const TAP_PX = 6;
+const DOUBLE_TAP_MS = 320;
+
+type Pt = { x: number; y: number; sx: number; sy: number; t0: number };
+type Two = {
+  lock: 'none' | 'zoom' | 'twist' | 'tilt' | 'zoomtwist';
+  d0: number; a0: number; mx0: number; my0: number; t0: number;
+  dL: number; altL: number; aPrev: number; tiltL: number; myL: number;
+  p: import('three').Vector3; r: number; moved: number;
+};
+
 function useGlobeInput(): void {
   useEffect(() => {
     const canvas = document.getElementById('globe') as HTMLCanvasElement;
-    const pointers = new Map<number, { x: number; y: number; sx: number; sy: number; t: number }>();
-    let mode: 'none' | 'orbit' | 'tilt' | 'multi' = 'none';
-    let lastMove = 0;
+    const pointers = new Map<number, Pt>();
+    let mode: 'none' | 'grab' | 'turn' | 'two' | 'dtap' = 'none';
+    let grab: { p: import('three').Vector3; r: number } | null = null;
+    let two: Two | null = null;
+    let hadTwo = false;
+    let dtap: { x: number; y: number; alt0: number; moved: boolean; p: import('three').Vector3 | null } | null = null;
+    let lastTap: { t: number; x: number; y: number } | null = null;
     let downAt = 0;
+    let lastEventAt = 0;
+    let twoTap: { t0: number; x: number; y: number } | null = null;
     let moved = 0;
     let longTimer: ReturnType<typeof setTimeout> | null = null;
     let longFired = false;
-    let pinch: { d: number; a: number; cx: number; cy: number } | null = null;
     let hoverRaf = 0;
     let hoverPos: { x: number; y: number } | null = null;
 
     const g = () => controller.globe;
+    const rel = (e: { clientX: number; clientY: number }) => {
+      const r = canvas.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    const firstTouch = () => {
+      // the first interaction turns the automatic spin off until the user turns it back on
+      if (S.autoSpin.value) S.autoSpin.value = false;
+    };
     const inspectAt = (x: number, y: number, full: boolean) => {
       const p = g()?.pick(x, y);
       if (!p) return;
@@ -686,124 +717,237 @@ function useGlobeInput(): void {
       if (S.uiMode.value === 'compact') openPanel('inspector', full ? 2 : 0);
       else openPanel('inspector');
     };
-    const multiState = () => {
+    const startGrab = (x: number, y: number) => {
+      const gl = g();
+      if (!gl) return;
+      const r = gl.groundRadiusAt(x, y);
+      grab = { p: gl.cam.surfacePoint(x, y, r), r };
+    };
+    const multi = () => {
       const pts = Array.from(pointers.values());
-      const dx = pts[1].x - pts[0].x, dy = pts[1].y - pts[0].y;
-      return { d: Math.hypot(dx, dy), a: Math.atan2(dy, dx), cx: (pts[0].x + pts[1].x) / 2, cy: (pts[0].y + pts[1].y) / 2 };
+      const a = rel({ clientX: pts[0].x, clientY: pts[0].y }), b = rel({ clientX: pts[1].x, clientY: pts[1].y });
+      return { d: Math.hypot(b.x - a.x, b.y - a.y), a: Math.atan2(b.y - a.y, b.x - a.x), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, pts };
+    };
+    const startTwo = (t: number) => {
+      const gl = g();
+      if (!gl) return;
+      const m = multi();
+      const r = gl.groundRadiusAt(m.mx, m.my);
+      two = {
+        lock: 'none', d0: m.d, a0: m.a, mx0: m.mx, my0: m.my, t0: t, dL: m.d, altL: gl.cam.alt, aPrev: m.a, tiltL: gl.cam.tilt, myL: m.my,
+        p: gl.cam.surfacePoint(m.mx, m.my, r), r, moved: 0,
+      };
     };
     const down = (e: PointerEvent) => {
-      if (!g()) return;
+      const gl = g();
+      if (!gl) return;
       canvas.setPointerCapture(e.pointerId);
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now() });
-      g().holdSpin(8000);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t0: e.timeStamp });
+      firstTouch();
       S.hover.value = null;
+      const { x, y } = rel(e);
       if (pointers.size === 1) {
         // event timestamps, not processing time: a busy frame must not turn a tap into a hold
         downAt = e.timeStamp;
+        lastEventAt = e.timeStamp;
         moved = 0;
         longFired = false;
-        mode = e.button === 2 || e.shiftKey ? 'tilt' : 'orbit';
-        if (mode === 'orbit') g().cam.startDrag();
+        hadTwo = false;
+        twoTap = null;
+        gl.cam.beginGesture();
+        gl.cam.sample(e.timeStamp);
         canvas.classList.add('dragging');
-        if (e.pointerType !== 'mouse') {
+        if (e.pointerType === 'mouse' && (e.button === 2 || e.shiftKey)) mode = 'turn';
+        else if (e.pointerType !== 'mouse' && lastTap && e.timeStamp - lastTap.t < DOUBLE_TAP_MS && Math.hypot(x - lastTap.x, y - lastTap.y) < 40) {
+          // second press of a double tap: a tap zooms in, a vertical drag zooms one-handed
+          mode = 'dtap';
+          dtap = { x, y, alt0: gl.cam.alt, moved: false, p: gl.cam.hits(x, y) ? gl.cam.surfacePoint(x, y) : null };
+        } else {
+          mode = 'grab';
+          startGrab(x, y);
+        }
+        if (e.pointerType !== 'mouse' && mode === 'grab') {
           longTimer = setTimeout(() => {
             // wait one frame: the browser dispatches pending input before animation frames, so
             // a finger lifted while the main thread was busy is seen before deciding on a hold
             requestAnimationFrame(() => {
-              if (moved < 8 && pointers.size === 1 && !longFired && mode === 'orbit') {
+              // moves that did arrive carry the finger's own clock: if they say the hold is still
+              // young, the events are just late (a busy main thread), not a long press
+              const young = lastEventAt > downAt && lastEventAt - downAt < 400;
+              if (moved < 8 && pointers.size === 1 && !longFired && mode === 'grab' && !young) {
                 longFired = true;
-                const p = pointers.values().next().value as { x: number; y: number };
-                inspectAt(p.x, p.y, true);
+                const p = pointers.values().next().value as Pt;
+                const q = rel({ clientX: p.x, clientY: p.y });
+                inspectAt(q.x, q.y, true);
               }
             });
           }, 450);
         }
       } else if (pointers.size === 2) {
-        mode = 'multi';
-        g().cam.endDrag(1000);
-        pinch = multiState();
+        mode = 'two';
+        hadTwo = true;
+        grab = null;
         if (longTimer) clearTimeout(longTimer);
+        startTwo(e.timeStamp);
       }
+      gl.kick();
+    };
+    const applyTwo = () => {
+      const gl = g();
+      if (!gl || !two) return;
+      const cam = gl.cam;
+      const m = multi();
+      let da = m.a - two.a0;
+      da = Math.atan2(Math.sin(da), Math.cos(da));
+      const dd = m.d - two.d0;
+      const dys = m.pts.map((p) => p.y - p.sy);
+      const midMove = Math.hypot(m.mx - two.mx0, m.my - two.my0);
+      two.moved = Math.max(two.moved, Math.abs(dd), midMove);
+      if (two.lock === 'none') {
+        if (Math.abs(da) > LOCK_RAD) two.lock = 'twist';
+        else if (Math.abs(dd) > LOCK_PX) two.lock = 'zoom';
+        else if (dys[0] * dys[1] > 0 && Math.abs(m.my - two.my0) > LOCK_PX && Math.abs(m.my - two.my0) > Math.abs(m.mx - two.mx0)) two.lock = 'tilt';
+        else if (midMove > LOCK_PX) two.lock = 'zoom'; // two-finger pan: the midpoint keeps its spot
+        if (two.lock !== 'none') {
+          two.dL = m.d;
+          two.altL = cam.alt;
+          two.aPrev = m.a;
+          two.tiltL = cam.tilt;
+          two.myL = m.my;
+          // the anchor stays the ground under the fingers' first midpoint (re-anchoring here
+          // would catch a half-delivered pair of finger moves)
+        } else return;
+      }
+      if (two.lock === 'zoom' && Math.abs(Math.atan2(Math.sin(m.a - two.aPrev), Math.cos(m.a - two.aPrev))) > 3 * LOCK_RAD) two.lock = 'zoomtwist';
+      if (two.lock === 'twist' && Math.abs(m.d - two.dL) > 3 * LOCK_PX) {
+        two.lock = 'zoomtwist';
+        two.dL = m.d;
+        two.altL = cam.alt;
+      }
+      const zooming = two.lock === 'zoom' || two.lock === 'zoomtwist';
+      const twisting = two.lock === 'twist' || two.lock === 'zoomtwist';
+      if (zooming && m.d > 4 && two.dL > 4) cam.setAlt(two.altL * (two.dL / m.d));
+      if (twisting) {
+        let step = m.a - two.aPrev;
+        step = Math.atan2(Math.sin(step), Math.cos(step));
+        cam.twistAbout(two.p, step);
+        two.aPrev = m.a;
+      }
+      if (two.lock === 'tilt') {
+        cam.setTilt(two.tiltL + (two.myL - m.my) * 0.006); // fingers up: toward the horizon
+        // the view target stays put; the midpoint's ground moves as the view tilts
+      } else cam.putUnder(two.p, m.mx, m.my, two.r, two.lock === 'zoom');
     };
     const move = (e: PointerEvent) => {
       const p = pointers.get(e.pointerId);
-      const cam = g()?.cam;
-      if (!p || !cam) {
-        if (e.pointerType === 'mouse' && pointers.size === 0) {
-          hoverPos = { x: e.clientX, y: e.clientY };
+      const gl = g();
+      if (!p || !gl) {
+        if (e.pointerType === 'mouse' && pointers.size === 0 && gl) {
+          hoverPos = rel(e);
           if (!hoverRaf)
             hoverRaf = requestAnimationFrame(() => {
               hoverRaf = 0;
               if (!hoverPos || !g()) return;
               const pk = g().pick(hoverPos.x, hoverPos.y);
-              S.hover.value = pk ? { x: hoverPos.x, y: hoverPos.y, cell: pk.cell } : null;
+              const r = canvas.getBoundingClientRect();
+              S.hover.value = pk ? { x: hoverPos.x + r.left, y: hoverPos.y + r.top, cell: pk.cell } : null;
             });
         }
         return;
       }
-      const dx = e.clientX - p.x, dy = e.clientY - p.y;
+      const cam = gl.cam;
+      lastEventAt = e.timeStamp;
+      const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+      const list = evs.length ? evs : [e];
+      const dxTotal = e.clientX - p.x, dyTotal = e.clientY - p.y;
+      for (const ev of list) {
+        const { x, y } = rel(ev);
+        if (mode === 'grab' && grab) {
+          cam.putUnder(grab.p, x, y, grab.r);
+          cam.sample(ev.timeStamp);
+        }
+      }
       p.x = e.clientX;
       p.y = e.clientY;
       moved = Math.max(moved, Math.hypot(e.clientX - p.sx, e.clientY - p.sy));
-      const now = performance.now();
-      const dt = now - lastMove;
-      lastMove = now;
-      if (mode === 'orbit') cam.drag(dx, dy, dt);
-      else if (mode === 'tilt') {
-        cam.turn(-dx * 0.006);
-        cam.tiltBy(-dy * 0.006); // drag up: tilt toward the horizon
-      } else if (mode === 'multi' && pointers.size >= 2 && pinch) {
-        const m = multiState();
-        if (m.d > 10 && pinch.d > 10) cam.zoom(pinch.d / m.d);
-        let da = m.a - pinch.a;
-        da = Math.atan2(Math.sin(da), Math.cos(da));
-        cam.turn(-da);
-        // two-finger drag: sideways pans across the surface, up and down tilts the view
-        cam.drag(m.cx - pinch.cx, 0, dt);
-        cam.tiltBy((pinch.cy - m.cy) * 0.005); // fingers up: tilt toward the horizon
-        pinch = m;
+      if (mode === 'turn') {
+        cam.twistAbout(cam.up, dxTotal * 0.006);
+        cam.setTilt(cam.tilt - dyTotal * 0.006); // drag up: toward the horizon
+      } else if (mode === 'two' && pointers.size >= 2 && two) applyTwo();
+      else if (mode === 'dtap' && dtap) {
+        const { y } = rel(e);
+        if (Math.abs(y - dtap.y) > 8) dtap.moved = true;
+        if (dtap.moved) {
+          cam.setAlt(dtap.alt0 * Math.exp(-(y - dtap.y) * 0.008)); // drag down: zoom in
+          if (dtap.p) cam.putUnder(dtap.p, dtap.x, dtap.y, 1, true);
+        }
       }
-      g().kick();
+      gl.kick();
     };
     const up = (e: PointerEvent) => {
       const p = pointers.get(e.pointerId);
       pointers.delete(e.pointerId);
       if (longTimer) clearTimeout(longTimer);
-      const cam = g()?.cam;
-      if (!cam) return;
+      const gl = g();
+      if (!gl) return;
+      const cam = gl.cam;
+      const { x, y } = rel(e);
       if (pointers.size === 0) {
         canvas.classList.remove('dragging');
-        cam.endDrag(performance.now() - lastMove);
         const held = e.timeStamp - downAt;
-        const still = p && mode !== 'multi' && !longFired && e.type === 'pointerup';
-        if (still && moved < 6 && held < 450 && (e.button === 0 || e.pointerType !== 'mouse')) inspectAt(e.clientX, e.clientY, false);
-        // a hold whose timer has not run yet (a busy frame delayed it) still counts as a long press
-        else if (still && moved < 8 && held >= 450 && e.pointerType !== 'mouse') inspectAt(e.clientX, e.clientY, true);
+        const cancelled = e.type !== 'pointerup';
+        if (twoTap && !cancelled && moved < LOCK_PX && e.timeStamp - twoTap.t0 < 300) {
+          cam.endGesture(e.timeStamp, false);
+          cam.zoom(2, { x: twoTap.x, y: twoTap.y }); // two-finger tap zooms out
+        } else if (mode === 'dtap' && dtap) {
+          cam.endGesture(e.timeStamp, false);
+          if (!dtap.moved && !cancelled) cam.zoom(0.5, { x: dtap.x, y: dtap.y });
+          lastTap = null;
+        } else {
+          cam.endGesture(e.timeStamp, mode === 'grab' && !hadTwo && !cancelled);
+          const still = p && mode === 'grab' && !hadTwo && !longFired && !cancelled;
+          const isTap = still && moved < TAP_PX && held < 450 && (e.button === 0 || e.pointerType !== 'mouse');
+          if (isTap) {
+            inspectAt(x, y, false);
+            lastTap = { t: e.timeStamp, x, y };
+          } else if (still && moved < 8 && held >= 450 && e.pointerType !== 'mouse') inspectAt(x, y, true);
+          // a hold whose timer has not run yet (a busy frame delayed it) still counts as a long press
+        }
         mode = 'none';
-        pinch = null;
+        two = null;
+        grab = null;
+        dtap = null;
+        twoTap = null;
       } else if (pointers.size === 1) {
-        mode = 'orbit';
-        cam.startDrag();
-        pinch = null;
+        // back to one finger: grab under it, so nothing jumps
+        if (mode === 'two' && two && two.moved < LOCK_PX && e.timeStamp - two.t0 < 300) twoTap = { t0: two.t0, x: two.mx0, y: two.my0 };
+        const rest0 = pointers.values().next().value as Pt;
+        rest0.sx = rest0.x;
+        rest0.sy = rest0.y;
+        moved = 0;
+        mode = 'grab';
+        two = null;
+        const rest = pointers.values().next().value as Pt;
+        const q = rel({ clientX: rest.x, clientY: rest.y });
+        startGrab(q.x, q.y);
       }
+      gl.kick();
     };
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
       const gl = g();
       if (!gl) return;
-      gl.holdSpin(8000);
+      firstTouch();
       const delta = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY;
       const f = Math.exp(Math.max(-0.5, Math.min(0.5, delta * 0.0015)));
-      const pk = f < 1 ? gl.pick(e.clientX, e.clientY) : null;
-      gl.cam.zoom(f, pk?.world);
+      gl.cam.zoom(f, rel(e));
       gl.kick();
     };
     const dbl = (e: MouseEvent) => {
       const gl = g();
-      const pk = gl?.pick(e.clientX, e.clientY);
-      if (!gl || !pk) return;
-      gl.holdSpin(20000);
-      gl.cam.flyTo(pk.world, Math.max(0.15, gl.cam.target.alt * 0.5));
+      if (!gl) return;
+      gl.cam.zoom(0.5, rel(e));
+      gl.kick();
     };
     const leave = () => (S.hover.value = null);
     const ctx = (e: Event) => e.preventDefault();
@@ -826,4 +970,29 @@ function useGlobeInput(): void {
       canvas.removeEventListener('contextmenu', ctx);
     };
   }, []);
+}
+
+// ------------------------------------------------------------------ compass
+/** Shows north; a tap turns north up, a double tap also levels the view. */
+function Compass() {
+  const h = S.viewHeading.value;
+  const tilted = S.viewTilt.value > 0.02;
+  const lastTap = useRef(0);
+  const tap = (e: MouseEvent) => {
+    const gl = controller.globe;
+    if (!gl) return;
+    const dbl = e.timeStamp - lastTap.current < DOUBLE_TAP_MS;
+    lastTap.current = e.timeStamp;
+    gl.cam.northUp(dbl);
+    gl.kick();
+  };
+  return (
+    <button class={`compass${tilted ? ' tilted' : ''}`} aria-label="North up (double-tap: also level the view)" title="North up · double-click: level" onClick={tap}>
+      <svg viewBox="-16 -16 32 32" width="30" height="30" style={{ transform: `rotate(${-h}rad)` }} aria-hidden="true">
+        <path d="M0 -12 L4.5 0 L-4.5 0 Z" fill="#ff6b5a" />
+        <path d="M0 12 L4.5 0 L-4.5 0 Z" fill="currentColor" opacity="0.7" />
+        <text x="0" y="-13.5" text-anchor="middle" font-size="7" fill="currentColor" font-weight="700">N</text>
+      </svg>
+    </button>
+  );
 }
