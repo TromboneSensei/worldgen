@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { computeClimate, energyBalance, landET, type ClimateParams } from '../../src/sim/climate.ts';
+import {
+  AI_DESERT, AI_RAINFOREST, BIOME, GDD_TROPICAL, GDD_TUNDRA, computeBiomes, computeClimate, energyBalance, landET, monthlyClimate,
+  type ClimateParams,
+} from '../../src/sim/climate.ts';
 import { buildGrid } from '../../src/sim/grid.ts';
 import { computeHydrology } from '../../src/sim/hydrology.ts';
 
@@ -95,7 +98,9 @@ describe('climate on a ridge continent', () => {
     const veg = computeClimate(g, { ...inp, vegetated: true }).diag!;
     const bare = computeClimate(g, { ...inp, vegetated: false }).diag!;
     expect(veg.landRecycledShare).toBeGreaterThan(0.15);
-    expect(veg.landRecycledShare).toBeLessThan(0.6);
+    // a sanity cap, not the Earth band: this continent runs pole to pole over 120° of longitude, so
+    // more of its rain is its own (0.63 with Hargreaves PET; the real worlds read 0.43, §3.1a)
+    expect(veg.landRecycledShare).toBeLessThan(0.7);
     expect(veg.landRecycledShare).toBeGreaterThan(bare.landRecycledShare * 1.5);
     expect(veg.landMeanPrecip).toBeGreaterThan(bare.landMeanPrecip);
   });
@@ -115,7 +120,7 @@ describe('climate on a ridge continent', () => {
     let pit = -1;
     for (let c = 0; c < g.N; c++) if (Math.abs(g.lat[c] * D - 20) < 3 && Math.abs(g.lon[c] * D + 30) < 3) { pit = c; break; }
     e[pit] = -50;
-    const hy = computeHydrology(g, { elev: e, seaLevel: 0, oceansExist: true, precip: out.precip, tempMean: out.tempMean, radiusKm: 6371, vegetated: true });
+    const hy = computeHydrology(g, { elev: e, seaLevel: 0, oceansExist: true, precip: out.precip, pet: out.pet, radiusKm: 6371, vegetated: true });
     // pit is below sea level but not connected to the ocean → treated as ocean in session 1; neighbours drain
     for (let c = 0; c < g.N; c++) {
       let cur = c, steps = 0;
@@ -127,7 +132,7 @@ describe('climate on a ridge continent', () => {
     for (let q = g.nbrStart[pit]; q < g.nbrStart[pit + 1]; q++) ring.push(g.nbr[q]);
     e2[pit] = 20;
     const uniform = (v: number) => new Float32Array(g.N).fill(v);
-    const run = (P: number) => computeHydrology(g, { elev: e2, seaLevel: 0, oceansExist: true, precip: uniform(P), tempMean: uniform(15), radiusKm: 6371, vegetated: true });
+    const run = (P: number) => computeHydrology(g, { elev: e2, seaLevel: 0, oceansExist: true, precip: uniform(P), pet: uniform(900), radiusKm: 6371, vegetated: true });
     // wet climate: the pit fills to its rim and spills on toward the sea
     const wet = run(3000);
     expect(wet.lake[pit]).toBeGreaterThan(100);
@@ -142,5 +147,73 @@ describe('climate on a ridge continent', () => {
     cur = pit;
     while (dry.flowTo[cur] >= 0) cur = dry.flowTo[cur];
     expect(e2[cur]).toBeGreaterThanOrEqual(0); // ends on land: endorheic
+  });
+});
+
+describe('PET and growing season (§3.4)', () => {
+  const b = energyBalance(EARTH);
+  const at = (latDeg: number, T: number, A: number) => {
+    const o = { gdd5: 0, pet: 0 };
+    monthlyClimate(T, A, b.Q12, Math.floor(latDeg + 90), Math.sqrt(12), o);
+    return o;
+  };
+  it('Hargreaves PET has Earth magnitudes', () => {
+    const eq = at(0, 27, 1.5);
+    expect(eq.pet).toBeGreaterThan(1500);
+    expect(eq.pet).toBeLessThan(2300);
+    const mid = at(45, 10, 12);
+    expect(mid.pet).toBeGreaterThan(600);
+    expect(mid.pet).toBeLessThan(1100);
+    expect(at(80, -20, 15).pet).toBeLessThan(150);
+  });
+  it('GDD5 counts the growing season, not the annual mean', () => {
+    expect(at(0, 27, 1.5).gdd5).toBeGreaterThan(7500); // 22 °C above 5 all year
+    expect(at(0, 4, 0).gdd5).toBe(0);
+    // a continental climate with a mean of 0 °C still has a growing summer
+    const cont = at(60, 0, 18);
+    expect(cont.gdd5).toBeGreaterThan(600);
+    // and seasons follow the insolation curve: the summer months carry it all
+    expect(at(60, 0, 0).gdd5).toBe(0);
+  });
+});
+
+describe('biomes match climate (§3.4)', () => {
+  const elev = ridgeWorld();
+  const out = computeClimate(g, { elev, seaLevel: 0, oceansExist: true, surfaceTempK: 288, orogeny: new Float32Array(g.N), vegetated: true, params: EARTH });
+  const hy = computeHydrology(g, { elev, seaLevel: 0, oceansExist: true, precip: out.precip, pet: out.pet, radiusKm: 6371, vegetated: true });
+  const inp = {
+    elev, seaLevel: 0, oceansExist: true, surfaceTempK: 288, vegetated: true, lifeExists: true, orogeny: new Float32Array(g.N),
+    tempMean: out.tempMean, tempAmp: out.tempAmp, precip: out.precip, pet: out.pet, gdd5: out.gdd5, ice: out.ice,
+    lake: hy.lake, discharge: hy.discharge, flowTo: hy.flowTo, cellKm: g.spacing * 6371,
+  };
+  const bio = computeBiomes(g, inp);
+  it('every land cell sits in its axes', () => {
+    const seen = new Set<number>();
+    for (let c = 0; c < g.N; c++) {
+      if (elev[c] < 0 || hy.lake[c] > 0.5 || out.ice[c] > 0.5) continue;
+      const k = bio[c];
+      seen.add(k);
+      const ai = out.precip[c] / out.pet[c];
+      const gdd = out.gdd5[c];
+      const tmin = out.tempMean[c] - out.tempAmp[c];
+      if (k === BIOME.rainforest) expect(gdd > GDD_TROPICAL && ai >= AI_RAINFOREST && tmin > 18).toBe(true);
+      if (k === BIOME.hotDesert || k === BIOME.coldDesert) expect(ai).toBeLessThan(AI_DESERT);
+      if (k === BIOME.tundra) expect(gdd).toBeLessThan(GDD_TUNDRA);
+      if (k === BIOME.taiga) expect(gdd < GDD_TUNDRA).toBe(false);
+      if (k === BIOME.savanna || k === BIOME.tropicalSeasonal) expect(tmin).toBeGreaterThan(10);
+      if (gdd < GDD_TUNDRA) expect([BIOME.tundra, BIOME.coldDesert, BIOME.alpine]).toContain(k);
+      if (ai < AI_DESERT && gdd >= GDD_TUNDRA) expect([BIOME.hotDesert, BIOME.coldDesert]).toContain(k);
+    }
+    // an Earth-like continent from pole to pole spans the zones
+    for (const k of [BIOME.tundra, BIOME.taiga, BIOME.temperateForest, BIOME.savanna, BIOME.hotDesert]) expect(seen).toContain(k);
+    expect(seen.has(BIOME.rainforest) || seen.has(BIOME.tropicalSeasonal)).toBe(true);
+  });
+  it('a world without land plants is barren rock, and a molten one is lava', () => {
+    const bare = computeBiomes(g, { ...inp, vegetated: false });
+    const lava = computeBiomes(g, { ...inp, surfaceTempK: 1500 });
+    for (let c = 0; c < g.N; c++) {
+      if (elev[c] >= 0 && hy.lake[c] <= 0.5 && out.ice[c] <= 0.5) expect(bare[c]).toBe(BIOME.barren);
+      expect(lava[c]).toBe(BIOME.lava);
+    }
   });
 });

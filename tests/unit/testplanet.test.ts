@@ -1,9 +1,10 @@
+import { computeClimate } from '../../src/sim/climate.ts';
 import { computeHydrology } from '../../src/sim/hydrology.ts';
 // The small test planet (f = 4, 162 cells) runs the real loop: plates, climate, rivers.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { InlineExecutor } from '../../src/sim/jobs.ts';
 import { defaultSettings } from '../../src/sim/settings.ts';
-import { Simulation } from '../../src/sim/simulation.ts';
+import { Simulation, climateInput } from '../../src/sim/simulation.ts';
 
 let sim: Simulation;
 
@@ -77,9 +78,14 @@ describe('test planet (162 cells)', () => {
     expect(drainsToSink(sim)).toBe(true);
     const w = sim.world;
     // the water budget closes: what land and lakes take in reaches the sea or evaporates from lakes
+    const { params } = climateInput(w);
+    const cl = computeClimate(w.grid, {
+      elev: w.f.elev, seaLevel: w.seaLevel, oceansExist: w.oceansExist, surfaceTempK: w.surfaceTempK,
+      orogeny: w.f.orogeny, vegetated: w.vegetated, params,
+    });
     const hy = computeHydrology(w.grid, {
       elev: w.f.elev, seaLevel: w.seaLevel, oceansExist: w.oceansExist, precip: w.f.precip,
-      tempMean: w.f.tempMean, radiusKm: w.params.radiusKm, vegetated: w.vegetated,
+      pet: cl.pet, radiusKm: w.params.radiusKm, vegetated: w.vegetated,
     });
     const b = hy.budget;
     expect(b.input).toBeGreaterThan(0);

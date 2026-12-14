@@ -44,6 +44,10 @@ export interface ClimateOutput {
   windN: Float32Array;
   cloud: Float32Array;
   ice: Float32Array;
+  /** Potential evapotranspiration, mm/yr (§3.4). */
+  pet: Float32Array;
+  /** Growing degree-days above 5 °C (°C·day). */
+  gdd5: Float32Array;
   bandT: Float64Array; // diagnostic: EBM band temperatures (°C)
   diag?: ClimateDiagnostics;
 }
@@ -60,12 +64,44 @@ export const TRANSPORT_SWEEPS = 10;
 export const BARE_SOIL_ET = 0.35;
 
 /**
- * Potential evapotranspiration (mm/yr) from the annual mean temperature (°C): a linear
- * Thornthwaite-like stand-in, ≈ 150 at 0 °C, 650 at 10 °C, 1,400 at 25 °C, nothing below −3 °C.
- * Session 2 item 3 replaces it with the Hargreaves-style PET of §3.4.
+ * Potential evapotranspiration (§3.4), Hargreaves–Samani: PET = 0.0023·Ra·(T + 17.8)·√DTR mm/day,
+ * with Ra the top-of-atmosphere insolation as evaporation-equivalent mm/day and DTR the diurnal
+ * temperature range. Summed over the 12 months of `monthlyClimate`; frozen months (T ≤ 0) add none.
+ * Earth: ≈ 1,900 mm/yr at the equator, ≈ 850 at 45° and 10 °C, near 0 on ice.
  */
-export function petMm(T: number): number {
-  return clamp(50 * (T + 3), 0, 1900);
+export const HARGREAVES = 0.0023;
+/** Earth's typical diurnal range (°C); scaled by √(day length / 24 h) and clamped to 6–40 °C. */
+export const DTR_EARTH = 12;
+const MM_PER_WM2_DAY = 0.0864 * 0.408; // W/m² over a day → MJ/m² → mm of water evaporated
+const DAYS_PER_MONTH = 365.25 / 12;
+
+export function diurnalRange(dayHours: number): number {
+  return clamp(DTR_EARTH * dsqrt(dayHours / 24), 6, 40);
+}
+
+/**
+ * Twelve monthly temperatures from the annual mean T and seasonal half-range A at a band: month m
+ * is T + A·s_m, where s_m ∈ [−1, 1] follows the band's own insolation curve (so extreme tilts get
+ * their lopsided seasons, not a sine). From them: growing degree-days above 5 °C and PET (mm/yr).
+ * The coldest month is T − A.
+ */
+export function monthlyClimate(T: number, A: number, q12: Float64Array, b: number, sqrtDtr: number, out: { gdd5: number; pet: number }): void {
+  let qmx = -1, qmn = 1e9;
+  for (let m = 0; m < 12; m++) {
+    const q = q12[b * 12 + m];
+    if (q > qmx) qmx = q;
+    if (q < qmn) qmn = q;
+  }
+  const span = qmx - qmn;
+  let gdd = 0, pet = 0;
+  for (let m = 0; m < 12; m++) {
+    const q = q12[b * 12 + m];
+    const tm = T + (span > 1e-9 ? (A * (2 * q - qmx - qmn)) / span : 0);
+    if (tm > 5) gdd += (tm - 5) * DAYS_PER_MONTH;
+    if (tm > 0) pet += HARGREAVES * q * MM_PER_WM2_DAY * (tm + 17.8) * sqrtDtr * DAYS_PER_MONTH;
+  }
+  out.gdd5 = gdd;
+  out.pet = pet;
 }
 
 /**
@@ -98,6 +134,8 @@ export interface BandClimate {
   T: Float64Array; // annual mean °C per band
   amp: Float64Array; // seasonal half-range of insolation-driven temperature (°C, land)
   Qmean: Float64Array;
+  /** Mid-month insolation (W/m²) of 12 months per band, band-major. */
+  Q12: Float64Array;
 }
 
 /** North (1975)-style 1-D energy balance model on latitude bands, relaxed to steady state. */
@@ -169,7 +207,12 @@ export function energyBalance(p: ClimateParams): BandClimate {
   const amp = new Float64Array(BANDS);
   for (let b = 0; b < BANDS; b++) amp[b] = 0.07 * 0.5 * (Qmax[b] - Qmin[b]);
   for (let b = 0; b < BANDS; b++) T[b] += p.aerosolC;
-  return { T, amp, Qmean };
+  const Q12 = new Float64Array(BANDS * 12);
+  for (let b = 0; b < BANDS; b++) {
+    const phi = (-89.5 + b) * DEG;
+    for (let m = 0; m < 12; m++) Q12[b * 12 + m] = dailyInsolation(S, phi, eps * dsin((2 * PI * (m + 0.5)) / 12));
+  }
+  return { T, amp, Qmean, Q12 };
 }
 
 function log2Approx(x: number): number {
@@ -184,6 +227,11 @@ function bandValue(arr: Float64Array, latRad: number): number {
   const i = Math.floor(x);
   const t = x - i;
   return arr[i] * (1 - t) + arr[i + 1] * t;
+}
+
+/** Nearest latitude band of a latitude (rad). */
+function bandIndex(latRad: number): number {
+  return clamp(Math.floor(latRad / DEG + 90), 0, BANDS - 1);
 }
 
 /** Number of atmospheric circulation cells per hemisphere for a day length. */
@@ -264,10 +312,21 @@ export function computeClimate(g: Grid, inp: ClimateInput): ClimateOutput {
     tempAmp[c] = base * fac;
   }
 
+  // growing season and PET from the monthly temperatures (§3.4)
+  const pet = new Float32Array(N);
+  const gdd5 = new Float32Array(N);
+  const sqrtDtr = dsqrt(diurnalRange(p.dayHours));
+  const mo = { gdd5: 0, pet: 0 };
+  for (let c = 0; c < N; c++) {
+    monthlyClimate(tempMean[c], tempAmp[c], bands.Q12, bandIndex(g.lat[c]), sqrtDtr, mo);
+    pet[c] = mo.pet;
+    gdd5[c] = mo.gdd5;
+  }
+
   if (!inp.oceansExist || excess > 60) {
     // no water cycle yet: dry, clear, no ice
     for (let c = 0; c < N; c++) cloud[c] = excess > 600 ? 0.6 : 0.05;
-    return { tempMean, tempAmp, precip, windE, windN, cloud, ice, bandT: bands.T };
+    return { tempMean, tempAmp, precip, windE, windN, cloud, ice, pet, gdd5, bandT: bands.T };
   }
 
   // --- moisture transport ---
@@ -372,7 +431,7 @@ export function computeClimate(g: Grid, inp: ClimateInput): ClimateOutput {
       for (let c = 0; c < N; c++) {
         if (isOcean[c]) continue;
         const P = rain[c] * q[c] * scale;
-        landSrc[c] = landET(P, petMm(tempMean[c]), inp.vegetated) / scale;
+        landSrc[c] = landET(P, pet[c], inp.vegetated) / scale;
         src[c] = E[c] + landSrc[c];
       }
     }
@@ -401,7 +460,7 @@ export function computeClimate(g: Grid, inp: ClimateInput): ClimateOutput {
     const T = tempMean[c];
     ice[c] = isOcean[c] ? smoothstep(-8, -14, T) : smoothstep(-6, -14, T) * (precip[c] > 50 ? 1 : 0.5);
   }
-  return { tempMean, tempAmp, precip, windE, windN, cloud, ice, bandT: bands.T, diag };
+  return { tempMean, tempAmp, precip, windE, windN, cloud, ice, pet, gdd5, bandT: bands.T, diag };
 }
 
 // ---------- biomes ----------
@@ -430,25 +489,56 @@ export interface BiomeInput {
   tempMean: Float32Array;
   tempAmp: Float32Array;
   precip: Float32Array;
+  pet: Float32Array;
+  gdd5: Float32Array;
   ice: Float32Array;
   lake: Float32Array;
   discharge: Float32Array;
+  flowTo: Int32Array;
+  /** Cell spacing in km, for slopes. */
+  cellKm: number;
 }
 
-export function computeBiomes(N: number, b: BiomeInput): Uint8Array {
+/** Thresholds of the four-axis land classification (§3.4): growing degree-days above 5 °C… */
+export const GDD_TUNDRA = 600; // below: tundra (or alpine on mountains); the treeline
+export const GDD_TEMPERATE = 1500; // below: boreal unless the winter is mild
+export const GDD_HOT_DESERT = 4000;
+export const GDD_TROPICAL = 5500;
+/** …aridity index AI = P/PET… */
+export const AI_DESERT = 0.2;
+export const AI_FOREST = 0.6; // temperate / boreal woodland above, steppe below
+export const AI_TROPICAL_FOREST = 0.7; // savanna below
+// The research table's humid limits (1.3, 1.5) assume a Penman-type PET; Hargreaves reads 20–40 %
+// high in humid climates (small real diurnal range), so they are scaled down by 1.3 here.
+export const AI_RAINFOREST = 1.0;
+export const AI_TEMPERATE_RAINFOREST = 1.15;
+/** Wetland: a big river (m³/s) on a flat bed (drop per length to the next cell). */
+export const WETLAND_Q = 200;
+export const WETLAND_SLOPE = 2e-4;
+
+/**
+ * Biomes (§3.4). Water, lava, lakes, ice sheets and bare ground first, as before; land is then
+ * classified on growing degree-days (GDD5), aridity (P/PET), the coldest month (T − A) and
+ * the seasonal range, not on the annual mean alone, so a tilted or slow-spinning world whose mean
+ * hides its seasons still gets the right cover. The biome ids are unchanged.
+ */
+export function computeBiomes(g: Grid, b: BiomeInput): Uint8Array {
+  const N = g.N;
   const out = new Uint8Array(N);
   const L = b.seaLevel;
+  const sea = (c: number) => b.oceansExist && b.elev[c] < L;
   for (let c = 0; c < N; c++) {
     if (b.surfaceTempK > 1300) {
       out[c] = BIOME.lava;
       continue;
     }
     const T = b.tempMean[c];
+    const A = b.tempAmp[c];
     const P = b.precip[c];
     const e = b.elev[c];
-    if (b.oceansExist && e < L) {
+    if (sea(c)) {
       const depth = L - e;
-      if (T - b.tempAmp[c] < -2 && b.ice[c] > 0.3) out[c] = BIOME.seaIce;
+      if (T - A < -2 && b.ice[c] > 0.3) out[c] = BIOME.seaIce;
       else if (depth < 200) out[c] = b.lifeExists && T > 20 ? BIOME.reef : BIOME.shelf;
       else if (depth < 2000) out[c] = BIOME.ocean;
       else out[c] = BIOME.deepOcean;
@@ -466,22 +556,45 @@ export function computeBiomes(N: number, b: BiomeInput): Uint8Array {
       out[c] = BIOME.barren;
       continue;
     }
-    if (T < -2) out[c] = BIOME.tundra;
-    else if (T < 0 && b.orogeny[c] > 0.3) out[c] = BIOME.alpine;
-    else if (b.discharge[c] > 200 && P > 500 && T > 0) out[c] = BIOME.wetland;
-    else if (T < 5) out[c] = P >= 300 ? BIOME.taiga : BIOME.coldDesert;
-    else if (T < 12 && P < 250) out[c] = BIOME.coldDesert;
-    else if (T < 18) {
-      if (P < 250) out[c] = BIOME.coldDesert;
-      else if (P < 600) out[c] = T >= 12 && P >= 300 && b.tempAmp[c] < 8 ? BIOME.mediterranean : BIOME.grassland;
-      else if (P < 1800) out[c] = BIOME.temperateForest;
-      else out[c] = BIOME.temperateRainforest;
-    } else {
-      if (P < 250) out[c] = BIOME.hotDesert;
-      else if (P < 1200) out[c] = BIOME.savanna;
-      else if (P < 2000 || T < 20) out[c] = BIOME.tropicalSeasonal;
-      else out[c] = BIOME.rainforest;
-    }
+    const gdd = b.gdd5[c];
+    const ai = b.pet[c] > 1 ? P / b.pet[c] : 99;
+    const tmin = T - A;
+    if (gdd < GDD_TUNDRA) out[c] = b.orogeny[c] > 0.3 ? BIOME.alpine : ai < AI_DESERT ? BIOME.coldDesert : BIOME.tundra;
+    else if (b.discharge[c] > WETLAND_Q && ai >= 0.5 && P > 500 && slopeTo(b, c, L) < WETLAND_SLOPE) out[c] = BIOME.wetland;
+    else if (ai < AI_DESERT) out[c] = gdd > GDD_HOT_DESERT ? BIOME.hotDesert : BIOME.coldDesert;
+    else if (gdd > GDD_TROPICAL && tmin > 15) {
+      if (ai >= AI_RAINFOREST && tmin > 18) out[c] = BIOME.rainforest;
+      else if (ai >= AI_TROPICAL_FOREST) out[c] = BIOME.tropicalSeasonal;
+      else out[c] = BIOME.savanna;
+    } else if (gdd > GDD_HOT_DESERT && tmin > 10 && ai < AI_TROPICAL_FOREST) out[c] = BIOME.savanna;
+    else if (gdd > 2000 && tmin > 0 && ai >= 0.3 && ai < 0.8 && winterWet(g, c, sea)) out[c] = BIOME.mediterranean;
+    else if (gdd < GDD_TEMPERATE ? tmin < -10 || gdd < 1000 : tmin < -15) out[c] = ai >= 0.5 ? BIOME.taiga : BIOME.grassland;
+    else if (ai >= AI_TEMPERATE_RAINFOREST && tmin > -5) out[c] = BIOME.temperateRainforest;
+    else out[c] = ai >= AI_FOREST ? BIOME.temperateForest : BIOME.grassland;
   }
   return out;
+}
+
+/** Drop per length from a cell to its receiver (0 for a sink). */
+function slopeTo(b: BiomeInput, c: number, L: number): number {
+  const t = b.flowTo[c];
+  if (t < 0) return 0;
+  const down = b.elev[t] > L ? b.elev[t] : L;
+  return b.elev[c] > down ? (b.elev[c] - down) / (b.cellKm * 1000) : 0;
+}
+
+/**
+ * Winter-wet summer-dry climates sit on the poleward edge of the subtropical highs (28–45°),
+ * within two cells of the sea: the annual model has no monthly rain, so this is the proxy.
+ */
+function winterWet(g: Grid, c: number, sea: (c: number) => boolean): boolean {
+  const lat = g.lat[c] / DEG;
+  if (lat < 28 && lat > -28) return false;
+  if (lat > 45 || lat < -45) return false;
+  for (let q = g.nbrStart[c]; q < g.nbrStart[c + 1]; q++) {
+    const n = g.nbr[q];
+    if (sea(n)) return true;
+    for (let r = g.nbrStart[n]; r < g.nbrStart[n + 1]; r++) if (sea(g.nbr[r])) return true;
+  }
+  return false;
 }

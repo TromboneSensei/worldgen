@@ -56,11 +56,11 @@ export function runJob(input: JobInput): JobOutput {
         seaLevel: input.seaLevel,
         oceansExist: input.oceansExist,
         precip: cl.precip,
-        tempMean: cl.tempMean,
+        pet: cl.pet,
         radiusKm: input.radiusKm,
         vegetated: input.vegetated,
       });
-      const biome = computeBiomes(g.N, {
+      const biome = computeBiomes(g, {
         elev: input.elev,
         seaLevel: input.seaLevel,
         oceansExist: input.oceansExist,
@@ -71,9 +71,13 @@ export function runJob(input: JobInput): JobOutput {
         tempMean: cl.tempMean,
         tempAmp: cl.tempAmp,
         precip: cl.precip,
+        pet: cl.pet,
+        gdd5: cl.gdd5,
         ice: cl.ice,
         lake: hy.lake,
         discharge: hy.discharge,
+        flowTo: hy.flowTo,
+        cellKm: g.spacing * input.radiusKm,
       });
       return {
         kind: 'climateHydro',

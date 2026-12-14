@@ -3,7 +3,7 @@
 // overflows only if its inflow beats evaporation from a full lake; otherwise it is a closed
 // (endorheic) basin whose lake covers just the lowest part. Pure function.
 
-import { landET, petMm } from './climate.ts';
+import { landET } from './climate.ts';
 import type { Grid } from './grid.ts';
 import { MinHeap } from './heap.ts';
 
@@ -12,7 +12,8 @@ export interface HydroInput {
   seaLevel: number;
   oceansExist: boolean;
   precip: Float32Array;
-  tempMean: Float32Array;
+  /** Potential evapotranspiration, mm/yr (climate output). */
+  pet: Float32Array;
   radiusKm: number;
   /** Land plants exist (sets land ET, as in the climate's recycling). */
   vegetated: boolean;
@@ -122,7 +123,7 @@ export function computeHydrology(g: Grid, inp: HydroInput): HydroOutput {
   for (let c = 0; c < N; c++) {
     if (e[c] < L) continue;
     const P = inp.precip[c];
-    const pet = petMm(inp.tempMean[c]);
+    const pet = inp.pet[c];
     const m3 = g.area[c] * cellM2 * 1e-3; // m³ per mm over the cell
     if (dep[c] >= 0) {
       acc[c] = P * m3;
