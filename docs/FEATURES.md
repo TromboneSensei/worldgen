@@ -46,7 +46,7 @@ These **kill criteria** are enforced by tests (`tests/unit/forbidden.test.ts`, `
 | Persistence | IndexedDB worlds and snapshots; binary save format (`WGEN` magic + JSON header + typed arrays), now format 3 (with life); older saves load with defaults |
 | Offline | Web manifest, icons, and a generated service worker that precaches every built file. The app also runs without it, which the e2e checks. |
 | Deploy | `.github/workflows/deploy.yml`: typecheck → unit tests → build → GitHub Pages, on every push to `main` |
-| Size | ~21,700 lines of TS/TSX in `src/` (sim ~9,900, render ~4,900, UI ~3,200, app ~1,700, workers ~2,250) |
+| Size | ~21,700 lines of TS/TSX in `src/` (sim ~9,200, render ~5,300, UI ~3,200, workers ~2,250, app ~1,800) |
 
 **Deterministic dataflow.**
 - Every random draw is a hash of (stream, entity, place, tick) or comes from a named xoshiro128\*\* stream, so iteration order can't change results.
@@ -174,11 +174,11 @@ Dynamic resolution (`dynres.ts`) holds the frame budget.
   - Plant cover and pigment are life's.
   - Climate albedo, evapotranspiration, weathering and carbon read them; a lifeless world has bare rock.
   - Natural colour tints land by the producers' pigment, so alien worlds get alien vegetation colours.
-- **Intelligence → sapience:** I ≥ 0.8 flags a species sapient and logs `sapience`. Minds are rare and late: TESTWRLD (size M) gets one at ~2.74 Gyr, LIFE0001 at 3.6 Gyr, and none appear on 13 other seeds by 2.5 Gyr.
+- **Intelligence → sapience:** I ≥ 0.8 flags a species sapient and logs `sapience`. Minds are rare and late: TESTWRLD (size M) gets one at ~2.74 Gyr and LIFE0001 at 3.6 Gyr. None of the 12 seeds in the life sweep has one by 2.5 Gyr.
 - **Names:** genus + epithet from a seed-derived scholar phonology. The epithet describes the species' most distinctive trait, and names are unique per world.
 - **Events:** `first_life`, `life_returned`, `first_land_life`, `first_animals`, `first_land_animals`, `first_flight`, `adaptive_radiation`, `mass_extinction`, `sapience`.
 - **Measured, per seed** (more in PROGRESS):
-  - 50–440 living species at a time, 2,500–5,700 ever by 2.7–4 Gyr;
+  - ~35–440 living species at a time, 2,500–5,700 ever by 2.7–4 Gyr;
   - 2–4 mass extinctions per 4 Gyr (after the stage-A tuning);
   - all 12 sweep seeds get life, animals and land life.
 - **Performance:** the life tick is ~12 ms at XS. That is over its 5 ms budget (stated in PROGRESS), but it runs in the worker.
@@ -317,7 +317,7 @@ One registry draws every visual mode. A new layer is a definition plus a coloriz
     - traits in words;
     - "To a future people": crop, timber, herd animal, mount, fishable, companion, dangerous and so on.
 - **Events:** the full log (virtualized). Species and places in events are links.
-- **Inspector:** the place's biome, height, climate and plate; "Life here" (most numerous species, as links); forest type; "This layer" rows.
+- **Inspector:** the place's biome; altitude or depth; mean temperature and seasonal swing; precipitation; river flow; lake depth; wind; ice cover; plate, crust and crust age; setting; mana. Then "Life here" (most numerous species, as links), forest type, and "This layer" rows.
 - **Tech web:** all 94 technologies, searchable and filterable by branch, with the validation status shown.
 - **Saved worlds:** save, load and delete (IndexedDB).
 - **Device:** detected family, cores and memory, CPU and GPU scores, auto tier, overrides (tier, world size, pixel ratio, helper workers), live frame time, worst frame, render-call time, draw calls and triangles, sim tick time, startup time.
@@ -367,7 +367,7 @@ One registry draws every visual mode. A new layer is a definition plus a coloriz
   - **94 technologies** in 13 branches: agriculture, crafts, metallurgy, construction, writing, society, sailing, military, science, electrical, orbital, arcane, biotech.
   - 8 eras: Stone Age → future.
   - Requirements, difficulty, fragility (techs can be lost).
-  - A validator: no cycles, no missing requirements, the food-surplus gate (farming, herding *or* fishing) before cities.
+  - A validator, which every build passes: no duplicate ids, no unknown requirements, no cycles, arcane techs need magic, and the food-surplus gate. Only farming, herding *or* fishing can found settlements, and every tech that needs settlements or a chiefdom requires one of them.
   - Tech decisions. Discovery starts in session 6 ⏳.
 - **Reserved event types:** `first_people`, `first_farming`, `first_city`, `tech_acquired`, `tech_lost`, `war_declared`, `battle`, `peace`, `polity_founded`, `polity_collapsed`. Events carry `causes` links and a `tier` for alerts.
 - **App interfaces** (`app/interfaces.ts`): `Narrator` (a template narrator is implemented and used for toasts), `SoundEngine`, `MoodSource`, `Exporter`, `FollowSubscription`, `AlertCenter`, `SnapshotStore`. These are for the chronicle, soundtrack, exports and follow mode ⏳.
@@ -413,7 +413,7 @@ The e2e suite covers:
 - **Life is over its tick budget:** ~12 ms against 5 ms at XS. It doesn't block the UI, but it slows fast-forward by ~40 %.
 - **Coarse life:**
   - Ranges live on regions, and a "species" of microbes is a broad lineage.
-  - There are ~50–440 living species at a time.
+  - There are ~35–440 living species at a time.
   - One tick is 2.5 Myr, so impact winters act as direct kill fractions.
 - **Earth bands not yet tuned:** too much lowland, too little endorheic land, dry interiors. Tuning is session 9.
 - **Ocean currents** are a display model with no feedback into climate.
@@ -430,4 +430,4 @@ The e2e suite covers:
 | 6 | Opus high | Tech web dynamics, discovery and loss; tech tree page; city lights |
 | 7 | Sonnet high | Legends, ruins, encyclopedia, chronicle, alerts, scrubbing, ground zoom |
 | 8 | Sonnet high | Milestones, soundtrack, exports, narrator, offline polish |
-| 9 | Opus (highest) | Tuning and hardening on a 100-world batch (Earth bands, performance) |
+| 9 | Opus ultracode | Tuning and hardening on a 100-world batch (Earth bands, performance) |
