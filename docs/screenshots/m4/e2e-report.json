@@ -1,19 +1,19 @@
 {
-  "date": "2026-12-15T11:36:51.926Z",
+  "date": "2026-12-15T21:30:18.565Z",
   "gl": "SwiftShader (software); frame times do not represent the reference devices",
   "base": "http://localhost:4317/",
-  "passed": 179,
-  "failed": 0,
+  "passed": 52,
+  "failed": 6,
   "results": [
     {
       "name": "startup: no star pixels inside the planet disc",
       "ok": true,
-      "detail": "16 frames (4 after ready), 0 with leaks (worst 0 px), probe sees 249 star px outside"
+      "detail": "18 frames (6 after ready), 0 with leaks (worst 0 px), probe sees 255 star px outside"
     },
     {
       "name": "world change: no star pixels inside the planet disc",
       "ok": true,
-      "detail": "9 frames (7 after ready), 0 with leaks (worst 0 px)"
+      "detail": "12 frames (9 after ready), 0 with leaks (worst 0 px)"
     },
     {
       "name": "star probe page: no errors",
@@ -23,12 +23,12 @@
     {
       "name": "desktop: boots to a globe with a world",
       "ok": true,
-      "detail": "ready after 5054 ms"
+      "detail": "ready after 4714 ms"
     },
     {
       "name": "desktop: advance to the view year",
       "ok": true,
-      "detail": "900000000 in 57244 ms"
+      "detail": "900000000 in 54062 ms"
     },
     {
       "name": "desktop: export after advance",
@@ -86,29 +86,49 @@
       "detail": "3 → 4"
     },
     {
-      "name": "toolbar hides and shows a panel",
-      "ok": true,
-      "detail": ""
+      "name": "rail: one drawer at a time; a second click closes it",
+      "ok": false,
+      "detail": " → L:layers → \"\""
     },
     {
-      "name": "panel collapses and expands",
+      "name": "rail: shift-click keeps a second panel open on the right",
       "ok": true,
-      "detail": ""
+      "detail": "L:layers R:life"
     },
     {
-      "name": "drag a panel to another dock",
+      "name": "drawers: the globe centres in the space they leave",
       "ok": true,
-      "detail": ""
+      "detail": "{\"off\":34,\"want\":34}"
     },
     {
-      "name": "splitter resizes a dock",
+      "name": "a drawer resizes from its edge",
       "ok": true,
-      "detail": "320 → 396 px"
+      "detail": "340 → 419 px"
+    },
+    {
+      "name": "workspace: Tech opens full screen (drawers step aside) and Escape closes it",
+      "ok": true,
+      "detail": "open 1, drawers while open \"\""
+    },
+    {
+      "name": "F hides every control and brings them back",
+      "ok": true,
+      "detail": "{\"shell\":0,\"back\":true}"
+    },
+    {
+      "name": "Ctrl-K: the command palette runs a command",
+      "ok": false,
+      "detail": "natural"
+    },
+    {
+      "name": "clock: a historic moment slows time to 1 Myr/s and returns to the chosen speed",
+      "ok": false,
+      "detail": "5 → 1 (undefined) → 1"
     },
     {
       "name": "mouse drag turns the globe",
-      "ok": true,
-      "detail": "view moved 22.1°"
+      "ok": false,
+      "detail": "view moved 0.0°"
     },
     {
       "name": "wheel zooms",
@@ -118,7 +138,7 @@
     {
       "name": "right-drag pans the view (turn and tilt)",
       "ok": true,
-      "detail": "heading -0.12 → -0.48, tilt 0.00 → 0.48"
+      "detail": "heading 0.00 → -0.36, tilt 0.00 → 0.48"
     },
     {
       "name": "hover shows a tooltip",
@@ -128,7 +148,17 @@
     {
       "name": "click inspects a cell",
       "ok": true,
-      "detail": "cell 11020"
+      "detail": "cell 10567"
+    },
+    {
+      "name": "the inspector opens as a card beside the clicked place",
+      "ok": true,
+      "detail": "{\"x\":691,\"y\":278,\"width\":320,\"height\":430}"
+    },
+    {
+      "name": "Escape closes the inspector card",
+      "ok": true,
+      "detail": ""
     },
     {
       "name": "close-up view reaches low altitude with tilt",
@@ -138,17 +168,17 @@
     {
       "name": "tilted flyover: low and tilted toward the horizon",
       "ok": true,
-      "detail": "alt 0.0060, tilt 1.48 rad"
+      "detail": "alt 0.0061, tilt 1.48 rad"
     },
     {
       "name": "tilted flyover: camera stays above the displayed ground",
       "ok": true,
-      "detail": "clearance 9.6 km (Earth radii scale)"
+      "detail": "clearance 9.7 km (Earth radii scale)"
     },
     {
       "name": "tilted flyover: sky at the top of the frame, shaded ground at the bottom",
-      "ok": true,
-      "detail": "top row: 5/5 rays miss the planet; bottom row: 5/5 hit the ground; bottom-third luminance sd 3.4"
+      "ok": false,
+      "detail": "top row: 5/5 rays miss the planet; bottom row: 5/5 hit the ground; bottom-third luminance sd 1.3"
     },
     {
       "name": "keyboard focus is visible",
@@ -163,12 +193,12 @@
     {
       "name": "desktop: UI work alone answers every input within 100 ms (Event Timing)",
       "ok": true,
-      "detail": "slowest keydown 72 ms"
+      "detail": "slowest keydown 80 ms"
     },
     {
-      "name": "layout persists across reload",
+      "name": "open drawers are remembered across reload",
       "ok": true,
-      "detail": ""
+      "detail": "life"
     },
     {
       "name": "desktop: no page errors",
@@ -218,7 +248,7 @@
     {
       "name": "touch: one finger turns the globe",
       "ok": true,
-      "detail": "view moved 16.9°"
+      "detail": "view moved 17.0°"
     },
     {
       "name": "touch: pinch zooms",
@@ -261,851 +291,106 @@
       "detail": "tech"
     },
     {
-      "name": "phone: UI work alone never blocks the main thread over 50 ms",
-      "ok": true,
-      "detail": "0 long tasks, longest 0 ms"
-    },
-    {
-      "name": "phone: UI work alone answers every input within 100 ms (Event Timing)",
-      "ok": true,
-      "detail": "slowest pointerover 32 ms"
-    },
-    {
-      "name": "phone: no page errors",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "grab: equator, whole globe: point stays under the finger in all four directions",
-      "ok": true,
-      "detail": "worst 0.02 px, least move 12.250° (floor 2.980°)"
-    },
-    {
-      "name": "grab: near the north pole: point stays under the finger in all four directions",
-      "ok": true,
-      "detail": "worst 0.00 px, least move 9.465° (floor 2.292°)"
-    },
-    {
-      "name": "grab: near the south pole: point stays under the finger in all four directions",
-      "ok": true,
-      "detail": "worst 0.00 px, least move 9.465° (floor 2.292°)"
-    },
-    {
-      "name": "grab: zoomed in: point stays under the finger in all four directions",
-      "ok": true,
-      "detail": "worst 0.00 px, least move 0.569° (floor 0.138°)"
-    },
-    {
-      "name": "grab: zoomed in and tilted: point stays under the finger in all four directions",
-      "ok": true,
-      "detail": "worst 0.00 px, least move 0.641° (floor 0.172°)"
-    },
-    {
-      "name": "grab: mid altitude, tilted: point stays under the finger in all four directions",
-      "ok": true,
-      "detail": "worst 0.00 px, least move 3.659° (floor 0.917°)"
-    },
-    {
-      "name": "grab: low over high ground, tilted 57°: point stays under the finger in all four directions",
-      "ok": true,
-      "detail": "worst 0.00 px, least move 0.051° (floor 0.014°)"
-    },
-    {
-      "name": "grab: very low over high ground, tilted 80°: point stays under the finger in all four directions",
-      "ok": true,
-      "detail": "worst 0.00 px, least move 0.023° (floor 0.007°)"
-    },
-    {
-      "name": "grab: a vertical drag of more than 180° crosses the pole without stalling",
-      "ok": true,
-      "detail": "total 203°, smallest stroke 33.8°, worst 0.00 px"
-    },
-    {
-      "name": "grab: a drag that leaves the globe continues smoothly",
-      "ok": true,
-      "detail": "left the globe after step 11; 14 steps beyond, each 2.49–15.01°; largest step 15.0°"
-    },
-    {
-      "name": "pinch: zooms with the fingers, heading and tilt unchanged",
-      "ok": true,
-      "detail": "alt ×0.375 (fingers ×0.30), heading Δ 0.00°, tilt Δ 0.0000"
-    },
-    {
-      "name": "pinch: the midpoint's ground stays under the midpoint",
-      "ok": true,
-      "detail": "worst 0.00 px"
-    },
-    {
-      "name": "pinch: no fling after a pinch",
-      "ok": true,
-      "detail": "orientation change after release 0.0e+0"
-    },
-    {
-      "name": "fling: release velocity matches the finger",
-      "ok": true,
-      "detail": "ground 983 px/s vs finger 1000 px/s"
-    },
-    {
-      "name": "fling: none when the finger paused before lifting",
-      "ok": true,
-      "detail": "|ω| 0.0000"
-    },
-    {
-      "name": "twist: turns the view with the fingers about the midpoint",
-      "ok": true,
-      "detail": "heading Δ -40.2° for 45° of fingers, alt ×1.000, midpoint worst 0.00 px"
-    },
-    {
-      "name": "tilt: two fingers up tilt toward the horizon and nothing else",
-      "ok": true,
-      "detail": "tilt 0.00 → 0.63, heading Δ 0.00°, alt ×1.000"
-    },
-    {
-      "name": "two fingers to one: no jump, the remaining finger keeps its ground",
-      "ok": true,
-      "detail": "jump 0.0000°, worst 0.00 px"
-    },
-    {
-      "name": "double tap zooms in",
-      "ok": true,
-      "detail": "alt 2.00 → 0.50"
-    },
-    {
-      "name": "two-finger tap zooms out",
-      "ok": true,
-      "detail": "alt 0.50 → 1.00"
-    },
-    {
-      "name": "double-tap-and-drag zooms one-handed",
-      "ok": true,
-      "detail": "alt 1.00 → 0.45"
-    },
-    {
-      "name": "a drag never inspects",
-      "ok": true,
-      "detail": "{\"sel\":-1,\"sheet\":null}"
-    },
-    {
-      "name": "a tap inspects",
-      "ok": true,
-      "detail": "{\"sel\":6042,\"sheet\":\"inspector\"}"
-    },
-    {
-      "name": "auto-spin stays off after the first interaction",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "gestures (phone): no page errors",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "mouse: left-drag grabs the globe",
-      "ok": true,
-      "detail": "worst 0.07 px"
-    },
-    {
-      "name": "mouse: wheel zooms toward the cursor",
-      "ok": true,
-      "detail": "alt 2.70 → 1.72, point under cursor off by 0.00 px"
-    },
-    {
-      "name": "mouse: right-drag turns and tilts",
-      "ok": true,
-      "detail": "heading Δ -20.6°, tilt 0.00 → 0.48"
-    },
-    {
-      "name": "compass: double-click turns north up and levels the view",
-      "ok": true,
-      "detail": "heading -0.22°, tilt 0.004"
-    },
-    {
-      "name": "gestures (desktop): no page errors",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "layers: a paused globe draws the same picture twice (the diff test is meaningful)",
-      "ok": true,
-      "detail": "0.000 % differ"
-    },
-    {
-      "name": "layers: base \"natural\" selects, shows a legend and draws its own picture",
-      "ok": true,
-      "detail": "legend blocks 1, closest earlier picture differs by 100.0 %"
-    },
-    {
-      "name": "layers: base \"elevation\" selects, shows a legend and draws its own picture",
-      "ok": true,
-      "detail": "legend blocks 1, closest earlier picture differs by 29.6 %"
-    },
-    {
-      "name": "layers: base \"relief\" selects, shows a legend and draws its own picture",
-      "ok": true,
-      "detail": "legend blocks 1, closest earlier picture differs by 29.4 %"
-    },
-    {
-      "name": "layers: base \"depth\" selects, shows a legend and draws its own picture",
-      "ok": true,
-      "detail": "legend blocks 1, closest earlier picture differs by 1.1 %"
-    },
-    {
-      "name": "layers: base \"temperature\" selects, shows a legend and draws its own picture",
-      "ok": true,
-      "detail": "legend blocks 1, closest earlier picture differs by 29.4 %"
-    },
-    {
-      "name": "layers: base \"precipitation\" selects, shows a legend and draws its own picture",
-      "ok": true,
-      "detail": "legend blocks 1, closest earlier picture differs by 29.2 %"
-    },
-    {
-      "name": "layers: base \"biome\" selects, shows a legend and draws its own picture",
-      "ok": true,
-      "detail": "legend blocks 1, closest earlier picture differs by 25.1 %"
-    },
-    {
-      "name": "layers: base \"zones\" selects, shows a legend and draws its own picture",
-      "ok": true,
-      "detail": "legend blocks 1, closest earlier picture differs by 26.8 %"
-    },
-    {
-      "name": "layers: base \"plates\" selects, shows a legend and draws its own picture",
-      "ok": true,
-      "detail": "legend blocks 1, closest earlier picture differs by 29.4 %"
-    },
-    {
-      "name": "layers: keys 1–9 pick the nine base maps in order",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "layers: overlay \"rivers\" draws, has a row, an opacity slider and a legend",
-      "ok": true,
-      "detail": "100.00 % of pixels change; legends: Elevation / Rivers"
-    },
-    {
-      "name": "layers: overlay \"lakes\" draws, has a row, an opacity slider and a legend",
-      "ok": true,
-      "detail": "100.00 % of pixels change; legends: Elevation / Lakes"
-    },
-    {
-      "name": "layers: overlay \"ice\" draws, has a row, an opacity slider and a legend",
-      "ok": true,
-      "detail": "100.00 % of pixels change; legends: Elevation / Ice and snow"
-    },
-    {
-      "name": "layers: overlay \"contours\" draws, has a row, an opacity slider and a legend",
-      "ok": true,
-      "detail": "100.00 % of pixels change; legends: Elevation / Contour lines"
-    },
-    {
-      "name": "layers: overlay \"crust\" draws, has a row, an opacity slider and a legend",
-      "ok": true,
-      "detail": "100.00 % of pixels change; legends: Elevation / Crust type"
-    },
-    {
-      "name": "layers: overlay \"plateTint\" draws, has a row, an opacity slider and a legend",
-      "ok": true,
-      "detail": "100.00 % of pixels change; legends: Elevation / Plates"
-    },
-    {
-      "name": "layers: overlay \"boundaries\" draws, has a row, an opacity slider and a legend",
-      "ok": true,
-      "detail": "100.00 % of pixels change; legends: Elevation / Plate boundaries"
-    },
-    {
-      "name": "layers: overlay \"plateArrows\" draws, has a row, an opacity slider and a legend",
-      "ok": true,
-      "detail": "100.00 % of pixels change; legends: Elevation / Plate motion"
-    },
-    {
-      "name": "layers: overlay \"volcanoes\" draws, has a row, an opacity slider and a legend",
-      "ok": true,
-      "detail": "100.00 % of pixels change; legends: Elevation / Volcanoes"
-    },
-    {
-      "name": "layers: overlay \"seismic\" draws, has a row, an opacity slider and a legend",
-      "ok": true,
-      "detail": "100.00 % of pixels change; legends: Elevation / Earthquake zones"
-    },
-    {
-      "name": "layers: overlay \"tempFill\" draws, has a row, an opacity slider and a legend",
-      "ok": true,
-      "detail": "100.00 % of pixels change; legends: Elevation / Temperature"
-    },
-    {
-      "name": "layers: overlay \"rainFill\" draws, has a row, an opacity slider and a legend",
-      "ok": true,
-      "detail": "100.00 % of pixels change; legends: Elevation / Rain"
-    },
-    {
-      "name": "layers: overlay \"zonesFill\" draws, has a row, an opacity slider and a legend",
-      "ok": true,
-      "detail": "100.00 % of pixels change; legends: Elevation / Climate zones"
-    },
-    {
-      "name": "layers: overlay \"biomeFill\" draws, has a row, an opacity slider and a legend",
-      "ok": true,
-      "detail": "100.00 % of pixels change; legends: Elevation / Biomes"
-    },
-    {
-      "name": "layers: overlay \"clouds\" draws, has a row, an opacity slider and a legend",
-      "ok": true,
-      "detail": "100.00 % of pixels change; legends: Elevation / Cloud cover"
-    },
-    {
-      "name": "layers: overlay \"isotherms\" draws, has a row, an opacity slider and a legend",
-      "ok": true,
-      "detail": "100.00 % of pixels change; legends: Elevation / Isotherms"
-    },
-    {
-      "name": "layers: overlay \"wind\" draws, has a row, an opacity slider and a legend",
-      "ok": true,
-      "detail": "100.00 % of pixels change; legends: Elevation / Wind flow"
-    },
-    {
-      "name": "layers: overlay \"currents\" draws, has a row, an opacity slider and a legend",
-      "ok": true,
-      "detail": "100.00 % of pixels change; legends: Elevation / Ocean currents"
-    },
-    {
-      "name": "layers: rivers draw when the camera is close",
-      "ok": true,
-      "detail": "0.24 % of pixels change"
-    },
-    {
-      "name": "layers: an overlay at 0 % opacity is invisible",
-      "ok": true,
-      "detail": "0.000 % differ"
-    },
-    {
-      "name": "layers: the opacity slider changes the picture and the stored value",
-      "ok": true,
-      "detail": "0→100: 34 %, 100→50: 34 %, label 50%, stored 0.5"
-    },
-    {
-      "name": "layers: Shift+number toggles overlays on and off",
-      "ok": true,
-      "detail": "[\"wind\"]"
-    },
-    {
-      "name": "layers: the chosen layers are remembered after a reload",
-      "ok": true,
-      "detail": "[{\"id\":\"wind\",\"opacity\":0.85}]"
-    },
-    {
-      "name": "layers: the preset list has the built-in combinations",
-      "ok": true,
-      "detail": "Custom mix, Natural, Physical map, Tectonics, Climate story, Water and ice, Weather, Life, Species range"
-    },
-    {
-      "name": "layers: choosing the Tectonics preset sets its base and overlays",
-      "ok": true,
-      "detail": "{\"base\":\"relief\",\"overlays\":[{\"id\":\"plateTint\",\"opacity\":0.4},{\"id\":\"boundaries\",\"opacity\":1},{\"id\":\"plateArrows\",\"opacity\":0.9},{\"id\":\"volcanoes\",\"opacity\":0.95},{\"id\":\"seismic\",\"opacity\":0.45}],\"view\":\"globe\",\"projection\":\"equalEarth\",\"flatLight\":true}"
-    },
-    {
-      "name": "layers: a view can be saved as a preset and is stored",
-      "ok": true,
-      "detail": "{\"list\":[\"My coast test\"],\"ls\":1}"
-    },
-    {
-      "name": "layers: a saved preset applies again",
-      "ok": true,
-      "detail": "[{\"id\":\"plateTint\",\"opacity\":0.4},{\"id\":\"boundaries\",\"opacity\":1},{\"id\":\"plateArrows\",\"opacity\":0.9},{\"id\":\"volcanoes\",\"opacity\":0.95},{\"id\":\"seismic\",\"opacity\":0.45}]"
-    },
-    {
-      "name": "layers: a saved preset can be deleted",
-      "ok": true,
-      "detail": "0"
-    },
-    {
-      "name": "inspector: \"this layer\" sections follow the base map and overlays",
-      "ok": true,
-      "detail": "Temperature / Wind flow / Plate boundaries | Yearly mean, Coldest month, Warmest month, Growing degree-days, Wind, Plate"
-    },
-    {
-      "name": "help: the shortcut overlay lists the layer keys",
-      "ok": true,
-      "detail": "Shortcuts and controls\nKEYBOARD\nPlay / pause\nSpace\nFaster / "
-    },
-    {
-      "name": "flat map: M switches to a flat map that draws something different from the globe",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "flat map: several projections including an equal-area one",
-      "ok": true,
-      "detail": "equalEarth, mollweide, equirect, robinson"
-    },
-    {
-      "name": "flat map: projection \"equalEarth\" draws",
-      "ok": true,
-      "detail": "closest other projection differs by 0.0 %"
-    },
-    {
-      "name": "flat map: projection \"mollweide\" draws",
-      "ok": true,
-      "detail": "closest other projection differs by 50.9 %"
-    },
-    {
-      "name": "flat map: projection \"equirect\" draws",
-      "ok": true,
-      "detail": "closest other projection differs by 71.0 %"
-    },
-    {
-      "name": "flat map: projection \"robinson\" draws",
-      "ok": true,
-      "detail": "closest other projection differs by 51.9 %"
-    },
-    {
-      "name": "flat map: the picture and the pick agree (plate colour under the cursor is the plate the CPU finds)",
-      "ok": true,
-      "detail": "32 of 33 sampled points"
-    },
-    {
-      "name": "flat map: the wheel zooms and a drag pans (and turns the central meridian)",
-      "ok": true,
-      "detail": "zoom 1 → 1.6487212707001282, lon0 0.00 → 0.56"
-    },
-    {
-      "name": "flat map: U resets the view",
-      "ok": true,
-      "detail": "1"
-    },
-    {
-      "name": "flat map: a click inspects the place under it",
-      "ok": true,
-      "detail": "0.0, 0.0"
-    },
-    {
-      "name": "flat map: lines, glyphs and flows draw on it",
-      "ok": true,
-      "detail": "12.47 %"
-    },
-    {
-      "name": "flat map: nothing smears across the map at the seam, whatever the central meridian",
-      "ok": true,
-      "detail": "widest bright row covers 16 % of the width"
-    },
-    {
-      "name": "flat map: M returns to the globe",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "layers: the wind flow is animated (the picture changes while the world is paused)",
-      "ok": true,
-      "detail": "1.27 %"
-    },
-    {
-      "name": "layers: the ocean currents are animated",
-      "ok": true,
-      "detail": "1.59 %"
-    },
-    {
-      "name": "layers: with lines, glyphs and two flows on, the page never blocks the UI thread over 50 ms by its own work",
-      "ok": true,
-      "detail": "render() 1.8 ms of script per frame (worst smoothed); software-GL long tasks 7, worst 581 ms (the rasteriser, not the page)"
-    },
-    {
-      "name": "layers: desktop has no page errors",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "phone: the layers sheet fits the screen width",
-      "ok": true,
-      "detail": "{\"sw\":412,\"cw\":412,\"vw\":412}"
-    },
-    {
-      "name": "phone: a base map and an overlay can be chosen by touch",
-      "ok": true,
-      "detail": "{\"base\":\"temperature\",\"overlays\":[{\"id\":\"isotherms\",\"opacity\":1}],\"view\":\"globe\",\"projection\":\"equalEarth\",\"flatLight\":true}"
-    },
-    {
-      "name": "phone: opacity sliders are big enough to use",
-      "ok": true,
-      "detail": "120×44"
-    },
-    {
-      "name": "phone: layers beyond the tier's budget are reported, not silently dropped",
-      "ok": true,
-      "detail": "tier phone-low, not drawn: rainFill, zonesFill, isotherms, currents"
-    },
-    {
-      "name": "phone: the sheet says which layers are not drawn",
-      "ok": true,
-      "detail": "4 notes"
-    },
-    {
-      "name": "phone: one finger drags the flat map",
-      "ok": true,
-      "detail": "lon0 0.00 → -2.75"
-    },
-    {
-      "name": "phone: a pinch zooms the flat map",
-      "ok": true,
-      "detail": "zoom 1.00 → 2.45"
-    },
-    {
-      "name": "phone: a tap on the flat map inspects",
-      "ok": true,
-      "detail": "inspector"
-    },
-    {
-      "name": "phone: layers page has no errors",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "life: before the first life the Life panel says there is none",
-      "ok": true,
-      "detail": "life null"
-    },
-    {
-      "name": "life: life appeared and diversified (first life, then many species)",
-      "ok": true,
-      "detail": "{\"alive\":63,\"ever\":1581,\"o2\":0.9294340228941567,\"kingdoms\":[31,22,6,4]}"
-    },
-    {
-      "name": "life: the event log records the great transitions",
-      "ok": true,
-      "detail": "first_land_emerges, first_life, first_land_life, first_animals, first_land_animals, adaptive_radiation, mass_extinction"
-    },
-    {
-      "name": "life: natural colour changes once plants grow (the land greens)",
-      "ok": true,
-      "detail": "plant-coloured share 0.0 % → 5.2 %"
-    },
-    {
-      "name": "species list: sorts by population and by body mass",
-      "ok": true,
-      "detail": "Fauchehaubota koides / Chauzilopsis mabaucauvaatus"
-    },
-    {
-      "name": "species list: filters by kingdom",
-      "ok": true,
-      "detail": "63 living → 4 animals (expected 4)"
-    },
-    {
-      "name": "species: selecting one turns on its range and outline layers",
-      "ok": true,
-      "detail": "speciesRange, speciesEdge"
-    },
-    {
-      "name": "species: its range is highlighted on the globe",
-      "ok": true,
-      "detail": "13.4 % of the picture changes"
-    },
-    {
-      "name": "species: the record opens with name, population, range, history, ancestry, traits and uses",
-      "ok": true,
-      "detail": "Population / Range / History / Ancestry / Traits / To a future people"
-    },
-    {
-      "name": "species: an ancestry link opens the ancestor",
-      "ok": true,
-      "detail": "Chimabaupota saugaulalis → Chimabaupota saugaulalis"
-    },
-    {
-      "name": "inspector: \"this layer\" rows for the life layers, and what lives here",
-      "ok": true,
-      "detail": "Natural / Species richness / Food chains / Species range | Biome, Why, Species here, In the whole region, Top of the food chain, Selected species here"
-    },
-    {
-      "name": "flat map: the life layers draw on it",
-      "ok": true,
-      "detail": "20.6 %"
-    },
-    {
-      "name": "flat map: inspecting shows the life rows",
-      "ok": true,
-      "detail": "Biome, Why, Plant cover, Selected species here"
-    },
-    {
-      "name": "events: a life event opens its species",
-      "ok": true,
-      "detail": "species 1"
-    },
-    {
-      "name": "life: no page errors",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "phone landscape: compact shell",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "phone landscape: sheet opens",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "phone landscape: no page errors",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "browser: same seed, same fingerprints on reload",
-      "ok": true,
-      "detail": "0:ebc33d882c1d7bdb 30000000:7f79dcc6aedc3e98 90000000:eda0e34678e3a136"
-    },
-    {
-      "name": "browser: same fingerprints with 0 and 3 helper workers",
-      "ok": true,
-      "detail": "helpers 2/0/3"
-    },
-    {
-      "name": "browser fingerprints equal headless Node fingerprints",
-      "ok": true,
-      "detail": "ebc33d882c1d7bdb 7f79dcc6aedc3e98 eda0e34678e3a136"
-    },
-    {
-      "name": "save → IndexedDB → load round-trips exactly",
-      "ok": true,
-      "detail": "90000000: eda0e34678e3a136"
-    },
-    {
-      "name": "saved world survives a reload and loads exactly",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "a loaded world continues exactly like the original",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "works with service workers blocked",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "service worker installs",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "works offline after the first visit",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "manifest is installable (name, standalone, icons load)",
-      "ok": true,
-      "detail": "{\"name\":\"Worldgen\",\"display\":\"standalone\",\"icons\":true,\"n\":4}"
+      "name": "e2e run finished without an exception",
+      "ok": false,
+      "detail": "locator.tap: Timeout 30000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('.sheet-head').getByRole('button', { name: 'Tree' })\u001b[22m\n\n    at /home/user/worldgen/tests/e2e/run.mjs:733:77"
     }
   ],
   "measurements": {
     "fastForward": {
       "size": "M",
       "years": 900000000,
-      "wallMs": 57244
+      "wallMs": 54062
     },
     "1366x768": {
-      "fps": 23.507272799668225,
-      "frameMs": 42.54002616646001,
-      "renderMs": 2.849547501833192,
-      "worstFrameMs": 83.29999999999995,
-      "drawCalls": 53,
-      "triangles": 112148,
+      "fps": 12.66964997841105,
+      "frameMs": 78.9287787511091,
+      "renderMs": 7.791919004338425,
+      "worstFrameMs": 233.29999999999995,
+      "drawCalls": 55,
+      "triangles": 260148,
       "tier": "desktop-low",
       "autoTier": "desktop-low",
       "worldSize": "M",
       "maxDpr": 1.25,
       "helpers": 2,
-      "gpuMs": 18.40000000037253,
-      "cpuMs": 56.299999999813735,
+      "gpuMs": 7.400000000372529,
+      "cpuMs": 67.79999999981374,
       "boot": {
-        "probe": 368,
-        "firstFrame": 4691.399999999441
+        "probe": 322.1999999997206,
+        "firstFrame": 3721.2999999998137
       },
       "interaction": {
-        "longTasks": 372,
-        "longestTaskMs": 3213,
-        "events": 235,
-        "slowestEventMs": 768,
-        "slowestEvent": "pointerup"
+        "longTasks": 361,
+        "longestTaskMs": 4923,
+        "events": 259,
+        "slowestEventMs": 6552,
+        "slowestEvent": "keydown"
       },
       "uiOnly": {
         "longTasks": 0,
         "longestTaskMs": 0,
-        "events": 87,
-        "slowestEventMs": 72,
+        "events": 71,
+        "slowestEventMs": 80,
         "slowestEvent": "keydown"
       }
     },
     "1920x1080": {
-      "fps": 14.500073121403735,
-      "frameMs": 68.96516946000001,
-      "renderMs": 7.109021724763906,
-      "worstFrameMs": 133.29999999999995,
-      "drawCalls": 53,
-      "triangles": 116244,
+      "fps": 19.528074253408473,
+      "frameMs": 51.20832638299999,
+      "renderMs": 11.634049754247322,
+      "worstFrameMs": 100,
+      "drawCalls": 19,
+      "triangles": 262932,
       "tier": "desktop-low",
       "autoTier": "desktop-low",
       "worldSize": "M",
       "maxDpr": 1.25,
       "helpers": 2,
-      "gpuMs": 12.700000000186265,
-      "cpuMs": 85.90000000037253,
+      "gpuMs": 7.400000000372529,
+      "cpuMs": 61.89999999944121,
       "boot": {
-        "probe": 385.09999999962747,
-        "firstFrame": 4788.9000000003725
+        "probe": 338.29999999981374,
+        "firstFrame": 4523.5
       }
     },
     "1280x720": {
-      "fps": 24.107739348498985,
-      "frameMs": 41.48045511626385,
-      "renderMs": 5.006369387102343,
-      "worstFrameMs": 66.79999999999995,
-      "drawCalls": 45,
-      "triangles": 109588,
+      "fps": 23.839074085119357,
+      "frameMs": 41.94793792868878,
+      "renderMs": 11.517991094647696,
+      "worstFrameMs": 66.70000000000005,
+      "drawCalls": 17,
+      "triangles": 256948,
       "tier": "desktop-low",
       "autoTier": "desktop-low",
       "worldSize": "M",
       "maxDpr": 1.25,
       "helpers": 2,
-      "gpuMs": 7.900000000372529,
-      "cpuMs": 56.09999999962747,
+      "gpuMs": 8.599999999627471,
+      "cpuMs": 60.200000000186265,
       "boot": {
-        "probe": 442.90000000037253,
-        "firstFrame": 4660.200000000186
+        "probe": 737.6000000005588,
+        "firstFrame": 4623.600000000559
       }
     },
     "412x915": {
-      "fps": 9.143112467878682,
-      "frameMs": 109.37194565998954,
-      "renderMs": 5.647123309250552,
-      "worstFrameMs": 233.29999999999927,
-      "drawCalls": 51,
-      "triangles": 80052,
+      "fps": 16.411656435192874,
+      "frameMs": 60.93230162042737,
+      "renderMs": 14.201578584916847,
+      "worstFrameMs": 116.69999999999982,
+      "drawCalls": 17,
+      "triangles": 227860,
       "tier": "phone-low",
       "autoTier": "phone-low",
       "worldSize": "XS",
       "maxDpr": 1.5,
       "helpers": 1,
-      "gpuMs": 12.299999999813735,
-      "cpuMs": 66.5,
+      "gpuMs": 6.8999999994412065,
+      "cpuMs": 79.70000000018626,
       "boot": {
-        "probe": 392.3999999994412,
-        "firstFrame": 4562.899999999441
-      },
-      "interaction": {
-        "longTasks": 380,
-        "longestTaskMs": 807,
-        "events": 406,
-        "slowestEventMs": 5840,
-        "slowestEvent": "gotpointercapture"
-      },
-      "uiOnly": {
-        "longTasks": 0,
-        "longestTaskMs": 0,
-        "events": 177,
-        "slowestEventMs": 32,
-        "slowestEvent": "pointerover"
+        "probe": 592.1999999992549,
+        "firstFrame": 5338.399999999441
       }
-    },
-    "915x412": {
-      "fps": 13.53029228811151,
-      "frameMs": 73.90823337043925,
-      "renderMs": 2.0796389825563852,
-      "worstFrameMs": 166.70000000000073,
-      "drawCalls": 45,
-      "triangles": 59252,
-      "tier": "phone-low",
-      "autoTier": "phone-low",
-      "worldSize": "XS",
-      "maxDpr": 1.5,
-      "helpers": 1,
-      "gpuMs": 8.5,
-      "cpuMs": 67.59999999962747,
-      "boot": {
-        "probe": 383.90000000037253,
-        "firstFrame": 5014.200000000186
-      }
-    },
-    "determinism": {
-      "code": "E2ECHECK-A4000R8PD2H",
-      "runs": [
-        {
-          "label": "default",
-          "helpers": 2,
-          "fps": [
-            {
-              "year": 0,
-              "fingerprint": "ebc33d882c1d7bdb"
-            },
-            {
-              "year": 30000000,
-              "fingerprint": "7f79dcc6aedc3e98"
-            },
-            {
-              "year": 90000000,
-              "fingerprint": "eda0e34678e3a136"
-            }
-          ]
-        },
-        {
-          "label": "repeat",
-          "helpers": 2,
-          "fps": [
-            {
-              "year": 0,
-              "fingerprint": "ebc33d882c1d7bdb"
-            },
-            {
-              "year": 30000000,
-              "fingerprint": "7f79dcc6aedc3e98"
-            },
-            {
-              "year": 90000000,
-              "fingerprint": "eda0e34678e3a136"
-            }
-          ]
-        },
-        {
-          "label": "no helpers",
-          "helpers": 0,
-          "fps": [
-            {
-              "year": 0,
-              "fingerprint": "ebc33d882c1d7bdb"
-            },
-            {
-              "year": 30000000,
-              "fingerprint": "7f79dcc6aedc3e98"
-            },
-            {
-              "year": 90000000,
-              "fingerprint": "eda0e34678e3a136"
-            }
-          ]
-        },
-        {
-          "label": "three helpers",
-          "helpers": 3,
-          "fps": [
-            {
-              "year": 0,
-              "fingerprint": "ebc33d882c1d7bdb"
-            },
-            {
-              "year": 30000000,
-              "fingerprint": "7f79dcc6aedc3e98"
-            },
-            {
-              "year": 90000000,
-              "fingerprint": "eda0e34678e3a136"
-            }
-          ]
-        }
-      ]
     }
   }
 }

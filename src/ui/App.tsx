@@ -468,25 +468,29 @@ function TimeBar({ compact }: { compact: boolean }) {
 }
 
 // ------------------------------------------------------------------ compact: nav, sheet, page
+// the panels gathered under "More" (its sheet and pages)
+const MORE_PANELS: string[] = ['detail', 'tech', 'saves'];
+
 function NavBar() {
   const cur = S.sheet.value?.panel ?? S.page.value;
   const items: (PanelId | 'more')[] = ['world', 'layers', 'life', 'events', 'more'];
-  const [more, setMore] = useState(false);
+  // More is on while one of its panels or the tree is open: read from what is shown, so a page
+  // closed by the back gesture never leaves it stuck on
+  const moreOn = (cur !== null && MORE_PANELS.includes(cur)) || S.workspace.value === 'tree';
   return (
     <nav class="navbar" aria-label="Panels">
       {items.map((id) => {
         const Icon = id === 'more' ? IconMore : PANELS[id].icon;
-        const on = id === 'more' ? more : cur === id;
+        const on = id === 'more' ? moreOn : cur === id;
         return (
           <button
             aria-pressed={on}
             onClick={() => {
               if (id === 'more') {
-                setMore(!more);
-                if (!more) openSheet('detail', 1);
+                if (moreOn) closeOverlays();
+                else openSheet('detail', 1);
                 return;
               }
-              setMore(false);
               togglePanelUi(id);
             }}
           >
