@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-15T22:34:43.214Z",
+  "date": "2026-12-15T23:13:03.467Z",
   "gl": "SwiftShader (software); frame times do not represent the reference devices",
   "base": "http://localhost:4317/",
   "passed": 193,
@@ -8,12 +8,12 @@
     {
       "name": "startup: no star pixels inside the planet disc",
       "ok": true,
-      "detail": "17 frames (6 after ready), 0 with leaks (worst 0 px), probe sees 254 star px outside"
+      "detail": "17 frames (6 after ready), 0 with leaks (worst 0 px), probe sees 258 star px outside"
     },
     {
       "name": "world change: no star pixels inside the planet disc",
       "ok": true,
-      "detail": "13 frames (10 after ready), 0 with leaks (worst 0 px)"
+      "detail": "12 frames (9 after ready), 0 with leaks (worst 0 px)"
     },
     {
       "name": "star probe page: no errors",
@@ -23,12 +23,12 @@
     {
       "name": "desktop: boots to a globe with a world",
       "ok": true,
-      "detail": "ready after 4628 ms"
+      "detail": "ready after 4237 ms"
     },
     {
       "name": "desktop: advance to the view year",
       "ok": true,
-      "detail": "900000000 in 53148 ms"
+      "detail": "900000000 in 48233 ms"
     },
     {
       "name": "desktop: export after advance",
@@ -148,7 +148,7 @@
     {
       "name": "click inspects a cell",
       "ok": true,
-      "detail": "cell 10853"
+      "detail": "cell 10715"
     },
     {
       "name": "the inspector opens as a card beside the clicked place",
@@ -178,7 +178,7 @@
     {
       "name": "tilted flyover: sky at the top of the frame, shaded ground at the bottom",
       "ok": true,
-      "detail": "top row: 5/5 rays miss the planet; bottom row: 5/5 hit the ground; bottom-third luminance sd 6.7"
+      "detail": "top row: 5/5 rays miss the planet; bottom row: 5/5 hit the ground; bottom-third luminance sd 25.4"
     },
     {
       "name": "keyboard focus is visible",
@@ -313,7 +313,7 @@
     {
       "name": "grab: equator, whole globe: point stays under the finger in all four directions",
       "ok": true,
-      "detail": "worst 0.01 px, least move 12.250° (floor 2.980°)"
+      "detail": "worst 0.02 px, least move 12.250° (floor 2.980°)"
     },
     {
       "name": "grab: near the north pole: point stays under the finger in all four directions",
@@ -343,12 +343,12 @@
     {
       "name": "grab: low over high ground, tilted 57°: point stays under the finger in all four directions",
       "ok": true,
-      "detail": "worst 0.00 px, least move 0.048° (floor 0.014°)"
+      "detail": "worst 0.00 px, least move 0.051° (floor 0.014°)"
     },
     {
       "name": "grab: very low over high ground, tilted 80°: point stays under the finger in all four directions",
       "ok": true,
-      "detail": "worst 0.00 px, least move 0.025° (floor 0.007°)"
+      "detail": "worst 0.00 px, least move 0.024° (floor 0.007°)"
     },
     {
       "name": "grab: a vertical drag of more than 180° crosses the pole without stalling",
@@ -438,12 +438,12 @@
     {
       "name": "mouse: left-drag grabs the globe",
       "ok": true,
-      "detail": "worst 0.04 px"
+      "detail": "worst 0.02 px"
     },
     {
       "name": "mouse: wheel zooms toward the cursor",
       "ok": true,
-      "detail": "alt 2.70 → 1.66, point under cursor off by 0.00 px"
+      "detail": "alt 2.70 → 1.68, point under cursor off by 0.00 px"
     },
     {
       "name": "mouse: right-drag turns and tilts",
@@ -563,7 +563,7 @@
     {
       "name": "layers: overlay \"seismic\" draws, has a row, an opacity slider and a legend",
       "ok": true,
-      "detail": "16.99 % of pixels change; legends: Elevation / Earthquake zones"
+      "detail": "16.98 % of pixels change; legends: Elevation / Earthquake zones"
     },
     {
       "name": "layers: overlay \"tempFill\" draws, has a row, an opacity slider and a legend",
@@ -573,7 +573,7 @@
     {
       "name": "layers: overlay \"rainFill\" draws, has a row, an opacity slider and a legend",
       "ok": true,
-      "detail": "28.54 % of pixels change; legends: Elevation / Rain"
+      "detail": "28.55 % of pixels change; legends: Elevation / Rain"
     },
     {
       "name": "layers: overlay \"zonesFill\" draws, has a row, an opacity slider and a legend",
@@ -598,7 +598,7 @@
     {
       "name": "layers: overlay \"wind\" draws, has a row, an opacity slider and a legend",
       "ok": true,
-      "detail": "1.53 % of pixels change; legends: Elevation / Wind flow"
+      "detail": "1.51 % of pixels change; legends: Elevation / Wind flow"
     },
     {
       "name": "layers: overlay \"currents\" draws, has a row, an opacity slider and a legend",
@@ -718,7 +718,7 @@
     {
       "name": "flat map: lines, glyphs and flows draw on it",
       "ok": true,
-      "detail": "12.49 %"
+      "detail": "12.47 %"
     },
     {
       "name": "flat map: nothing smears across the map at the seam, whatever the central meridian",
@@ -733,17 +733,17 @@
     {
       "name": "layers: the wind flow is animated (the picture changes while the world is paused)",
       "ok": true,
-      "detail": "1.72 %"
+      "detail": "1.59 %"
     },
     {
       "name": "layers: the ocean currents are animated",
       "ok": true,
-      "detail": "1.56 %"
+      "detail": "1.59 %"
     },
     {
       "name": "layers: with lines, glyphs and two flows on, the page never blocks the UI thread over 50 ms by its own work",
       "ok": true,
-      "detail": "render() 1.7 ms of script per frame (worst smoothed); software-GL long tasks 7, worst 451 ms (the rasteriser, not the page)"
+      "detail": "render() 1.9 ms of script per frame (worst smoothed); software-GL long tasks 6, worst 682 ms (the rasteriser, not the page)"
     },
     {
       "name": "layers: desktop has no page errors",
@@ -975,13 +975,13 @@
     "fastForward": {
       "size": "M",
       "years": 900000000,
-      "wallMs": 53148
+      "wallMs": 48233
     },
     "1366x768": {
-      "fps": 22.859576016478336,
-      "frameMs": 43.745343276670994,
-      "renderMs": 8.793713263007126,
-      "worstFrameMs": 216.79999999999995,
+      "fps": 25.409590180464523,
+      "frameMs": 39.3552195410386,
+      "renderMs": 7.068672109278417,
+      "worstFrameMs": 216.60000000000002,
       "drawCalls": 55,
       "triangles": 257652,
       "tier": "desktop-low",
@@ -989,32 +989,32 @@
       "worldSize": "M",
       "maxDpr": 1.25,
       "helpers": 2,
-      "gpuMs": 8.5,
-      "cpuMs": 57.799999999813735,
+      "gpuMs": 7.199999999254942,
+      "cpuMs": 57.600000001490116,
       "boot": {
-        "probe": 339.20000000018626,
-        "firstFrame": 3909.399999999441
+        "probe": 292.19999999925494,
+        "firstFrame": 3605.5999999996275
       },
       "interaction": {
-        "longTasks": 356,
-        "longestTaskMs": 4101,
-        "events": 285,
-        "slowestEventMs": 5200,
-        "slowestEvent": "keyup"
+        "longTasks": 359,
+        "longestTaskMs": 4207,
+        "events": 286,
+        "slowestEventMs": 6224,
+        "slowestEvent": "keydown"
       },
       "uiOnly": {
         "longTasks": 0,
         "longestTaskMs": 0,
-        "events": 58,
+        "events": 61,
         "slowestEventMs": 72,
         "slowestEvent": "keydown"
       }
     },
     "1920x1080": {
-      "fps": 16.88603900117695,
-      "frameMs": 59.22051938470001,
-      "renderMs": 11.175714445671584,
-      "worstFrameMs": 233.39999999999998,
+      "fps": 21.635982548310025,
+      "frameMs": 46.219301470000005,
+      "renderMs": 10.285934994041197,
+      "worstFrameMs": 83.39999999999998,
       "drawCalls": 19,
       "triangles": 262932,
       "tier": "desktop-low",
@@ -1022,18 +1022,18 @@
       "worldSize": "M",
       "maxDpr": 1.25,
       "helpers": 2,
-      "gpuMs": 7.599999999627471,
-      "cpuMs": 52.90000000037253,
+      "gpuMs": 8.5,
+      "cpuMs": 60.5,
       "boot": {
-        "probe": 296,
-        "firstFrame": 4236.5999999996275
+        "probe": 321.2999999988824,
+        "firstFrame": 3620
       }
     },
     "1280x720": {
-      "fps": 30.018700132877534,
-      "frameMs": 33.31256835151116,
-      "renderMs": 9.062708596726567,
-      "worstFrameMs": 50,
+      "fps": 26.943573152263962,
+      "frameMs": 37.11460222253313,
+      "renderMs": 7.5950059842101325,
+      "worstFrameMs": 233.4000000000001,
       "drawCalls": 17,
       "triangles": 256948,
       "tier": "desktop-low",
@@ -1041,18 +1041,18 @@
       "worldSize": "M",
       "maxDpr": 1.25,
       "helpers": 2,
-      "gpuMs": 8.100000000558794,
-      "cpuMs": 56.799999999813735,
+      "gpuMs": 8.299999998882413,
+      "cpuMs": 59.30000000074506,
       "boot": {
-        "probe": 581.7999999998137,
-        "firstFrame": 4022.7000000001863
+        "probe": 579.4000000003725,
+        "firstFrame": 3944.5
       }
     },
     "412x915": {
-      "fps": 12.560262627821864,
-      "frameMs": 79.61616963206882,
-      "renderMs": 9.25754315798603,
-      "worstFrameMs": 249.99999999999955,
+      "fps": 10.398914480922054,
+      "frameMs": 96.1638834355845,
+      "renderMs": 8.837106068156418,
+      "worstFrameMs": 249.89999999999964,
       "drawCalls": 15,
       "triangles": 227300,
       "tier": "phone-low",
@@ -1060,18 +1060,18 @@
       "worldSize": "XS",
       "maxDpr": 1.5,
       "helpers": 1,
-      "gpuMs": 7.2999999998137355,
-      "cpuMs": 59.19999999925494,
+      "gpuMs": 7.5,
+      "cpuMs": 60,
       "boot": {
-        "probe": 391.6000000005588,
-        "firstFrame": 3664.600000000559
+        "probe": 418.7999999988824,
+        "firstFrame": 3569.2999999988824
       },
       "interaction": {
-        "longTasks": 381,
-        "longestTaskMs": 909,
-        "events": 483,
-        "slowestEventMs": 7120,
-        "slowestEvent": "pointerover"
+        "longTasks": 390,
+        "longestTaskMs": 1114,
+        "events": 490,
+        "slowestEventMs": 7240,
+        "slowestEvent": "pointerup"
       },
       "uiOnly": {
         "longTasks": 0,
@@ -1082,22 +1082,22 @@
       }
     },
     "915x412": {
-      "fps": 12.658548554599982,
-      "frameMs": 78.9979985214506,
-      "renderMs": 9.447717974756468,
-      "worstFrameMs": 216.69999999999982,
-      "drawCalls": 15,
-      "triangles": 208612,
+      "fps": 12.115059058286356,
+      "frameMs": 82.5419005544202,
+      "renderMs": 7.301456743482439,
+      "worstFrameMs": 216.60000000000002,
+      "drawCalls": 19,
+      "triangles": 208596,
       "tier": "phone-low",
       "autoTier": "phone-low",
       "worldSize": "XS",
       "maxDpr": 1.5,
       "helpers": 1,
-      "gpuMs": 7.5,
-      "cpuMs": 64.5,
+      "gpuMs": 8.5,
+      "cpuMs": 63.40000000037253,
       "boot": {
-        "probe": 333.2000000011176,
-        "firstFrame": 3802.300000000745
+        "probe": 356.2999999988824,
+        "firstFrame": 3796.5999999996275
       }
     },
     "determinism": {
