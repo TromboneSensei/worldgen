@@ -35,6 +35,19 @@ describe('stress worlds', () => {
       const exec = new InlineExecutor();
       const sim = await Simulation.create({ ...defaultSettings('STRESS01', 'T'), ...over }, exec);
       await sim.advanceTo(1000e6);
+      // the lethal rule holds against the climate life last ticked with; settle() below applies
+      // the next (lag-1) climate, which the next life tick would answer
+      let lethal = 0;
+      if (sim.world.life) {
+        const L0 = sim.world.life;
+        const rg0 = getRegionGrid(sim.world.grid.f);
+        const rc0 = regionClimate(sim.world, rg0);
+        for (let i = 0; i < L0.nE; i++) {
+          const s = L0.eSp[i], r = L0.eReg[i];
+          if (isLethal(L0.sp, s, rc0.T[r * NHAB + REALM_HAB[L0.sp.realm[s]]], rc0.mana[r])) lethal++;
+        }
+      }
+      expect(lethal).toBe(0);
       await sim.settle();
       const w = sim.world;
       const f = w.f;
@@ -89,15 +102,11 @@ describe('stress worlds', () => {
       const L = w.life;
       if (!L) return;
       withLife.push(name);
-      const rg = getRegionGrid(w.grid.f);
-      const rc = regionClimate(w, rg);
       for (let i = 0; i < L.nE; i++) {
         const s = L.eSp[i];
         expect(Number.isFinite(L.eN[i])).toBe(true);
         expect(L.eN[i]).toBeGreaterThan(0);
         expect(L.sp.died[s]).toBeLessThan(0);
-        const r = L.eReg[i];
-        expect(isLethal(L.sp, s, rc.T[r * NHAB + REALM_HAB[L.sp.realm[s]]], rc.mana[r])).toBe(false);
       }
       for (let c = 0; c < N; c++) {
         expect(L.plantCover[c]).toBeGreaterThanOrEqual(0);

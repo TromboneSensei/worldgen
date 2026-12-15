@@ -521,7 +521,7 @@ function eventDetail(e: WorldEvent): string {
     case 'tsunami': return d.cause ? ` · from the ${d.cause}` : '';
     case 'glaciation_began': return ` · ${Math.round(Number(d.iceShare) * 100)} % of land iced, CO₂ ${d.co2} ppm`;
     case 'glaciation_ended': return ` · CO₂ ${d.co2} ppm`;
-    case 'first_life': case 'first_land_life': case 'first_animals': case 'first_land_animals': case 'first_flight': case 'sapience':
+    case 'first_life': case 'life_returned': case 'first_land_life': case 'first_animals': case 'first_land_animals': case 'first_flight': case 'sapience':
       return d.name ? ` · ${d.name}` : '';
     case 'mass_extinction': return ` · ${d.percent} % of species lost, ${d.survivors} survive`;
     case 'adaptive_radiation': return ` · ${d.births} new species, mostly ${d.clade}`;

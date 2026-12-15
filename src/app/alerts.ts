@@ -26,7 +26,7 @@ export const ALERT_BASALT_C = 2.5;
 
 /** Once-per-world milestones and world-changing events: always alert. */
 const ALWAYS = new Set<WorldEvent['type']>([
-  'crust_solidified', 'oceans_formed', 'first_land_emerges', 'first_life', 'first_land_life', 'first_animals',
+  'crust_solidified', 'oceans_formed', 'first_land_emerges', 'first_life', 'life_returned', 'first_land_life', 'first_animals',
   'first_land_animals', 'first_flight', 'first_people', 'first_farming', 'first_city', 'world_death',
 ]);
 /** Recurring events worth an alert, subject to the cooldown. */

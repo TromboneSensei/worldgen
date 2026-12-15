@@ -55,7 +55,22 @@ export function lifeTick(w: World, dt: number, firstSeq: number): void {
     return;
   }
   const L = w.life;
-  const cx = makeCtx(w, L, rg, rc, dt);
+  let cx = makeCtx(w, L, rg, rc, dt);
+  // every species died (an early bombardment can sterilize a one-species world): the chemistry
+  // that started life is still there, so life can begin again, by the same rule as the first time
+  if (cx.S === 0 && !w.dead) {
+    sortEntries(L, rg.R);
+    compactEntries(L);
+    const n0 = L.sp.n;
+    tryOrigin(w, rg, rc, dt);
+    if (L.sp.n === n0) {
+      finish(w, rg, rc, cx, 0);
+      return;
+    }
+    cx = makeCtx(w, L, rg, rc, dt);
+    finish(w, rg, rc, cx, 0);
+    return;
+  }
   sortEntries(L, rg.R);
   let eStart = speciesStarts(L);
   const aliveStart = cx.S;
@@ -205,7 +220,8 @@ function tryOrigin(w: World, rg: RegionGrid, rc: RegionClimate, dt: number): voi
       break;
     }
   }
-  const L = createLife(w.grid.N);
+  const again = w.life !== null;
+  const L = w.life ?? createLife(w.grid.N);
   w.life = L;
   const sp = L.sp;
   const s = addSpecies(sp);
@@ -242,9 +258,17 @@ function tryOrigin(w: World, rg: RegionGrid, rc: RegionClimate, dt: number): voi
   sp.nameSeed[s] = hash32(key, 8) & 0x7fffffff;
   const cx = makeCtx(w, L, rg, rc, dt);
   nameSpecies(cx, s);
+  // the founding population fills its cradle and the neighbouring shallows it can live in, so a
+  // single local catastrophe does not end life the tick it begins
   pushEntry(L, s, r0, 1e6);
-  w.reached.firstLife = w.t;
-  addEvent(w, 'first_life', { name: sp.names[s], biochem: bio }, [{ kind: 'species', id: s }], [{ cell: rg.centerCell[r0] }]);
+  for (let q = rg.nbrStart[r0]; q < rg.nbrStart[r0 + 1]; q++) {
+    const n = rg.nbr[q];
+    const T = rc.T[n * NHAB];
+    if (rc.area[n * NHAB] > 0 && rc.npp[n * NHAB] > 0 && Math.abs(T - sp.Topt[s]) < 2 * sp.Ttol[s]) pushEntry(L, s, n, 1e5);
+  }
+  sortEntries(L, rg.R);
+  if (!again) w.reached.firstLife = w.t;
+  addEvent(w, again ? 'life_returned' : 'first_life', { name: sp.names[s], biochem: bio }, [{ kind: 'species', id: s }], [{ cell: rg.centerCell[r0] }]);
   w.events[w.events.length - 1].tier = 'A';
 }
 

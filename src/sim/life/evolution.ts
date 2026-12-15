@@ -24,8 +24,13 @@ export const ECO_RATE = 0.02;
  * extinction instead of draining away.
  */
 export const SPLIT_RATE = 0.012;
+/**
+ * Global kill share of every notable disaster is scaled by this (session 4 review: extinction was
+ * a little too frequent for watching a world, about one mass extinction per 100 Myr on EARTH002).
+ */
+export const DISASTER_SCALE = 0.75;
 /** Background extinction per species per Myr at the soft diversity limit. */
-export const BG_EXTINCTION = 0.005;
+export const BG_EXTINCTION = 0.0035;
 /** Share of the soft diversity limit each habitat holds (marine, freshwater, land). */
 export const HAB_SHARE = [0.35, 0.15, 0.5] as const;
 /** Share of a habitat's limit each guild holds (producers, decomposers, plant-eaters, predators, top predators). */
@@ -322,6 +327,7 @@ export function disasterKills(cx: LifeCtx, firstSeq: number, eStart: Int32Array)
       if (localRings) for (let q = rg.nbrStart[r0]; q < rg.nbrStart[r0 + 1]; q++) hit.add(rg.nbr[q]);
       for (let i = 0; i < L.nE; i++) if (hit.has(L.eReg[i]) && sp.realm[L.eSp[i]] !== REALM.marine) killEntry(cx, i, cause, ev.seq);
     }
+    k *= DISASTER_SCALE;
     if (k <= 0.001) continue;
     for (let s = 1; s < cx.nStart; s++) {
       if (sp.died[s] >= 0 || eStart[s + 1] <= eStart[s]) continue;

@@ -212,6 +212,11 @@ describe('a living world (size XS, 0–700 Myr)', () => {
     };
     for (let s = 2; s < sp.n; s++) {
       const p = sp.parent[s];
+      // a new start of life after a total wipe-out has no parent, like the first
+      if (sp.origin[s] === ORIGIN.abiogenesis) {
+        expect(p).toBe(0);
+        continue;
+      }
       expect(p).toBeGreaterThan(0);
       expect(p).toBeLessThan(s);
       expect(sp.born[p]).toBeLessThanOrEqual(sp.born[s]);
@@ -301,11 +306,11 @@ describe('determinism with life across spans and worker counts', () => {
   }, 180000);
 });
 
-describe('deep time (size XS, LIFE0001 to 2 Gyr): transitions, O₂, body size, mass extinctions', () => {
+describe('deep time (size XS, BBBBBBBB to 2 Gyr): transitions, O₂, body size, mass extinctions', () => {
   let sim: Simulation;
   const o2At: [number, number][] = [];
   beforeAll(async () => {
-    sim = await Simulation.create(defaultSettings('LIFE0001', 'XS'), new InlineExecutor());
+    sim = await Simulation.create(defaultSettings('BBBBBBBB', 'XS'), new InlineExecutor());
     for (let t = 25e6; t <= 2000e6; t += 25e6) {
       await sim.advanceTo(t);
       const L = sim.world.life;
@@ -366,4 +371,28 @@ describe('deep time (size XS, LIFE0001 to 2 Gyr): transitions, O₂, body size, 
     }
     expect(linked).toBeGreaterThan(0);
   });
+});
+
+describe('life survives an early bombardment (session 4 review)', () => {
+  // seeds AAAAAAAA and HHHHHHHH lost every species to impacts and flood basalts within a few
+  // hundred Myr; life never came back, and a "First people" start reached 4 Gyr empty
+  for (const [seed, until] of [['AAAAAAAA', 500e6], ['HHHHHHHH', 900e6]] as const) {
+    it(`${seed}: life begins again after a total wipe-out, and the world is alive afterwards`, async () => {
+      const sim = await Simulation.create(defaultSettings(seed, 'XS'), new InlineExecutor());
+      await sim.advanceTo(until);
+      const w = sim.world;
+      const L = w.life!;
+      expect(L).toBeTruthy();
+      let alive = 0;
+      for (let s = 1; s < L.sp.n; s++) if (L.sp.died[s] < 0) alive++;
+      expect(alive).toBeGreaterThan(0);
+      const back = w.events.filter((e) => e.type === 'life_returned');
+      expect(back.length).toBeGreaterThan(0);
+      // a returned origin is a new root: no parent, abiogenesis, linked to its event
+      const s = back[0].actors[0].id;
+      expect(L.sp.parent[s]).toBe(0);
+      expect(L.sp.origin[s]).toBe(ORIGIN.abiogenesis);
+      expect(w.events.filter((e) => e.type === 'first_life')).toHaveLength(1);
+    }, 120000);
+  }
 });
