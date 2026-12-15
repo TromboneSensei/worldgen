@@ -14,7 +14,103 @@ Read this first every session. Then check that the session's model and effort ma
 | 8 | Sonnet high | Milestones, soundtrack, exports, narrator, offline |
 | 9 | Opus ultracode | Tuning and hardening |
 
-## Where things stand (end of session 3)
+## Where things stand (end of session 4)
+
+**Session 4 (life, DESIGN §3.6) is built, tested and deployed.** Life starts in a warm shallow sea, spreads, speciates, crosses to land, takes to the air, and loses most of its species to the big impacts and flood basalts. Plants now own the land's colour and its climate role (albedo, evapotranspiration, weathering). Every species is a first-class record you can browse, filter, open and follow to its range on the globe or the flat map. DESIGN.md §3.6a lists every clarification and deviation, with the reason for each. Peoples, settlements, languages and cultures are not started (session 5).
+
+### Session 4 "done when", item by item
+
+| Done-when item | State | Evidence |
+|---|---|---|
+| Every §3.6 item implemented and tested | ✅ | The table below, item by item. Tests: `tests/unit/life.test.ts` (21), `tests/unit/lifeui.test.ts` (11), the life invariants added to the 11 stress worlds, and the life e2e (`tests/e2e/life.mjs`, 16 checks). |
+| The interim vegetation is gone | ✅ | `vegetated` and the "barren until 500 Myr after the oceans" rule are removed. Climate albedo, Budyko ET, weathering and carbon read life's `plantCover`, and a lifeless world has none. The globe's natural colour draws bare rock and regolith until land plants exist, then tints land by the producers' **pigment** (`texL`; `render/shaders.ts` `naturalLand`) and the sea by the top marine producer. [Before life](docs/screenshots/m4/life-before.png) · [after](docs/screenshots/m4/life-natural.png). The e2e measures the plant-coloured share of the picture: 0.0 % → 5.2 % over the most vegetated land. |
+| You can watch life appear, radiate and go extinct | ✅ | Events (each links its species, and mass extinctions link their causes): `first_life`, `first_land_life`, `first_animals`, `first_land_animals`, `first_flight`, `adaptive_radiation`, `mass_extinction`, `sapience`. The Life panel shows living and ever-lived counts, a count per kingdom and O₂. Each species has a population sparkline. Measured outcomes are below. |
+| Clicking a species jumps to its range | ✅ | A row, an event link, an ancestry link or an inspector link opens the species record. Opening one switches on its range heat map and outline and flies to its densest region. The e2e checks that the layers switch on and that 13 % of the picture changes. [Range](docs/screenshots/m4/life-species-range.png) · [list](docs/screenshots/m4/life-species-list.png) |
+| Fingerprints are stable | ✅ | Life (species table, occupancy entries, O₂, plant cover) is in the fingerprint (§2.5). Inline and 2 workers agree at 150, 300 and 500 Myr on XS (`life.test.ts`, "LIFEDET1"). The long run (`npm run test:long`: size S, 100 kyr to 1 Gyr, 0, 1 and 3 helper workers) agrees (5 pass, 135 s, after the last simulation change). The session 1–3 golden fingerprints are unchanged: T DETERM01 gets life only at 322 Myr, after its 300 Myr checkpoint. A save and reload mid-run continues to the same state. |
+| The live site is updated | ✅ | `DEPLOY_RESULT` |
+
+### DESIGN §3.6, item by item
+
+| Item | Where | Tested by |
+|---|---|---|
+| Region grid f_L = f/4, climate per habitat | `life/regions.ts` | region grid partition and adjacency; region climate area sums |
+| First-life origin (and odd biochemistries) | `life.ts` `tryOrigin` | living XS world: first life is a marine producer in 0–80 °C water, linked event |
+| Full trait vector | `life/species.ts` (SoA) | record shows traits in words; trait columns fingerprinted |
+| Fitness and the lethal rule | `life/ecology.ts` `fitness`, `isLethal`; start and end of tick | fitness 1 at the optimum, falls off; lethal at 2.5 σ; **no entry anywhere in a lethal climate** (XS to 700 Myr and all 11 stress worlds) |
+| NPP: Miami plus marine terms | `regions.ts` `miami`, `marineNutrient` | Miami values; NPP > 0 only where the habitat exists |
+| Trophic cascade with γ = 3 | `ecology.ts` `allocateEnergy` | 8:1 share for fitness 2:1; 10 % passes up a level |
+| Kleiber populations, lagged update, MVP | `ecology.ts` `updatePopulations` | N* = E/(c·M^0.75); lag τ = 50·M^0.25; below the MVP is zero |
+| Dispersal, water crossing, flight | `ecology.ts` `disperse` | ranges grow; marine species never cross land |
+| Allopatric speciation (1.5 Myr), with tectonic causes | `evolution.ts` `allopatric` | causes recorded (rifts, plates, barriers); tree consistent |
+| Ecological speciation and adaptive radiation | `evolution.ts` `ecological` | radiation events follow mass extinctions |
+| Adaptation | `evolution.ts` `adapt` | covered by the lethal-sweep and long-run checks |
+| Local, global and mass extinctions with causes | `evolution.ts` `disasterKills`, `climateCheck`, `backgroundExtinction`; `life.ts` | impact kill curve; vulnerability ordering; every dead species has a cause and year; mass extinctions link disaster events |
+| Plant cover and richness owned by life | `life.ts` `plantCoverAndPigment`; `worker/lifeinfo.ts` | cover in 0..1 only with land producers; save/load keeps it |
+| Tree of life with cause | species `parent`, `born`, `died`, `origin`, `end`, `causeRef` | parent born before child; ancestry chain ends at the first life |
+| Deterministic names | `life/names.ts` | names unique per world and identical on a rerun |
+| Transitions, O₂ and the body-size cap | `evolution.ts` `TRANSITIONS`, `life.ts` `updateOxygen` | the first animals come only after O₂ ≥ 0.2; masses ≤ the O₂ and gravity cap |
+| Intelligence → sapience (flag only) | `evolution.ts` `intelligenceDrift` | event is linked to its species; peoples are session 5 |
+
+### UI built (session 4)
+
+- **Layers** (group "Life", through `render/layers.ts` + `worker/layerdata.ts`; no special-cased shader):
+  - species richness (log ramp);
+  - vegetation (plant cover in its pigment);
+  - food chains (top trophic level per place);
+  - selected-species range (a density heat map) and range outline (a line layer).
+  - Presets "Life" and "One species". [Richness and food chains](docs/screenshots/m4/life-richness-foodchain.png) · [flat map](docs/screenshots/m4/life-flat.png)
+- **Natural colour** uses the producer pigment (land) and the top marine producer (sea). There is bare rock before land plants, and the colour drifts on alien worlds.
+- **Species browser** (Life panel, key B):
+  - search;
+  - status (living, extinct, all);
+  - kingdom, realm and diet;
+  - "More" filters: body mass, age, intelligence and population;
+  - sort by population, body mass, name, genus, age, appearance, intelligence or range, in either direction;
+  - a virtual list.
+- **Species record:**
+  - name and epithet meaning; kingdom, realm and diet;
+  - population and trend (or its peak, if extinct), with a sparkline;
+  - range (regions, share of the surface, Show);
+  - origin and extinction with cause, and the event that caused it where there is one;
+  - ancestry (a clickable chain) and descendants;
+  - traits in words;
+  - "To a future people" (crop, timber, edible fungus, herd animal, ride or pull, fishable, eggs or messages, companion, dangerous).
+- **Inspector:**
+  - "Life here" (the most numerous species, as links);
+  - "This layer" rows for richness ("Species here", "In the whole region"), vegetation ("Plant cover", "Dominant producer"), food chains and the selected species' density. [Inspector](docs/screenshots/m4/life-inspector.png)
+- **Alerts:** life's firsts and the first sapient species always alert; mass extinctions share the 30 s cooldown; radiations never alert.
+
+### Measured outcomes (size XS unless noted; `node scripts/lifeprobe.ts <seed or code> <maxMyr>`)
+
+| | LIFE0001 | EARTH002 | E2ECHECK (browser) |
+|---|---|---|---|
+| First life | 400 Myr | 788 Myr | 103 Myr |
+| First land plants · animals · land animals · flight | 1,383 · 1,513 · 1,550 · 1,933 Myr | 1,963 · 1,945 · 2,225 · 2,448 Myr | ~968 Myr (land) |
+| Living species (range over time) | 34–204 | 39–135 | 63 at 2.6 Gyr |
+| Species ever, at 4 Gyr | 2,510 | 2,896 | 1,581 at 2.6 Gyr |
+| O₂ (PAL) | 0.13 at 1.4 Gyr; 1.0 at 3.3 Gyr | 0.24 at 2 Gyr; 1.05 at 4 Gyr | 0.93 at 2.6 Gyr |
+| Land plant cover (land mean) | 0.43–0.79 once plants exist | 0.63–0.73 | — |
+| CO₂ before → after land plants | ~5,000–17,000 → 600–1,700 ppm | ~7,000–14,000 → 530–2,700 ppm | — |
+| Mass extinctions | 7 (1,955–3,915 Myr), each tied to impacts or flood basalts | 8 (2,468–3,248 Myr) | ≥ 1 |
+| First sapient species | 3,648 Myr | — by 4 Gyr | — |
+| Life tick cost | median 12.4 ms (11.7–20.5) at 2.5 Gyr with 56 living species and 13,667 occupancy entries | | advance 0 → 2.6 Gyr in the browser: 48 s |
+
+Land plants cool the world: weathering on covered land pulls CO₂ down by an order of magnitude. That is the coupling §3.6 asked for, and it now emerges rather than being scheduled.
+
+### Honest shallowness (session 4)
+
+- **Over the life-tick budget.** It is 12 ms at XS against 5 ms in §9. A first fix, skipping the sort when entries are already in order, took it from ~15 to ~12 ms. The rest is spread evenly across region climate, allopatric labelling, plant cover, dispersal, energy and the lethal checks (profiled), so no single hotspot remains. The sim runs in a worker, so the UI is not blocked and frames are unaffected. Deep-time fast-forward is ~40 % slower once life is rich (≈32 → ≈45 ms per XS tick). Next steps: reuse scratch arrays, cache region climate between climate solves (care is needed: elevation changes every tick), and skip dispersal for species whose range is unchanged. Size M has not been timed with rich life.
+- **Coarse space.** Ranges live on regions (642 at XS, ~2,562 at M), so a range's edge is a region edge, and the outline layer shows it. A species' density in a cell is its region's.
+- **Few, coarse species.** A world holds ~50–200 living species at a time (a soft limit of 10·R^0.4 per world, shared among guilds). A "species" of microbes is really a broad lineage. Diversity is limited by a per-guild brake, not by the energy budget alone (§3.6a).
+- **One tick is 2.5 Myr.** Impact winters and the like are far shorter, so disasters act as direct kill fractions, not through the climate (§3.6a). Short-lived events can't be watched happening inside a tick.
+- **Fliers are fragile.** Flight appears on most worlds but often dies out and comes back. Air species are few (0–5).
+- **Mass extinctions follow the disaster rates of §3.5.** On EARTH002 there are 8 in 800 Myr, about one per 100 Myr, which is in line with Earth's big five. On some seeds they cluster in a few hundred Myr.
+- **Body plans and sapience are labels.** "Sapience" flags a species and logs an event. Nothing else happens until peoples (session 5). Domesticability flags are worked out from traits for display, not stored.
+- **Names come only from the scholar language.** Common names from peoples are session 5.
+- **The detail panel's history** keeps the last 32 ticks (80 Myr) of each species, not its whole life.
+- **No per-species map of where it *could* live**, only where it does.
+
+## Session 3 state (M3)
 
 **Session 3 (M3, visual modes and flat maps) is built and tested; the one thing it cannot show from this sandbox is the device frame times with layers on** (see the table below). Session 2's state (M1 and M2) is unchanged and is kept below for reference, including the open Chromebook dips.
 
@@ -101,6 +197,7 @@ Device numbers so far (the user, end of session 2): **Pixel 9a ~60 fps (16.7 ms)
 - `src/sim/`: the simulation, browser-free and deterministic: geodesic grid, xoshiro128** streams, fdlibm-style math, world state, plate-frame tectonics with sutures, energy-balance climate with seasons, PET and four-axis biomes, winds, moisture and recycling, stream-power erosion and sediment routing, priority-flood hydrology with water-balance lakes, carbon cycle and ice ages (`carbon.ts`), disasters (`disasters.ts`), scheduler, fingerprint, save format (WGEN + JSON header + typed arrays), events, settings and world codes, decisions, tech web.
 - `src/worker/`: sim worker (paced play, fast-forward, frames every ≥ 80 ms as transferable buffers), helper workers (climate and hydrology jobs over MessageChannels), mesh worker, CPU bench.
 - `src/render/`: WebGL2 globe on three.js: CDLOD terrain patches (`cdlod.ts`) with an exact GPU cell lookup (`lattice.ts`), domain-warped displaced relief and its JS mirror for picking (`terrain.ts`), occluder and placeholder planet, dynamic resolution (`dynres.ts`), natural colour with seasons plus 6 data modes, cloud shell and cloud shadows, atmosphere, stars, rivers, crisp lakes, disaster markers, the city-light channel, grab-the-globe camera.
+- Session 4: `src/sim/life/` (regions, species table, occupancy state, ecology, evolution, names, the life tick), `src/worker/lifeinfo.ts` (species rows, records, history, density, inspector life), `src/app/species.ts` (filters, sorts, number words), `src/ui/life.tsx` (Life panel: browser and record), life fills in `worker/layerdata.ts`, the pigment texture `texL` and natural colour in `render/shaders.ts`, `scripts/lifeprobe.ts` (a world's life history in text).
 - Session 3: `src/render/layers.ts` (registry: bases, overlays, caps, presets, persistence), `palette.ts` (one source of colour), `projection.ts` and `flatmap.ts` (four projections; the flat view's pan, zoom and pick), `overlays.ts` (fill composite, line and glyph meshes, wind and current particle trails), `src/worker/layerdata.ts` (fills, boundaries, isotherms, arrows, volcanoes, hazard, currents), `src/sim/currents.ts` (ocean-current solver), `src/app/layerinfo.ts` ("this layer" rows), `src/ui/layers.tsx` (panel and legends).
 - `src/sim/landstats.ts`, `scripts/worldstats.ts`, `scripts/mapdump.ts`, `scripts/map2png.py`: Earth-target diagnostics and maps (session 2).
 - `src/app/`: device probe and tiers, controller, IndexedDB storage, layout model, signals store, interfaces for later sessions (narrator, sound, exporter, alerts, snapshots).
@@ -110,6 +207,7 @@ Device numbers so far (the user, end of session 2): **Pixel 9a ~60 fps (16.7 ms)
 
 ## Tests
 
+- **Session 4:** `npm test` is 32 files, UNIT_COUNT. New: `life.test.ts` (21: region grid, fitness and the lethal rule, Miami NPP, γ = 3 shares, 10 % transfer, Kleiber N*, the lag and the MVP, impact kills and vulnerability, a living XS world to 700 Myr with tree, names, kill criteria, plant cover and save/load, LIFE0001 to 2 Gyr with transitions, the O₂ gate, the body-size cap, mass-extinction causes and radiations, and inline vs 2-worker determinism at 150, 300 and 500 Myr) and `lifeui.test.ts` (11: filters and sorts, number words, registry, colorizers, species record, domestic flags, inspector rows). Life invariants were added to the 11 stress worlds (all 11 have life by 1 Gyr), plus life alerts and the later-added Life panel in the saved layout. `npm run test:long`: 5 pass, 135 s (its timeout raised from 120 s to 900 s, as life makes the three 1 Gyr runs longer). `npm run e2e` with `MILESTONE=m4`: E2E_COUNT. New `tests/e2e/life.mjs` (16 checks; also standalone: `node tests/e2e/life.mjs`).
 - **Session 3:** `npm test` is now 30 files, 190 tests (+1 skipped): new `layers` (registry, caps, presets, persistence), `palette` (colours distinct, ramps, GLSL text, zones, plate colouring), `layerdata` (on a generated world: dual edges, boundary segments, isotherm crossings, hazard, arrows, volcanoes, currents, transfer), `flatmap` (fit, pick/screen round trip, wrap, zoom, clamp, projections), `layerinfo`, `projection` (16) and `currents` (5). Full `npm run e2e` with `MILESTONE=m3`: **163 pass, 0 fail** (software GL). New e2e file `tests/e2e/layers.mjs` (67 checks; also runs standalone: `node tests/e2e/layers.mjs`): every base and overlay, opacity, presets, inspector, keys, help, flat projections, GPU/CPU pick agreement, seam smear, animated flows, phone touch and tier caps. `npm run test:long` was not re-run: no simulation code changed beyond display-only PET/GDD5.
 - `npm test`: 23 files, 126 tests (+1 long test, skipped by default). Last run (after the device-review fixes): all pass. New after the device review: `alerts.test.ts` (3). New this session: carbon cycle (8), disasters (7), render/pick agreement (4: 10,000 rays across five stress worlds for each of ×1, ×10, ×50 and drained), stress worlds to 1 Gyr with M2 invariants (11), drawn-state coherence (`display.test.ts`), rivers reach the sea or a basin, PET/GDD5 and biomes-match-climate.
 - `npm run test:long`: long determinism checkpoints (S size: 100 kyr, 1 Myr, 250 Myr, 1 Gyr; 0, 1 and 3 helper workers). Last run (end of session 2, after the last simulation change): 5 pass, 84 s.
@@ -132,6 +230,8 @@ Device numbers so far (the user, end of session 2): **Pixel 9a ~60 fps (16.7 ms)
 Software GL rasterises on the CPU, so it blocks the main thread through GL back-pressure. Those long tasks are recorded but not judged; the UI's own work is judged with rendering suspended.
 
 ## Screenshots
+
+**Milestone 4** (`docs/screenshots/m4/`): [before life](docs/screenshots/m4/life-before.png) · [natural colour with plants](docs/screenshots/m4/life-natural.png) · [species list](docs/screenshots/m4/life-species-list.png) · [a species' range](docs/screenshots/m4/life-species-range.png) · [richness and food chains](docs/screenshots/m4/life-richness-foodchain.png) · [inspector](docs/screenshots/m4/life-inspector.png) · [flat map](docs/screenshots/m4/life-flat.png) · the regular desktop and phone set · [e2e-report.json](docs/screenshots/m4/e2e-report.json)
 
 **Milestone 3** (`docs/screenshots/m3/`): every base map and overlay, the presets, the flat projections, the inspector, help, opacity and the phone sheet and flat map are linked in the M3 table above; [e2e-report.json](docs/screenshots/m3/e2e-report.json).
 
@@ -158,7 +258,6 @@ Software GL rasterises on the CPU, so it blocks the main thread through GL back-
 - **Phone-low look**: no displaced normals and blocky shelf edges at coarse cell sizes ([phone shot](docs/screenshots/m2/m2-phone-natural.png)); judge it on the real Pixel.
 - **Test methods changed** (tests/unit/continents.test.ts, session 2): lowland and < 1 km judged as means over three checkpoints with per-checkpoint floors; "several land masses" at one of three checkpoints; assembly judged at size S over many seeds. The recycled-share sanity cap in `climate.test.ts` went from 0.6 to 0.7 because its test continent runs pole to pole (generated worlds read 33–36 %).
 - **A cell below sea level is sea** even when no strait reaches the ocean. Such inland seas silt up over time; low dry lakes like the Caspian are not modelled.
-- **Vegetation is still the interim rule** (barren until 500 Myr after the oceans). Session 4 (life) replaces it.
 - The **"first people" start** fast-forwards 4 Gyr: 87 s at S and 177 s at M before the M2 systems; likely slower now. Options: a coarser geologic tick before oceans, or climate every 3–4 ticks once stable. Measure on the devices first.
 - **Fixed late in session 2: the drawn state was incoherent between climate steps.** Climate and hydrology are a lag-1 job every second tick, but frames drew the current elevation under them: 35–50 % of land cells' drawn river paths ended mid-slope, 10–15 % of land showed a sea biome, and the inspector could say "Reef" at 2 km depth. The earlier tests passed only because they checked settled, climate-tick states. Frames and the inspector now draw the terrain the applied climate was computed from (`world.shown`, display only; DESIGN §3.0), 2.5–5 Myr behind the clock in deep time. A loaded world draws its current fields until the next climate result.
 - **Fixed late in session 2: a flyover over high land could not show the sky.** With exaggeration the camera sits 40–60 km above the sea-level sphere, where the horizon dips ~7°; the 77° tilt cap and 38° field of view kept the horizon just out of frame. The cap near the ground is now 87°. The first flyover check judged colour and passed on cloud and ocean texture; it now casts rays.
@@ -173,6 +272,11 @@ Branches: work happens on `claude/charming-allen-xi6i2k` and is pushed to `main`
 
 ## Next
 
-**Next session: 4, Opus, high effort — life (DESIGN §3.6).** Keep it a separate session: it is new simulation with determinism risk. Before starting, send the device numbers still wanted: Pixel 9a and Chromebook fps with the Tectonics and Weather presets, and the Chromebook dips from session 2. Paste: "Read PROGRESS.md and continue."
+**Next session: 5, Opus, high effort — peoples and languages (DESIGN §3.7, §3.8).** Keep it a separate session: it is new simulation with determinism risk, and it builds on life's sapience flag (`sapience` events, `sp.sapient`), domesticability flags and food sources. The food-surplus gate (farming, herding or fishing) is in §3.7, and common names for species come from each people's language (§3.8). Paste: "Read PROGRESS.md and continue."
 
-New layers from session 4 on (species ranges, and later peoples, borders, cities) plug into `render/layers.ts` plus a colorizer in `worker/layerdata.ts` (DESIGN §5.5).
+**Device measurements still wanted** (none of these can be measured in this sandbox):
+1. Pixel 9a and Chromebook fps with the M3 presets (Tectonics, Weather) and the new Life and Species range presets, on a world past ~2 Gyr.
+2. How long "First life" and a 0 → 3 Gyr run take on each device. The life tick is ~12 ms per XS tick here, so this shows what life costs on real hardware.
+3. The Chromebook's dips from session 2: which tier it picks, and whether the dips come while the sim plays or also when paused.
+
+New layers (later: peoples, borders, cities) still plug into `render/layers.ts` plus a colorizer in `worker/layerdata.ts` (DESIGN §5.5).

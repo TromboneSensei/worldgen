@@ -81,22 +81,29 @@ export function sciText(n: number): string {
   return `${m.toFixed(1)} × 10${String(e).split('').map((d) => SUP[Number(d)]).join('')}`;
 }
 
+/** Two significant digits without an exponent: 3.4, 58, 580. */
+function sig2(x: number): string {
+  if (x < 10) return x.toFixed(1);
+  const p = Math.pow(10, Math.floor(Math.log10(x)) - 1);
+  return String(Math.round(x / p) * p);
+}
+
 /** A count in words: 3.4 billion, 12 million, 5,200 (and 3.4 × 10²² beyond quadrillions). */
 export function popText(n: number): string {
   if (n >= 1e18) return sciText(n);
-  if (n >= 1e15) return `${(n / 1e15).toPrecision(2)} quadrillion`;
-  if (n >= 1e12) return `${(n / 1e12).toPrecision(2)} trillion`;
-  if (n >= 1e9) return `${(n / 1e9).toPrecision(2)} billion`;
-  if (n >= 1e6) return `${(n / 1e6).toPrecision(2)} million`;
+  if (n >= 1e15) return `${sig2(n / 1e15)} quadrillion`;
+  if (n >= 1e12) return `${sig2(n / 1e12)} trillion`;
+  if (n >= 1e9) return `${sig2(n / 1e9)} billion`;
+  if (n >= 1e6) return `${sig2(n / 1e6)} million`;
   return Math.round(n).toLocaleString('en-US');
 }
 /** Short form for list rows: 3.4 B, 12 M, 5.2 k. */
 export function popShort(n: number): string {
   if (n >= 1e18) return `10${String(Math.floor(Math.log10(n))).split('').map((d) => SUP[Number(d)]).join('')}`;
-  if (n >= 1e15) return `${(n / 1e15).toPrecision(2)} Q`;
-  if (n >= 1e12) return `${(n / 1e12).toPrecision(2)} T`;
-  if (n >= 1e9) return `${(n / 1e9).toPrecision(2)} B`;
-  if (n >= 1e6) return `${(n / 1e6).toPrecision(2)} M`;
-  if (n >= 1e3) return `${(n / 1e3).toPrecision(2)} k`;
+  if (n >= 1e15) return `${sig2(n / 1e15)} Q`;
+  if (n >= 1e12) return `${sig2(n / 1e12)} T`;
+  if (n >= 1e9) return `${sig2(n / 1e9)} B`;
+  if (n >= 1e6) return `${sig2(n / 1e6)} M`;
+  if (n >= 1e3) return `${sig2(n / 1e3)} k`;
   return `${Math.round(n)}`;
 }

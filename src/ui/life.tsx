@@ -241,7 +241,7 @@ function SpeciesCard({ d, onBack }: { d: SpeciesDetail | null; onBack: () => voi
         </div>
         <span class="muted"><Sparkline h={d.history} /></span>
       </div>
-      <div class="hint">The line spans the last {formatYear(d.history.length * d.tickYears)} (log scale).</div>
+      <div class="hint">The line spans {alive ? 'the last' : 'its last'} {formatYear(d.history.length * d.tickYears)} (log scale).</div>
       {alive && (
         <>
           <div class="section-title">Range</div>

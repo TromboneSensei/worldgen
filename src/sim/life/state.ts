@@ -113,6 +113,17 @@ export function compactEntries(L: LifeState): void {
 export function sortEntries(L: LifeState, R: number): void {
   const n = L.nE;
   const S = L.sp.n;
+  // already in order (the common case after compaction or an untouched step): a stable sort
+  // would return the same arrays, so skip the work
+  let sorted = true;
+  for (let i = 1; i < n; i++) {
+    const a = L.eSp[i - 1], b = L.eSp[i];
+    if (a > b || (a === b && L.eReg[i - 1] > L.eReg[i])) {
+      sorted = false;
+      break;
+    }
+  }
+  if (sorted) return;
   const tmp = new Int32Array(n);
   const order = new Int32Array(n);
   // pass 1: by region

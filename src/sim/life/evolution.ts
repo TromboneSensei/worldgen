@@ -200,6 +200,14 @@ export function makeDaughter(cx: LifeCtx, parent: number, o: DaughterOpts): numb
   sp.val[d] = clamp(sp.val[d] + rng.normal() * sig * 0.5, 0.15, 0.9);
   if (rng.float() < 0.08 * (1 + sp.odd[d])) sp.plan[d] = pickPlan(sp.kingdom[d], sp.odd[d], rng);
   if (o.shape) o.shape(sp, d, rng);
+  // a producer's pigment is held near the colour that best uses its light: drift, pulled back
+  if (sp.troph[d] === TROPH.producer) {
+    const target = photoHue(sp, sp.realm[d]);
+    const dh = ((((target - sp.hue[d]) % 360) + 540) % 360) - 180;
+    sp.hue[d] += PIGMENT_PULL * dh;
+    sp.sat[d] += PIGMENT_PULL * (0.55 - sp.sat[d]);
+    sp.val[d] += PIGMENT_PULL * (0.45 - sp.val[d]);
+  }
   const k = sp.kingdom[d];
   if (k === KINGDOM.animal) {
     sp.intel[d] = clamp(sp.intel[d] + rng.normal() * sig * 0.15, 0, 1);
@@ -218,6 +226,18 @@ export function makeDaughter(cx: LifeCtx, parent: number, o: DaughterOpts): numb
   cx.births++;
   cx.birthClades.push(sp.clade[d]);
   return d;
+}
+
+/** Share of the gap to the light-optimal pigment a producer closes at each speciation. */
+export const PIGMENT_PULL = 0.3;
+
+/**
+ * The pigment hue photosynthesis settles on in a realm: the first life's colour in the water
+ * (blue-green on Earth-like worlds, anything on odd ones) and 60° toward the yellow on land, where
+ * the light is not filtered by water (green, for a blue-green start).
+ */
+export function photoHue(sp: SpeciesTable, realm: number): number {
+  return realm === REALM.land ? sp.hue[1] - 60 : sp.hue[1];
 }
 
 export function pickPlan(kingdom: number, odd: number, rng: Rng): number {
@@ -424,6 +444,9 @@ export function allopatric(cx: LifeCtx, eStart: Int32Array): void {
     const a = find(x), b = find(y);
     if (a !== b) uf[a > b ? a : b] = a > b ? b : a;
   };
+  const reach = new Int32Array(R).fill(-1);
+  const owner = new Int32Array(R);
+  const queue = new Int32Array(R);
   // a species whose range is exactly last tick's and was one component then is one component now
   const prev = L.prevRange;
   const single = new Uint8Array(sp.n);
@@ -452,6 +475,8 @@ export function allopatric(cx: LifeCtx, eStart: Int32Array): void {
         if (m > r && local[m] >= 0) union(i - a, local[m]);
       }
     }
+    // fliers carry their genes across wider gaps: populations up to FLIGHT_GAP regions apart stay one
+    if (sp.realm[s] === REALM.air) flightGeneFlow(rg, L, a, b, union, reach, owner, queue);
     let total = 0;
     for (let j = 0; j < n; j++) {
       compPop[j] = 0;
@@ -547,6 +572,40 @@ export function allopatric(cx: LifeCtx, eStart: Int32Array): void {
   }
   // remember this tick's ranges (before daughters take their components) for the skip above
   L.prevRange = { start: eStart.slice(), reg: L.eReg.slice(0, L.nE), single };
+}
+
+/** Widest sea or barren gap (regions) a flier's populations bridge by gene flow. */
+export const FLIGHT_GAP = 4;
+
+/**
+ * Gene flow of a flying species: every occupied region spreads over its neighbours for
+ * FLIGHT_GAP/2 rings (through any region); where two spreads meet, their sources join. Breadth
+ * first from all sources at once; two sources join exactly when their spreads touch, whatever the
+ * visiting order.
+ */
+function flightGeneFlow(rg: RegionGrid, L: LifeState, a: number, b: number, union: (x: number, y: number) => void, reach: Int32Array, owner: Int32Array, queue: Int32Array): void {
+  let head = 0, tail = 0;
+  for (let i = a; i < b; i++) {
+    const r = L.eReg[i];
+    reach[r] = 0;
+    owner[r] = i - a;
+    queue[tail++] = r;
+  }
+  const depth = FLIGHT_GAP >> 1;
+  while (head < tail) {
+    const r = queue[head++];
+    const d = reach[r];
+    for (let q = rg.nbrStart[r]; q < rg.nbrStart[r + 1]; q++) {
+      const m = rg.nbr[q];
+      if (reach[m] < 0) {
+        if (d >= depth) continue;
+        reach[m] = d + 1;
+        owner[m] = owner[r];
+        queue[tail++] = m;
+      } else if (owner[m] !== owner[r]) union(owner[m], owner[r]);
+    }
+  }
+  for (let k = 0; k < tail; k++) reach[queue[k]] = -1;
 }
 
 // ---------------------------------------------------------------- ecological speciation
@@ -689,6 +748,8 @@ interface Transition {
   tauFirst: number;
   tauRepeat: number;
   open: (cx: LifeCtx) => boolean;
+  /** Members of what this transition founds are alive (if not, the way is open as at first). */
+  present: (cx: LifeCtx) => boolean;
   /** Is (species s in region r) a candidate parent? */
   parent: (cx: LifeCtx, s: number, r: number) => boolean;
   build: (cx: LifeCtx, s: number, r: number) => number;
@@ -717,6 +778,7 @@ const TRANSITIONS: Transition[] = [
     tauFirst: 50,
     tauRepeat: 0,
     open: (cx) => cx.L.o2 >= O2_ANIMALS && !cx.w.reached.firstAnimals,
+    present: (cx) => exists(cx, (sp, s) => sp.kingdom[s] === KINGDOM.animal),
     parent: (cx, s) => cx.L.sp.kingdom[s] === KINGDOM.microbe && cx.L.sp.troph[s] !== TROPH.producer && cx.L.sp.realm[s] === REALM.marine,
     build: (cx, s) =>
       makeDaughter(cx, s, { cause: ORIGIN.multicellular, newClade: true, shape: (t, d, rng) => becomeAnimal(t, d, rng) }),
@@ -727,6 +789,7 @@ const TRANSITIONS: Transition[] = [
     tauFirst: 150,
     tauRepeat: 750,
     open: (cx) => cx.L.o2 > O2_LAND_PLANTS,
+    present: (cx) => exists(cx, landProducer),
     parent: (cx, s, r) => {
       const sp = cx.L.sp;
       return sp.troph[s] === TROPH.producer && sp.realm[s] === REALM.marine && coastal(cx, r) && !isLethal(sp, s, cx.rc.T[r * NHAB + 2], cx.rc.mana[r]);
@@ -746,12 +809,10 @@ const TRANSITIONS: Transition[] = [
           t.Popt[d] = P;
           t.Ptol[d] = 0.45;
           t.disp[d] = 1;
-          // land plants green up (or, on odd worlds, take any colour)
-          if (rng.float() > t.odd[d]) {
-            t.hue[d] = 100 + rng.normal() * 12;
-            t.sat[d] = 0.55;
-            t.val[d] = 0.45;
-          }
+          // land plants take the land's light-optimal colour (green, after blue-green algae)
+          t.hue[d] = photoHue(t, REALM.land) + rng.normal() * 12;
+          t.sat[d] = 0.55;
+          t.val[d] = 0.45;
         },
       });
     },
@@ -762,6 +823,7 @@ const TRANSITIONS: Transition[] = [
     tauFirst: 100,
     tauRepeat: 1000,
     open: (cx) => !!cx.w.reached.firstLandPlants,
+    present: (cx) => exists(cx, (sp, s) => sp.kingdom[s] === KINGDOM.fungus),
     parent: (cx, s, r) => {
       const sp = cx.L.sp;
       return sp.kingdom[s] === KINGDOM.microbe && sp.troph[s] !== TROPH.producer && sp.realm[s] !== REALM.land && coastal(cx, r) && hasLandProducer(cx, r);
@@ -791,6 +853,7 @@ const TRANSITIONS: Transition[] = [
     tauFirst: 60,
     tauRepeat: 300,
     open: (cx) => !!cx.w.reached.firstAnimals && !!cx.w.reached.firstLandPlants,
+    present: (cx) => exists(cx, (sp, s) => sp.kingdom[s] === KINGDOM.animal && sp.realm[s] >= REALM.land),
     parent: (cx, s, r) => {
       const sp = cx.L.sp;
       return sp.kingdom[s] === KINGDOM.animal && sp.realm[s] !== REALM.land && sp.realm[s] !== REALM.air && coastal(cx, r) && hasLandProducer(cx, r);
@@ -817,6 +880,7 @@ const TRANSITIONS: Transition[] = [
     tauFirst: 80,
     tauRepeat: 250,
     open: () => true,
+    present: (cx) => exists(cx, (sp, s) => sp.realm[s] === REALM.fresh),
     parent: (cx, s, r) => cx.L.sp.realm[s] === REALM.marine && cx.rc.area[r * NHAB + 1] > 0,
     build: (cx, s, r) => {
       const T = cx.rc.T[r * NHAB + 1];
@@ -836,6 +900,7 @@ const TRANSITIONS: Transition[] = [
     tauFirst: 200,
     tauRepeat: 600,
     open: (cx) => !!cx.w.reached.firstLandAnimals && cx.L.o2 >= 0.3,
+    present: (cx) => exists(cx, (sp, s) => sp.realm[s] === REALM.air),
     parent: (cx, s) => {
       const sp = cx.L.sp;
       return sp.kingdom[s] === KINGDOM.animal && sp.realm[s] === REALM.land && sp.logM[s] <= 1;
@@ -871,8 +936,8 @@ export function transitions(cx: LifeCtx, eStart: Int32Array): void {
   TRANSITIONS.forEach((tr, ti) => {
     if (!tr.open(cx)) return;
     const first = !w.reached[tr.key];
-    // a guild emptied by extinction is open again as if for the first time
-    const vacant = first || cx.Sg[tr.guild] === 0;
+    // a way of life emptied by extinction is open again as if for the first time
+    const vacant = first || !tr.present(cx);
     const tau = vacant ? tr.tauFirst : tr.tauRepeat;
     if (!(tau > 0)) return;
     const p = (1 - dexp(-cx.dtMyr / tau)) * (vacant ? 1 : brake(cx, tr.guild));

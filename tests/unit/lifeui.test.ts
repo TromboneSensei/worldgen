@@ -63,6 +63,9 @@ describe('species browser', () => {
     expect(popText(3.4e9)).toBe('3.4 billion');
     expect(popText(2.2e22)).toBe('2.2 × 10²²');
     expect(popShort(5200)).toBe('5.2 k');
+    expect(popText(5.8e14)).toBe('580 trillion');
+    expect(popText(5.84e7)).toBe('58 million');
+    expect(popShort(1.234e11)).toBe('120 B');
     expect(popShort(1e20)).toBe('10²⁰');
   });
 });

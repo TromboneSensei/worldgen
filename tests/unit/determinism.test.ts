@@ -64,5 +64,5 @@ describe('determinism', () => {
     expect(b).toEqual(a);
     expect(c).toEqual(a);
     console.log('long checkpoints', a);
-  });
+  }, 900000);
 });

@@ -37,7 +37,6 @@ export type EventType =
   | 'crust_solidified'
   | 'oceans_formed'
   | 'first_land_emerges'
-  | 'plant_cover_interim'
   | 'supercontinent_formed'
   | 'supercontinent_broke'
   | 'rift'

@@ -149,9 +149,9 @@ All per-cell state is **structure-of-arrays**: one typed array per field, owned 
 | | `discharge` | f32 | m³/s |
 | | `lake` | f32 | lake water depth, m (0 if none) |
 | | `basin` | i32 | drainage basin id |
-| Life (S4) | `npp` | f32 | gC/m²/yr |
-| | `plantCover` | f32 | 0..1 (owned by the life system; until session 4 it is the climate potential) |
-| | `richness` | u16 | species count of the cell's region |
+| Life (S4) | `npp` | f32 | gC/m²/yr (as built: per life region, §3.6a) |
+| | `plantCover` | f32 | 0..1, owned by the life system (`LifeState.plantCover`, with an RGB producer `pigment`); 0 on a lifeless world (§3.6a) |
+| | `richness` | u16 | species count of the cell's region (as built: worked out from the region entries for display, §3.6a) |
 | Peoples (S5) | `pop` | f32 | persons/km² |
 | | `owner` | u16 | polity id |
 | | `culture, religion, language` | u16 | ids |
@@ -222,7 +222,7 @@ These are fixed now, before any life or peoples code, so sessions 4–8 build on
 |---|---|---|---|---|---|---|
 | Formation (t = 0, surface molten) | 2.5 Myr | every 2nd tick (`CLIMATE_EVERY`) | with climate (once oceans exist) | none | none | impacts |
 | Geologic (crust solid, `Ts < 1300 K`) | 2.5 Myr | every 2nd tick (`CLIMATE_EVERY`) | with climate | none | none | impacts, supervolcanoes |
-| Biologic (first life) | 1 Myr | every 10 kyr (ice-age cycles) and after each tectonic tick | with climate | 10 kyr | none | all, yearly rate × dt |
+| Biologic (first life) | 1 Myr (as built: still 2.5 Myr, §3.6a) | every 10 kyr (ice-age cycles) and after each tectonic tick (as built: every 2nd tick) | with climate | 10 kyr (as built: every tectonic tick, inline, §3.6a) | none | all, yearly rate × dt |
 | Historic (first people) | 1 Myr | base every 100 yr plus a yearly anomaly | with climate base | 100 yr | 1 yr (10 yr for band-only worlds) | yearly |
 
 The **scheduler** keeps a `nextTick` per system and processes the earliest due tick. Ties go in a fixed system order: disasters, tectonics, erosion, climate, hydrology, life, peoples, legends. The driver (outside `src/sim`) is asked to "advance to year T" and processes whole ticks up to T. Wall-clock time only decides *when the driver yields*; it never changes what a tick computes.
@@ -513,6 +513,70 @@ Rates are per year, multiplied by the harshness factor `H = 10^(2·(h − 0.65))
 **Alien and fantasy logic:** oddness widens trait variance and allows non-carbon biochemistry, which shifts T_opt by ±60 °C. Pigment colours vary (purple or black vegetation). Magic species need mana as an energy supplement (`E_s += mana·magicAffinity·0.3·E_s`), so they cluster along ley lines.
 
 **Names:** before any people exist, species get binomials from the world's *scholar language* (a fixed generated language used by the encyclopedia narrator). Afterwards, each people that meets a species gives it a common name in its own language.
+
+#### 3.6a As built (session 4) — clarifications and deviations
+
+The rules above are the contract. This is how session 4 built them, and every place where the code differs, with the reason. Code: `src/sim/life/` (`regions.ts`, `species.ts`, `state.ts`, `ecology.ts`, `evolution.ts`, `names.ts`, `life.ts`).
+
+**Schedule.** Life runs inline at the end of every 2.5 Myr tectonic tick (after disasters, tectonics and the applied climate), not in 10 kyr steps on a Biologic-era clock. The deep-time scheduler (§3.0) never switched to 1 Myr ticks when life appears, and 10 kyr steps over 4 Gyr would be 400 000 ticks. Every rate is written per year or per Myr and integrated exactly over the tick (`1 − exp(−k·dt)`), so the tick length is a parameter rather than a hidden constant. Life is not a lag-1 job: one tick costs ~10–15 ms at XS (see Performance below), and running it inline keeps one deterministic dataflow.
+
+**Region grid and habitats.** f_L = f/4, with region climate per habitat (marine, freshwater, land). The air realm uses land climate. NPP and richness are per region (life state), not per-cell `f32`/`u16` fields as §2.3 lists; the per-cell views are worked out for display. `plantCover` (0..1) and a producer **pigment** (RGB) are per cell and owned by life (`LifeState.plantCover`, `pigment`). Cover is `1 − Π(1 − fit_s)` over the region's four biggest land producers, using each cell's own climate. Pigment is their fitness-weighted colour. The interim climate-potential vegetation (`vegetated`) is gone: climate albedo, ET, weathering and carbon now read life's cover, and a lifeless world has none.
+
+**Traits.** Kingdom is a *grade*: microbe, plant, fungus, animal. Trophic role is a separate trait: producer, decomposer, herbivore, omnivore, carnivore, apex (τ 1, 1.5, 2, 2.5, 3, 3.5). Together these cover §3.6's producer/consumer/decomposer split. Each species also has realm, log body mass, T_opt/T_tol, logP_opt/logP_tol, dispersal, reproduction (from mass), intelligence, sociality, manipulator, domesticability, magic affinity, HSV pigment, body plan and biochemistry. Marine and freshwater species ignore precipitation.
+
+**Fitness and lethal rule** are exactly as written above (`fitness`, `isLethal`, LETHAL_Z = 2.5). Lethality is checked twice. The first check is at the start of the tick, after the climate changes. The second is a sweep at the end of the tick, because adaptation pulls T_opt toward the mean of the range, and the extreme edges of a wide range can then cross 2.5 tolerances. Without the second sweep the kill criterion "no species in a climate it can't survive" failed in the unit test.
+
+**Energy.** Five pools per (region, habitat): sunlight, detritus, plants, meat, top meat. Sunlight is Miami NPP × area. Marine NPP is 0.25 × Miami plus a shelf and upwelling term (`marineNutrient`). Freshwater NPP is 0.5 × Miami × the river share. Detritus is 20 % of what producers capture. Each level up passes on 10 % of what is consumed below it, and omnivores draw half from plants and half from meat. Shares inside a pool are fit^γ with γ = 3. The equilibrium is N* = E/(c·M^0.75), with c per grade [1000, 300, 1000, 5000]. The lagged update uses τ = 50·M^0.25 yr, and the MVP is 50·M^−0.25. All of this matches §3.6.
+
+**Dispersal.** A species spreads from where it lives into habitat where its fitness is above 0.2, in up to six hops per tick. The chance per hop is `1 − exp(−d·dt/hops)`. To reach a region it may cross non-habitat regions:
+- land species: up to ⌊d⌋ ≤ 3 regions, each crossing four times less likely (GAP_P = 0.25);
+- fliers: four regions, at 0.6 each;
+- freshwater species: one land region, at 0.1 (river capture);
+- marine species: never cross land.
+
+There is one hash draw per (species, target, hop), so iteration order cannot matter.
+
+**Allopatric speciation.** The occupied regions of each species are labelled into components with union–find. *Gene flow* also joins regions within two rings, because a one-region gap is not a barrier. For **fliers**, gene flow reaches up to FLIGHT_GAP = 4 regions over any surface, using a BFS dilation from every source. Without this, the coarse grid shattered flier ranges into dozens of "species" every tick: one test world went from 4 to 100+ air species in 50 Myr. A component holding at least 1 % of the population, isolated for ISO_YEARS = 1.5 Myr, becomes a daughter (one per species per tick). The cause is chosen in this order:
+- a rift or suture event inside the range (linked by event seq);
+- "populations carried apart on separate plates";
+- a geographic barrier.
+
+The daughter's traits are pulled 30 % toward the component's climate, plus drift with σ = 0.1·(1 + 2·oddness).
+
+**Ecological speciation and the diversity brake.** The base rate is ECO_RATE = 0.02/Myr times the unused-energy fraction of the same pool or the pool above. On top of it, a background split rate SPLIT_RATE = 0.012/Myr (niche partitioning) keeps saturated habitats turning over. Both are multiplied by a **per-guild brake** 1/(1 + x²). The guild is (habitat × trophic pool × microbe-or-not). x is the guild's species count over its share of a soft limit 10·R^0.4. That gives ~133 species for XS and ~230 for M, split by HAB_SHARE and GUILD_SHARE. §3.6 has no diversity limit. Without one, early runs either exploded to thousands of species or drained to a handful, because the rates are exponential. After a mass extinction a **boost** multiplies speciation, but only in guilds below their limit. Without that restriction, crowded guilds overshot and crashed again in cycles.
+
+**Background extinction.** BG_EXTINCTION = 0.005/Myr × crowding × (1 + 3/range size): small ranges and crowded guilds die more. This is the counterweight that lets diversity settle at a balance. It is not in §3.6, which had only climate and energy extinctions. Every death records a cause: climate, energy, habitat lost, impact, volcanism, decline or world death.
+
+**Disasters.** The notable impacts and supervolcanoes of the tick (§3.5) empty the regions they hit. They also kill a global share. For an impact that share is `1 − exp(−(D/12 km)⁴)`: about 0.4 for 10 km, 0.03 for 5 km, 0.9 for 15 km. Flood basalts kill by their warming. Each species is weighted by its vulnerability, which rises with grade (microbes 0.05, animals 0.9), body size and a narrow range. When ≥ 35 % of species (and at least 8) are lost within three ticks (7.5 Myr), and standing diversity falls by a quarter, `mass_extinction` is logged (at most one per 25 Myr), with `causes` linking the disaster events. A 2.5 Myr tick is far longer than an impact winter, so these direct kills stand in for the short climate forcing. Mass extinctions therefore come only from disasters. On EARTH002 there are several per Gyr, more often than on Earth (5 in 540 Myr is about 9 per Gyr, comparable). This follows the disaster rates of §3.5 and is not tuned here.
+
+**Adaptation** is `T_opt += 0.05·(T̄ − T_opt)·dt/100 kyr`, integrated exactly (k ≈ 0.71 per 2.5 Myr tick). T̄ is the unweighted mean over occupied regions. This is as written, and it is why the end-of-tick lethal sweep is needed.
+
+**Transitions** (`TRANSITIONS`) are once-per-world firsts, each with a gate and a mean waiting time τ:
+- seaweed (O₂ ≥ 0.05);
+- multicellular animals (O₂ ≥ 0.2);
+- land plants from a coastal marine producer (O₂ ≥ 0.1);
+- land decomposers;
+- land animals;
+- freshwater colonists;
+- flight.
+
+They follow the 1 − exp(−dt/τ) rule. **Deviation:** if a transition's product has died out completely (e.g. every land plant lost in an extinction), the transition reopens at its *first-time* τ instead of the slow repeat τ, because the niche is empty. Without this, one test world kept bare continents for 1.6 Gyr after its first land plants died.
+
+**O₂** is a sink model. Cumulative producer production (relative to PROD_REF = 150 gC/m²/yr over the whole planet) first fills a crustal sink of 900 PAL·Myr-equivalents. After that, O₂ = 1.25·(1 − exp(−x/2500)). The result is a Great-Oxidation-like delay of a few hundred Myr to ~1 Gyr after life, then a rise to ~1 PAL. Body size is capped by `M_max = 10^(4 + 2·O₂)/g²` as written.
+
+**Cope's rule.** Animal and plant daughters drift slightly upward in mass: +0.15 in log M per speciation, on top of the random drift, clamped to the O₂ cap.
+
+**Pigment.** A producer daughter's hue is pulled 30 % (PIGMENT_PULL) toward its lineage's photosynthetic hue each speciation. The photosynthetic hue is the first producer's hue, shifted −60° on land. Without the pull, random drift over hundreds of speciations walked land vegetation to red-brown on a Realistic world. Alien and odd worlds still get their own photosynthetic hue from the first producer, and drift still varies it.
+
+**Biochemistry.** On odd worlds (oddness ≥ 0.5) life may start in an ammonia (−60..20 °C) or sulfur–silicon (60..140 °C) window instead of 0..80 °C. Its species keep those optima.
+
+**Intelligence.** I drifts as written. I ≥ 0.8 marks a species **sapient** and logs `sapience`, linked to the species. Peoples are session 5, so `first_people` is not emitted, and the "First people" start is not changed yet.
+
+**Names.** Genus + epithet come from a scholar phonology that is a pure function of the seed. The epithet describes the species' most distinctive trait (concept list in `names.ts`). Names are unique per world: up to 16 deterministic retries with a rehashed nonce. Common names from peoples are session 5.
+
+**Determinism.** Life uses only dmath and hash draws keyed by (stream, species, region, tick). Entries are kept sorted by (species, region) at every step that reads them. The fingerprint (§2.5) covers species count, alive count, O₂, the trait columns and the entry list. The inline and 2-worker runs agree bit for bit at 150, 300 and 500 Myr (`tests/unit/life.test.ts`).
+
+**Performance.** The life tick measures ~10–15 ms at XS on the CI container, against a 5 ms budget (§9). A full XS tick goes from ~32 ms to ~45–50 ms once life is rich. This is still far below the UI-blocking limit, because the sim runs in a worker, but it is over the line in §9. The likely fixes are to reuse the scratch arrays (allopatric and disperse allocate per tick) and to skip unchanged species in dispersal. Recorded in PROGRESS.md.
 
 ### 3.7 Peoples (session 5)
 
@@ -996,4 +1060,5 @@ The user added an outside review of the report, which the report agrees with on 
 - Session 2 (physical work after the research absorption): moisture recycling over land with Budyko ET (§3.2); sediment routed down the rivers to deltas, shelves and silting inland seas, with a deep-sea share as the continental-volume sink; erosion graded to the open sea; a 0/0 in hole healing (stage 3d) that gave a few crust particles NaN thickness fixed; diagnostics for exact median and mean height, endorheic share, interior/coast rain, farthest inland point, recycled share and the crust-body supercontinent measure (§3.1a).
 - Session 2: camera rebuilt as a quaternion "grab the globe" trackball (§5 Camera). Continents: warped-ellipse cratons, volume-conserving collisions, nonlinear crustal flow, graded erosion base level, ragged rifts, slower arc growth, accretion only near sea level (§3.1). Terrain rebuilt as CDLOD with an exact GPU cell lookup, domain-warped sampling and multiplicative relief (§5.1); occluder and placeholder planet (§5.1b); dynamic resolution (§5.4). Tier render refinement k replaced by a LOD pixel target. Save format 2.
 - Session 1 (end): default height exaggeration 18× → 10×; camera altitude fits the viewport; rivers fade in with zoom; water shaded with a flat normal; tap and hold by event timestamps with a one-frame-deferred long press; long press opens the inspector sheet at full height (not a page); sheets rise above the time and nav bars inside a clipping wrapper; hidden panels remember their dock; e2e judging rules for software GL (§9).
+- Session 4 (life): §3.6 built in `src/sim/life/`; §3.6a lists every clarification and deviation. These include: a 2.5 Myr inline tick; per-guild diversity brake; background split and extinction; flight gene flow; vacancy-reopened transitions; producer pigment pull; O₂ sink; disaster kill functions; end-of-tick lethal sweep; sapience flagged without peoples. Interim vegetation removed: plant cover and pigment are life's. Save format 3 carries the life state. Life layers (richness, vegetation, food chains, species range and outline), the species browser and record, and natural colour from the producer pigment (§5.5). Alerts: life firsts always alert, mass extinctions share the cooldown.
 - Session 3 (M3): the layer registry with nine base maps, nineteen overlays, tier caps, presets and legends; worker-built fills, boundary lines, isotherms, plate arrows, volcanoes and earthquake hazard; display-only PET/GDD5; a barotropic ocean-current solver; animated wind and current trails; four flat projections drawn through a per-pixel inverse in a separate map-space mesh with cross-dissolve; flat-map pan, zoom and pick; "this layer" inspector rows; keyboard 1–9, Shift+1–9, M (§5.5).

@@ -1,10 +1,16 @@
 // Stress worlds: extreme settings must run without NaNs, negative quantities or broken invariants.
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { InlineExecutor } from '../../src/sim/jobs.ts';
 import { defaultSettings, type Sliders } from '../../src/sim/settings.ts';
 import { Simulation } from '../../src/sim/simulation.ts';
 import { BIOME, BIOME_NAMES } from '../../src/sim/climate.ts';
 import { CO2_MAX, CO2_MIN } from '../../src/sim/carbon.ts';
+import { getRegionGrid, regionClimate, NHAB } from '../../src/sim/life/regions.ts';
+import { isLethal } from '../../src/sim/life/ecology.ts';
+import { REALM_HAB } from '../../src/sim/life/species.ts';
+
+/** Worlds of the stress set that had life by 1 Gyr (reported after the run). */
+const withLife: string[] = [];
 
 const CASES: [string, Partial<Sliders>][] = [
   ['all ocean', { ocean: 31 }],
@@ -23,6 +29,7 @@ const CASES: [string, Partial<Sliders>][] = [
 const FOREST: number[] = [BIOME.taiga, BIOME.temperateForest, BIOME.temperateRainforest, BIOME.tropicalSeasonal, BIOME.rainforest];
 
 describe('stress worlds', () => {
+  afterAll(() => console.log(`stress worlds with life by 1 Gyr: ${withLife.length}/${CASES.length} (${withLife.join(', ')})`));
   for (const [name, over] of CASES) {
     it(name, async () => {
       const exec = new InlineExecutor();
@@ -76,6 +83,28 @@ describe('stress worlds', () => {
       if (over.ocean === 1) expect(landFrac).toBeGreaterThan(0.6);
       if (over.magic === 15) expect(Math.max(...f.mana)).toBeGreaterThan(0);
       if (over.magic === undefined || over.magic === 0) expect(Math.max(...f.mana)).toBe(0);
+      // life (session 4) holds the kill criteria on every extreme: no negative or non-finite
+      // populations, no population where the climate is lethal to it, plant cover in 0..1 and
+      // only where there is life, every dead species dated
+      const L = w.life;
+      if (!L) return;
+      withLife.push(name);
+      const rg = getRegionGrid(w.grid.f);
+      const rc = regionClimate(w, rg);
+      for (let i = 0; i < L.nE; i++) {
+        const s = L.eSp[i];
+        expect(Number.isFinite(L.eN[i])).toBe(true);
+        expect(L.eN[i]).toBeGreaterThan(0);
+        expect(L.sp.died[s]).toBeLessThan(0);
+        const r = L.eReg[i];
+        expect(isLethal(L.sp, s, rc.T[r * NHAB + REALM_HAB[L.sp.realm[s]]], rc.mana[r])).toBe(false);
+      }
+      for (let c = 0; c < N; c++) {
+        expect(L.plantCover[c]).toBeGreaterThanOrEqual(0);
+        expect(L.plantCover[c]).toBeLessThanOrEqual(1);
+      }
+      for (let s = 1; s < L.sp.n; s++) if (L.sp.died[s] >= 0) expect(L.sp.died[s]).toBeLessThanOrEqual(w.t);
+      expect(L.o2).toBeGreaterThanOrEqual(0);
     });
   }
 });

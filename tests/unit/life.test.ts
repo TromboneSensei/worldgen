@@ -15,7 +15,7 @@ import { createLife, pushEntry, sortEntries, type LifeState } from '../../src/si
 import {
   GAMMA, LETHAL_Z, METABOLIC_C, POOLS, TROPHIC_EFF, allocateEnergy, climateDist, fitness, isLethal, mvp, pow10, updatePopulations,
 } from '../../src/sim/life/ecology.ts';
-import { impactKill, vulnerability } from '../../src/sim/life/evolution.ts';
+import { impactKill, logMmax, vulnerability } from '../../src/sim/life/evolution.ts';
 import { makeExecutor } from './helpers/pool.ts';
 
 const executors: JobExecutor[] = [];
@@ -299,4 +299,71 @@ describe('determinism with life across spans and worker counts', () => {
     expect(Number(a[2].split(':')[2])).toBeGreaterThan(1);
     expect(new Set(a.map((x) => x.split(':')[1])).size).toBe(3);
   }, 180000);
+});
+
+describe('deep time (size XS, LIFE0001 to 2 Gyr): transitions, O₂, body size, mass extinctions', () => {
+  let sim: Simulation;
+  const o2At: [number, number][] = [];
+  beforeAll(async () => {
+    sim = await Simulation.create(defaultSettings('LIFE0001', 'XS'), new InlineExecutor());
+    for (let t = 25e6; t <= 2000e6; t += 25e6) {
+      await sim.advanceTo(t);
+      const L = sim.world.life;
+      o2At.push([t, L ? L.o2 : 0]);
+      // the body-size cap holds at every step for every living species
+      if (L) {
+        const cap = logMmax(sim.world, L.o2);
+        for (let s = 1; s < L.sp.n; s++) if (L.sp.died[s] < 0) expect(L.sp.logM[s]).toBeLessThanOrEqual(cap + 1e-9);
+      }
+    }
+  }, 240000);
+
+  it('O₂ rises only after life, never falls, and reaches a large share of Earth’s', () => {
+    for (let i = 1; i < o2At.length; i++) expect(o2At[i][1]).toBeGreaterThanOrEqual(o2At[i - 1][1]);
+    expect(o2At[o2At.length - 1][1]).toBeGreaterThan(0.3);
+  });
+
+  it('the great transitions happen in order, and animals only once O₂ ≥ 0.2', () => {
+    const w = sim.world;
+    const L = w.life!;
+    const year = (type: string) => w.events.find((e) => e.type === type)?.year ?? Infinity;
+    expect(year('first_life')).toBeLessThan(year('first_land_life'));
+    expect(year('first_animals')).toBeLessThan(Infinity);
+    expect(year('first_animals')).toBeLessThanOrEqual(year('first_land_animals'));
+    // the last checkpoint with O₂ below the animal gate bounds the first animal's birth from below
+    let before = 0;
+    for (const [t, o] of o2At) if (o < 0.2) before = t;
+    for (let s = 1; s < L.sp.n; s++) if (L.sp.kingdom[s] === KINGDOM.animal) expect(L.sp.born[s]).toBeGreaterThan(before);
+    // land plants now own the land's cover
+    let covered = 0;
+    for (let c = 0; c < w.grid.N; c++) if (L.plantCover[c] > 0.3) covered++;
+    expect(covered).toBeGreaterThan(0);
+  });
+
+  it('mass extinctions link the disasters that caused them, and radiations follow', () => {
+    const w = sim.world;
+    const L = w.life!;
+    const bySeq = new Map(w.events.map((e) => [e.seq, e]));
+    const mass = w.events.filter((e) => e.type === 'mass_extinction');
+    expect(mass.length).toBeGreaterThan(0);
+    for (const m of mass) {
+      expect(m.causes?.length ?? 0).toBeGreaterThan(0);
+      for (const c of m.causes!) expect(['impact', 'supervolcano', 'glaciation_began']).toContain(bySeq.get(c)?.type);
+      expect(Number(m.data.percent)).toBeGreaterThanOrEqual(35);
+    }
+    // in the recovery after the first one, some daughters are radiation-born into emptied niches
+    const t0 = mass[0].year;
+    let rad = 0;
+    for (let s = 1; s < L.sp.n; s++) if (L.sp.origin[s] === ORIGIN.radiation && L.sp.born[s] >= t0) rad++;
+    expect(rad).toBeGreaterThan(0);
+    // and species that died in a disaster name it
+    let linked = 0;
+    for (let s = 1; s < L.sp.n; s++) {
+      if ((L.sp.endCause[s] === END.impact || L.sp.endCause[s] === END.volcanism) && L.sp.endRef[s] >= 0) {
+        expect(bySeq.get(L.sp.endRef[s])?.type).toMatch(/impact|supervolcano/);
+        linked++;
+      }
+    }
+    expect(linked).toBeGreaterThan(0);
+  });
 });

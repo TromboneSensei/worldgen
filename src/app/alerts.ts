@@ -26,18 +26,23 @@ export const ALERT_BASALT_C = 2.5;
 
 /** Once-per-world milestones and world-changing events: always alert. */
 const ALWAYS = new Set<WorldEvent['type']>([
-  'crust_solidified', 'oceans_formed', 'first_land_emerges', 'first_life', 'first_land_life', 'first_people',
-  'first_farming', 'first_city', 'mass_extinction', 'world_death',
+  'crust_solidified', 'oceans_formed', 'first_land_emerges', 'first_life', 'first_land_life', 'first_animals',
+  'first_land_animals', 'first_flight', 'first_people', 'first_farming', 'first_city', 'world_death',
 ]);
 /** Recurring events worth an alert, subject to the cooldown. */
 const RECURRING = new Set<WorldEvent['type']>([
   'supercontinent_formed', 'supercontinent_broke', 'glaciation_began', 'glaciation_ended', 'polity_collapsed',
+  // life (session 4): a world sees a mass extinction every few hundred Myr, so at deep-time speed
+  // they share the cooldown; adaptive radiations follow them and never alert
+  'mass_extinction',
 ]);
 
 /** 'always', 'cooldown' (alert only if none was shown recently) or 'never'. */
 export function alertKind(e: WorldEvent): 'always' | 'cooldown' | 'never' {
   if (ALWAYS.has(e.type)) return 'always';
   if (RECURRING.has(e.type)) return 'cooldown';
+  // the first species to become sapient is a once-per-world milestone; later ones are log-only
+  if (e.type === 'sapience') return Number(e.data.first) ? 'always' : 'never';
   if (e.type === 'impact') return Number(e.data.diameterKm ?? 0) >= ALERT_IMPACT_KM ? 'cooldown' : 'never';
   if (e.type === 'supervolcano') {
     // a flood basalt by its warming; a single supereruption (VEI 8+, only logged one by one at

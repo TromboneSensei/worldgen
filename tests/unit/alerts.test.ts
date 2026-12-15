@@ -22,6 +22,15 @@ describe('alerts: only historic events pop up', () => {
     expect(alertKind(ev('oceans_formed'))).toBe('always');
     expect(alertKind(ev('world_death'))).toBe('always');
   });
+  it('life: firsts alert, mass extinctions share the cooldown, radiations and later sapience never', () => {
+    expect(alertKind(ev('first_life'))).toBe('always');
+    expect(alertKind(ev('first_animals'))).toBe('always');
+    expect(alertKind(ev('first_flight'))).toBe('always');
+    expect(alertKind(ev('mass_extinction', { percent: 60 }))).toBe('cooldown');
+    expect(alertKind(ev('adaptive_radiation', { births: 30 }))).toBe('never');
+    expect(alertKind(ev('sapience', { first: 1 }))).toBe('always');
+    expect(alertKind(ev('sapience', { first: 0 }))).toBe('never');
+  });
   it('at most one cooldown alert per window, however many events arrive', () => {
     const g = new AlertGate();
     const burst = Array.from({ length: 50 }, () => ev('impact', { diameterKm: 15 }));

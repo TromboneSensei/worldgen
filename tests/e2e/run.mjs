@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runGestures } from './gestures.mjs';
 import { runLayers } from './layers.mjs';
+import { runLife } from './life.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MILESTONE = process.env.MILESTONE ?? 'm1';
@@ -657,8 +658,17 @@ try {
     await sleep(400);
     const after = await state(page, () => ({ sheet: window.worldgenState.sheet.value, page: window.worldgenState.page.value }));
     check('phone: back closes the sheet and stays in the app', after.sheet === null && after.page === null && page.url().startsWith(BASE), `${JSON.stringify(after)} ${page.url()}`);
-    // a full page (the tech web) and the back gesture
-    await page.locator('nav.navbar').getByRole('button', { name: 'Tech' }).tap();
+    // the Life panel has its own nav button (session 4) and opens as a sheet
+    await page.locator('nav.navbar').getByRole('button', { name: 'Life' }).tap();
+    await sleep(500);
+    const lifeSheet = await state(page, () => window.worldgenState.sheet.value?.panel);
+    check('phone: the Life button opens the species sheet', lifeSheet === 'life', String(lifeSheet));
+    await page.goBack();
+    await sleep(400);
+    // a full page (the tech web, under More since session 4) and the back gesture
+    await page.locator('nav.navbar').getByRole('button', { name: 'More' }).tap();
+    await sleep(500);
+    await page.locator('.sheet-head').getByRole('button', { name: 'Tech' }).tap();
     await sleep(500);
     const techPage = await state(page, () => window.worldgenState.page.value);
     await shot(page, 'phone-412x915-tech-page');
@@ -688,6 +698,7 @@ try {
 
   // ================================================================ map modes, overlays, flat maps (M3)
   await runLayers(browser, BASE, check, info, OUT);
+  await runLife(browser, BASE, check, info, OUT);
 
   // ================================================================ phone landscape
   {
