@@ -2,7 +2,7 @@
 // the species atlas, the tree of life, the timeline of events, the tech web and saved worlds.
 // Each has "Show on world", which closes it and turns the globe to what was picked.
 import type { FunctionComponent } from 'preact';
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { controller } from '../app/controller.ts';
 import { formatYear, titleCase } from '../app/format.ts';
 import type { WorkspaceId } from '../app/shell.ts';
@@ -162,6 +162,13 @@ function Timeline() {
   const shown = useMemo(() => ev.filter((e) => kinds.has(kindOf(e)) && (!majorOnly || MAJOR_EVENTS.has(e.type) || e.tier === 'A')), [ev, kinds, majorOnly]);
   // the milestones: what the clock slows down for (clock.ts)
   const major = useMemo(() => shown.filter(isMoment).slice(-80), [shown]);
+  // the newest moments are the ones wanted first: open (and stay) at the row's newest end
+  const majorRow = useRef<HTMLDivElement>(null);
+  const lastSeq = major.length ? major[major.length - 1].seq : -1;
+  useEffect(() => {
+    const el = majorRow.current;
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, [lastSeq]);
   const toggle = (k: Kind) => {
     const n = new Set(kinds);
     if (n.has(k)) n.delete(k);
@@ -200,12 +207,13 @@ function Timeline() {
         })}
       </svg>
       <div class="timeline-axis"><span>Formation</span><span>{formatYear(year / 2)}</span><span>{formatYear(year)}</span></div>
-      <div class="timeline-major">
+      <div class="timeline-major" ref={majorRow}>
         {major.map((e) => (
           <button class="timeline-card" style={{ borderColor: KIND_COLOR[kindOf(e)] }} onClick={() => go(e)}>
             <span class="mono muted">{formatYear(e.year)}</span>
             <b>{titleCase(e.type)}</b>
             {typeof e.data.name === 'string' && <i>{e.data.name}</i>}
+            {e.type === 'impact' && typeof e.data.diameterKm === 'number' && <i>{e.data.diameterKm.toFixed(0)} km body</i>}
           </button>
         ))}
       </div>
