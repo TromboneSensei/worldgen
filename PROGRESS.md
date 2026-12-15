@@ -18,6 +18,47 @@ Read this first every session. Then check that the session's model and effort ma
 
 **Session 4 (life, DESIGN §3.6) is built, tested and deployed.** Life starts in a warm shallow sea, spreads, speciates, crosses to land, takes to the air, and loses most of its species to the big impacts and flood basalts. Plants now own the land's colour and its climate role (albedo, evapotranspiration, weathering). Every species is a first-class record you can browse, filter, open and follow to its range on the globe or the flat map. DESIGN.md §3.6a lists every clarification and deviation, with the reason for each. Peoples, settlements, languages and cultures are not started (session 5).
 
+### Session 4 review (after the user's first look): stages A, B and C
+
+The user's review of session 4 asked for three things before peoples (session 5): life that survives, life you can *see* on the planet, and an interface that isn't "heavily clogged with side panels". All three are built. Session 5 is not started.
+
+**A. Life survives (DESIGN §3.6a, "Life can begin again").**
+- If every species dies and the world is not dead, the origin rule runs again; the new root species logs `life_returned`. Founders fill nearby shallows within their tolerance, not one region.
+- Extinction is gentler: disaster kill shares × 0.75, background extinction 0.005 → 0.0035 per Myr.
+- `tests/unit/lifesweep.test.ts` (long suite): 12 XS seeds to 2.5 Gyr. All 12 have life, animals and land life; 2 needed a second start. Mass extinctions on EARTH002 went from ~8 to 4 per 4 Gyr. The long suite (determinism + sweep) passed, 17 tests, 523 s.
+
+**B. Life on the map (DESIGN §3.6b).**
+- **Population hubs** (`lifeMarks` overlay, on by default; old saved layer states get it once). Sapient and animal hubs keep a minimum on-screen size, so they show from orbit. Plant, fungus and microbe hubs are scenery that appears as you zoom in.
+- **Forests:** canopy clumps where cover is dense and the top land plant is woody. The inspector names it (scrub woodland, forest, tall forest).
+- **Sapient beacons:** a pulsing ring at the heart of every sapient species' range (and the selected species'), the same pixel size at every zoom, with a clickable name label and a migration trail.
+- **Extinction cues:** a red pulse where a followed or sapient species died out, and a screen-edge flash for a sapient loss or a mass extinction.
+- **Measured:** 6,681 hubs and 1,467 canopies on BBBBBBBB at 1.6 Gyr (build 15 ms, throttled to ≤ 3 builds/s); 6,837 and 1,204 on EARTH002 at 2.5 Gyr (12 ms).
+- **Tests:** `tests/unit/lifeview.test.ts` (7); the life e2e checks the overlay mesh, a beacon with its label, and that the label selects the species.
+
+**C. Interface redesign (DESIGN §6).**
+- A **labelled icon rail** (World, Layers, Life ⟨double helix⟩, Events, Inspect, Tech, Saves, Device, Tree of life, Help): every button has an icon and a word. Species carry kingdom icons (microbe, plant, mushroom, butterfly).
+- **One drawer** on the left at a time, so the world stays visible, plus an optional **pinned** panel on the right (Shift-click) to read two side by side. The globe re-centres in what's left.
+- **Full-screen workspaces** where the world isn't the point: the **species atlas** (list and record side by side, a kingdom strip), the **tree of life**, the **timeline** of historic moments, **tech** and **saves**. Atlas and tree have "Show on world".
+- **Tree of life:** every species that ever lived on one wide canvas, coloured by kingdom, line width by peak population, end marks by cause, mass-extinction bands, a gold ✦ for sapient species. Click for the record, double-click to fold a clade, "Living lineages only". A stats pane shows species ever, living, mass extinctions, per kingdom and how they ended. Vertical on phones.
+- **Floating inspector card** next to the clicked place on desktop (phones keep the sheet).
+- **Command palette** (Ctrl/Cmd-K) for panels, maps, layers, time, view and species by name.
+- **Hide controls** (F).
+- **Phones:** the bottom bar's More sheet adds Tree.
+- **Removed:** the drag-and-drop dock model (`app/layout.ts`), replaced by `app/shell.ts` (`worldgen.shell.v2`). Old layouts are not migrated; the shell starts with the World drawer.
+
+**Time: the era-aware clock (the user's question).** The user did not want civilisations to rise and fall in a single frame, and asked whether to compress time. Answer: physics rates stay honest. Shrinking a Myr of tectonics into 100 kyr would make every rate (erosion, carbon, evolution) wrong. Instead the clock adapts to the era:
+- once a sapient species has ever lived, the fastest speed is 1 Myr/s;
+- "Auto-slow" (on by default) drops to 1 Myr/s for 6 s on a historic moment, shows what happened, then returns to the chosen speed;
+- the globe keeps morphing smoothly between frames.
+
+Session 5 adds kyr/s speeds with the peoples' short ticks (100 yr life, 1 yr peoples, DESIGN §3.0), so history plays at a watchable pace there.
+
+**Honest notes (review stages).**
+- **No sapient species was seen on the test seeds** (BBBBBBBB, EARTH002 and the 12-seed sweep by 2.5 Gyr; LIFE0001 reaches sapience at 3.6 Gyr). So the beacon's *look* with a real sapient species was checked by following a selected species, which uses the same path. The unit test forces the sapient case.
+- **The era cap and auto-slow** are unit-tested (`shell.test.ts`), and the e2e drives a moment through `noteMoments`. They have not been watched on a device.
+- **The tree canvas** draws only visible rows. Layout of a 3,500-species tree (more than any 4 Gyr world here) takes 3–4 ms in Node; not measured on the Pixel.
+- **The inspector card** stays where it opened; its dot follows the place every frame (`screenPoint`) and hides when the place turns to the far side.
+
 ### Session 4 "done when", item by item
 
 | Done-when item | State | Evidence |
@@ -201,8 +242,8 @@ Device numbers so far (the user, end of session 2): **Pixel 9a ~60 fps (16.7 ms)
 - Session 4: `src/sim/life/` (regions, species table, occupancy state, ecology, evolution, names, the life tick), `src/worker/lifeinfo.ts` (species rows, records, history, density, inspector life), `src/app/species.ts` (filters, sorts, number words), `src/ui/life.tsx` (Life panel: browser and record), life fills in `worker/layerdata.ts`, the pigment texture `texL` and natural colour in `render/shaders.ts`, `scripts/lifeprobe.ts` (a world's life history in text).
 - Session 3: `src/render/layers.ts` (registry: bases, overlays, caps, presets, persistence), `palette.ts` (one source of colour), `projection.ts` and `flatmap.ts` (four projections; the flat view's pan, zoom and pick), `overlays.ts` (fill composite, line and glyph meshes, wind and current particle trails), `src/worker/layerdata.ts` (fills, boundaries, isotherms, arrows, volcanoes, hazard, currents), `src/sim/currents.ts` (ocean-current solver), `src/app/layerinfo.ts` ("this layer" rows), `src/ui/layers.tsx` (panel and legends).
 - `src/sim/landstats.ts`, `scripts/worldstats.ts`, `scripts/mapdump.ts`, `scripts/map2png.py`: Earth-target diagnostics and maps (session 2).
-- `src/app/`: device probe and tiers, controller, IndexedDB storage, layout model, signals store, interfaces for later sessions (narrator, sound, exporter, alerts, snapshots).
-- `src/ui/`: Preact shell. Desktop docks (drag to re-dock, resize, collapse, remembered); compact mode with bottom sheets, full pages and the back gesture; help overlay; tooltips; toasts.
+- `src/app/`: device probe and tiers, controller, IndexedDB storage, the shell model (`shell.ts`: rail, drawer, pin, workspaces), the era-aware clock (`clock.ts`), tree layout (`treelayout.ts`), palette matching (`match.ts`), signals store, interfaces for later sessions (narrator, sound, exporter, alerts, snapshots).
+- `src/ui/`: Preact shell. Desktop: labelled icon rail, one resizable drawer plus a pinned panel, full-screen workspaces (`workspace.tsx`: atlas, tree of life in `tree.tsx`, timeline, tech, saves), floating inspector card, command palette (`palette.tsx`), world labels and flashes (`world.tsx`); compact mode with bottom sheets, full pages and the back gesture; help overlay; tooltips; toasts. Life on the map: `worker/lifeview.ts` (hubs, canopies, range hearts, cues) and `render/beacons.ts`.
 - `public/`: manifest, icons. `scripts/sw-plugin.ts` writes the service worker (precache of every built file). The app runs without it (the e2e checks that).
 - `.github/workflows/deploy.yml`: typecheck, unit tests, build, deploy `dist/` to Pages on `main`.
 
