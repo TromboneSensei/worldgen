@@ -704,79 +704,56 @@ A new sim frame is a `texSubImage2D` of changed textures (about 1.3 MB at size M
 
 **Layer system:** a `LayerDef` registry. Each layer has an id, name, group, kind (`base` or `overlay`), legend, and either a **shader mode** (natural, elevation, relief: chosen by a uniform `u_mode`) or a **colorizer** that turns world fields into per-cell RGBA in a worker and uploads it to `texOverlay`. Categorical layers (plates, nations, cultures) are drawn crisp: the fragment shader picks the cell with the largest barycentric weight and draws a border line where that cell's category differs from the neighbouring corner's. Overlays blend over the base with per-layer opacity. Vector overlays (rivers, routes, borders, arrows) are separate line meshes. River lines fade in as the camera descends (none above altitude 2, full below 1), since a river a few km wide cannot be seen from a whole-globe view. Session 3 adds the full set; later sessions register their own layers without touching the core.
 
-**Flat maps (session 3):** the same terrain patches, with a vertex-shader branch that maps the unit position to the **Equal Earth** projection or to equirectangular, blended by `u_proj` for an animated morph. Triangles crossing the antimeridian are duplicated in a seam variant of the mesh.
+**Flat maps (session 3):** built as a separate mesh in map space (§5.5, part 3), not as a vertex-shader branch of the globe's patches.
 
-**§5.5 Visual modes: the M3 plan (written in session 2, built in session 3).** This is a plan. Nothing in it is built yet.
+**§5.5 Visual modes: layers, overlays and flat maps (built in session 3).** The plan written in session 2 is built, with the deviations listed at the end of this section.
 
-*What exists now.* There are seven exclusive modes chosen by `uMode`: natural, elevation, plates, temperature, rain, biomes and crust. Each is a branch in the terrain shaders. Continuous modes ramp `texA` in the fragment shader. Categorical modes take the heaviest of the three blended cells in the vertex shader (`vCat`). Only the continuous modes have a legend bar. Plates and crust have a one-line hint, and biomes have nothing. There are no overlays, no opacity and no per-mode inspection; the inspector always shows every field.
+*1. The layer model (`src/render/layers.ts`, the one registry).*
+- **State.** `LayerState { base, overlays: { id, opacity }[], view: 'globe' | 'flat', projection, flatLight }`. It lives in the `S.layers` signal, is normalised on every change (unknown ids dropped, opacity clamped to 0–1, no duplicates, registry order) and is saved to localStorage (`worldgen.layers.v1`). `S.mode` is now a computed value (the base).
+- **Nine base maps**, chosen with keys 1–9: natural, elevation, relief, ocean depth, temperature, rain, biomes, climate zones, plates. Each has a legend.
+  - Natural, elevation, relief, depth, temperature, rain and biomes are shader modes (`BaseDef.mode`).
+  - Climate zones and plates use the relief shader (mode 7) with *implied overlays* (`BaseDef.implies`): zones imply the zones fill at 85 %; plates imply the plate tint at 80 % and the boundary lines. Implied overlays are always drawn, sit outside the tier caps, show ticked and greyed in the panel, and are not given a slider.
+- **Nineteen overlays**, in four kinds, each with a legend, a default opacity and (for the first nine of a fixed order) a Shift+number key (`OVERLAY_KEY_ORDER`: rivers, lakes, ice, contours, boundaries, wind, currents, isotherms, clouds):
+  - *shader* (free of the caps): ice and snow (shader bit 1; skipped on the natural map, which draws its own snow) and contour lines (bit 2; 500 m minor and 2,000 m major, `fwidth` width);
+  - *fill* (per-cell colour from the worker): crust type, plate tint, biome, climate zone, temperature, rain, cloud cover, lakes, earthquake hazard;
+  - *line*: rivers (the existing river mesh, now with its own opacity), plate boundaries (coloured by type), isotherms (0, 10 and 18 °C);
+  - *glyph*: plate-motion arrows, volcanoes;
+  - *flow*: wind and ocean currents (animated particle trails).
+- **Caps.** `layerCaps(tier)` gives fills/lines/glyphs/flows: phone-low 1/1/1/1, phone-mid and phone-high 2/2/2/1, desktop 4/4/3/2. Overlays over a cap are kept in the state but not drawn: within a kind the overlays are taken in registry order and the later ones are dropped; the panel says so on the row (`layerHidden`).
+- **Presets.** Six built in (natural, physical, tectonics, climate story, water and ice, weather) and any number of the user's own (`worldgen.presets.v1`; same name replaces). A preset sets the base and overlays only; the view (globe or flat map) stays as the user has it.
+- **Legends.** Four forms: *ramp* (a gradient bar drawn from the same table the shader uses, with ticks; log ramps for rain), *swatches* (biomes dim the classes absent from this world; zones list all 15), *glyphs* and *text*. The plates legend lists each plate with its share, speed and colour.
+- **Palette (`palette.ts`).** One source for the GLSL ramps and arrays (generated text), the worker colorizers and the legends, so a legend cannot disagree with the picture. A unit test checks that the 22 biome colours, and the zone colours, are distinct. Plate colours come from a six-colour greedy graph colouring that is stable across frames (`colorPlates`: a plate keeps its colour unless an older neighbour has it).
 
-*1. Layer model.*
-- **A base mode plus up to four overlays.**
-  - The base is opaque and exactly one is active: natural, elevation (hypsometric), relief (grey hillshade), temperature, rain, biomes, plates, crust.
-  - Overlays draw on top, each with its own opacity of 0–100 % (default 60 %), in the order listed.
-  - Overlays may be:
-    - *fill* (per-cell colour, e.g. plates over relief, ice);
-    - *line* (rivers, plate boundaries, coastlines of past sea levels, isotherms);
-    - *glyph* (wind arrows, disaster markers, plate-motion arrows).
-- **Registry.** Each layer is a `LayerDef { id, name, group, kind: 'base' | 'fill' | 'line' | 'glyph', legend, inspect, fields, draw }`. `fields` names the world fields it needs, so the frame builder (`frame.ts`) packs only what active layers use. `inspect(cell, frame)` returns the rows the inspector shows first for that layer.
-- **Store.** `S.base`, a signal of a layer id, and `S.overlays: { id, opacity, shown }[]`. Both persist with the layout (localStorage). Keyboard 1–7 keep choosing bases. Shift+number toggles the matching overlay.
-- **Layers panel.**
-  - A base list.
-  - An "Overlays" list with a checkbox and an opacity slider per row, plus drag handles to reorder.
-  - Under them, a legend block for the base and each shown overlay.
-  - On phones the panel is the existing bottom sheet. Sliders get a 44 px hit area.
-- **Legends.** `legend` is one of three forms:
-  - `{ ramp, stops, unit }` for continuous layers: a gradient bar with 3–5 labelled ticks in the layer's unit;
-  - `{ swatches: [colour, name][] }` for categorical layers: biomes list all 22 with only the classes present on this world shown at full strength, and plates list each plate with its id and motion (cm/yr);
-  - `{ glyphs }` for markers.
-- **Tap to inspect.** A tap already picks the cell. The inspector's first section becomes "This layer", from the active base's and overlays' `inspect`. For example, the temperature mode shows the annual mean, the season shown, the warmest and coldest months, GDD5 and the biome's temperature reason. The full field list stays below it.
-
-*2. How each layer is drawn.*
-- **Shader layers.** Natural, elevation, relief, temperature and rain stay shader branches, since they read fields already in `texA`/`texB` and need full precision for smooth ramps. `uMode` becomes `uBase`. Each branch moves into its own GLSL function in `shaders.ts` (`baseNatural`, `baseElevation`, …) so a later mode adds one function and one case.
-- **Fill overlays.** A worker colorizer turns fields into per-cell RGBA8 in `texOverlay` (one texture, up to 4 layers packed as a 2D array: `sampler2DArray`, one slice per overlay, each slice width 1024 × ⌈N/1024⌉).
-  - The vertex shader looks up the three cells' colours and passes both the heaviest cell's colour (crisp) and the blend (smooth); the layer picks.
-  - Crisp layers draw a border where the heaviest cell's category differs from the neighbouring corner's, using the barycentric distance to the Voronoi edge, about 1 px wide at any zoom through `fwidth`.
-  - Opacity is a uniform per slice.
-  - Upload is a `texSubImage3D` of the changed slice only.
-- **Line overlays.** A line overlay is a separate `LineSegments2`-style mesh (screen-space width) built in the mesh worker, lifted onto the displayed surface with the same warp inverse as rivers (§5.1). It is rebuilt only when its source changes:
-  - plate boundaries each tectonic tick, coloured by type (red convergent, blue divergent, yellow transform);
-  - isotherms each climate step, by marching triangles over the grid.
-- **Glyph overlays.** Instanced quads at cell centres on a thinned subset (a fixed Poisson-disc selection of cells per zoom band), oriented in the tangent plane. Examples are wind arrows from `texX.zw` and plate-motion arrows from the plate's ω×r. The disaster markers built in session 2 move into this layer.
-- **Later milestones** register their own layers through the registry without touching core code. Species ranges, peoples, languages and nations are fills; routes and borders are lines; cities are glyphs. A new layer supplies a colorizer (worker-side, pure: fields → RGBA) and a legend; the shader needs no change. Only a new base needs a shader function.
+*2. Where each layer's data comes from.*
+- **Fills and lines** are built in the sim worker (`worker/layerdata.ts`, `LayerBuilder`) from the world's display fields and sent as transferable buffers with the frame only when requested (`ToSim { type: 'layers' }`; `layerRequest` omits rivers, which ship with every frame). Nothing here feeds back into the world, so none of it is saved or fingerprinted.
+  - Fill colours are straight-alpha RGBA8 per cell. The main thread composites the active fills into two premultiplied textures (`texOvS` smooth, `texOvC` crisp); the terrain vertex shader samples them for the three blended cells.
+  - Boundary lines are the Voronoi dual edges between neighbouring cells of different plates (`dualOf(grid)`, cached per grid), typed by priority and coloured. Isotherms are marching triangles over the grid at the three levels.
+  - Plate arrows sit on a fixed lattice (`getGrid(8)`, ~635 sites) with speed from ω × r; volcanoes are the local maxima of volcanism ≥ 0.45 (at most 400). Earthquake hazard is boundary type plus mountain-building, smoothed over two neighbour rings.
+- **Wind** is the frame's `extra` field (already shipped). **Ocean currents** are new (`sim/currents.ts`): a Stommel-type barotropic stream function on the sea cells, driven by the wind-stress curl, with western intensification and the land as the boundary, solved by SOR with nested iteration (ω = 1.2). A cold solve at f = 128 takes ~1.3 s and a warm one (started from the last ψ) ~0.12 s; the worker re-solves at most every 2 s and only when the world's geology changed. It is a display model: it is not part of the world, not saved and not fingerprinted.
+- **Display-only PET and GDD5** now come out of the climate job (`ClimateHydroOutput.pet`, `gdd5`) and ride on `world.shown`, so the inspector and the zones fill can use them. Not fingerprinted, not saved.
+- **Drawing.** Lines are instanced screen-space-width quads (`LINE_VS`) lifted onto the displayed surface with the same warp inverse as rivers (`x = normalize(x + (y − warpDir(x)))`, three times); glyphs are instanced shapes with a halo (`GLYPH_VS`). Flows are CPU-advected particles with 16-point trails (`overlays.ts`, `Flow`), re-spawned inside the visible cap or the flat window, with speed `rate · sqrt(speed / typical)` so slow currents stay visible. Particle counts come from the tier (`TierConfig.particles`: 700 on phone-low up to 3,200 on desktop-high). Everything is dirty-driven: a paused globe with no flows draws nothing.
 
 *3. Flat projections.*
-- **Same data, same patches.** The terrain's CDLOD patches and data textures are shared. A vertex-shader branch maps each displayed direction (after the warp, before displacement) to Equal Earth or equirectangular, and the relief becomes a z-offset with the same exaggeration. `uProj ∈ [0, 1]` blends globe → flat over 0.8 s for the morph.
-- **The antimeridian.** Patches whose cap crosses longitude ±180° are drawn twice, with the second copy offset by the map width, and clipped by a plane at each map edge. The CDLOD walk runs on the flat camera's frustum in map space, using the same split metric on map distance.
-- **Inside the map view:**
-  - picking inverts the projection (exact for equirectangular; for Equal Earth, Newton steps on the published polynomial) and then uses the same exact cell lookup;
-  - overlays, lines and glyphs use the same projection function in their vertex shaders;
-  - the sun and seasons light a flat map with the same direction field, and a "flat lighting" toggle switches to a fixed northwest sun.
-- **A camera** for the map: pan/zoom with the same grab model (ground plane instead of sphere). The globe camera is kept so switching back returns to the same view.
+- **Four projections** (`projection.ts`): Equal Earth (equal-area, the default), Mollweide (equal-area), equirectangular and Robinson. Each has a CPU `project`/`unproject` and a GLSL twin generated from one description (`PROJECTION_GLSL`); a unit test round-trips the CPU pair and e2e checks that the GPU and CPU agree.
+- **A separate mesh in map space.** Switching to the flat map hides the globe's terrain and draws a window grid (about `flatLodPx` px per quad, at most 300k vertices) whose vertex shader inverts the projection (`projInverse`, with Newton steps for Equal Earth and Mollweide) to a direction, then runs the same exact cell lookup, domain warp, base colour and overlay lookups as the globe. Because every pixel inverts the projection, there is no seam, no duplicated patches and no antimeridian clipping. Relief is shown by shading, not by displacement.
+- **The view (`flatmap.ts`, pure and unit-tested).** Pan turns the central meridian (`lon0`), so the map wraps without an edge; vertical pan is clamped to the outline; zoom is 1–80× about the cursor. Picking is `unproject` and then the same cell lookup the globe uses. Lines, glyphs and rivers have flat branches in their vertex shaders; segments or glyph probes that cross the seam are dropped or unwrapped.
+- **Lighting.** "Even light" (default on) lights non-natural flat maps from a fixed north-west sun; with it off, the real sun and the terminator apply.
+- **Switching** cross-dissolves through a canvas snapshot veil (380 ms).
+- **Input.** Mouse: drag, wheel, double-click zoom, click inspects. Touch: one-finger pan, pinch, double-tap zoom, tap inspects, long-press opens the full inspector. Keys: arrows pan, PgUp/PgDn zoom, U resets, M toggles.
 
-*4. Rework the existing six data modes need.*
-- **Elevation:** keep the ramp. Add a bathymetry ramp (shelf, slope and abyss), optional contours at 500 m (fragment, `fwidth`), and a legend with ticks.
-- **Plates:** golden-ratio hues on plate ids give neighbours similar colours and change when a plate rifts. It needs:
-  - a graph colouring of the plate adjacency (5 colours, stable: plates keep their colour when they survive a rift; the new half takes the free colour);
-  - boundary lines by type and motion arrows;
-  - a legend of plates with speed.
-  - Crust becomes a fill overlay usable over plates or relief, not a separate base.
-- **Temperature:** it shows the annual mean only. It needs:
-  - to follow the season slider with the same month formula as the natural mode's snow line (`T + A·cos(…)`) when "Season shown" is a month;
-  - optional isotherm lines (0 °C, 10 °C, 18 °C);
-  - a legend with ticks;
-  - in the inspector, coldest and warmest months, GDD5 and the frost line.
-- **Rain:**
-  - the ramp is linear in mm, so a log ramp (50–4,000 mm) would show deserts and rainforests apart;
-  - oceans are dimmed rather than drawn;
-  - it needs a seasonal option from `Q12` (needs per-band monthly precipitation in a small uniform array; it is already computed);
-  - the inspector should show the aridity index P/PET that biomes use.
-- **Biomes:**
-  - the colours were set before session 2's four-axis biomes and need a check that all 22 are distinct (wetland and Mediterranean are close to temperate rainforest and savanna);
-  - it needs a swatch legend and crisp borders;
-  - the inspector should give the deciding axis ("too dry for forest: P/PET 0.41").
-- **Natural:** no rework. It gains the layer stack on top, and its seasons, clouds, lakes and night lights stay as built in session 2.
+*4. Inspection.* The inspector's first sections are "This layer" (`app/layerinfo.ts`, pure): the base map's rows, then each overlay's, no row repeated, in words (temperature: annual mean, coldest and warmest month, GDD5; rain: rain, potential evaporation, aridity; plates: plate, speed and heading, setting, crust and age; currents: speed and heading; and so on). The full field list stays below ("Everything here").
 
-*5. Budget.* Up to four fill slices and two line meshes add one texture fetch per slice per vertex and a few hundred µs of line drawing. Each tier gets a cap (phone-low: 1 fill and 1 line overlay; phone-high: 2 and 2; desktop: 4 and 4), and Settings says when a layer is hidden by the cap. The e2e suite keeps its frame-budget and responsiveness checks with every layer shown.
+*5. Budget.* The tier caps above are the budget. Measured on software GL with the desktop-low probe tier, five layers including two flows never block the page's own work; real-device frame times for M3 are not measured yet (see PROGRESS.md).
+
+*6. Deviations from the session-2 plan, and what is not built.*
+- **Flat map is a separate mesh with a dissolve, not a morph.** The plan's `uProj` morph and duplicated seam patches were dropped: inverting the projection per pixel is simpler, seam-free and shares the exact cell lookup.
+- **Fills are a CPU composite of two textures, not a `sampler2DArray`.** One composite per change keeps the shader at two fetches however many fills are on.
+- **Crisp categorical borders were not built.** Plates and zones use smooth fills plus the boundary lines; there is no per-fragment Voronoi border.
+- **Climate zones are annual-only simplified Köppen** (the climate has no monthly rain), using the mean, seasonal swing, rain, PET and the biome's Mediterranean/alpine/ice flags.
+- **Temperature shows the animated season** through the existing season cycle (a typical year), not a monthly slider; rain has no seasonal option (the climate model has no monthly rain here).
+- **Drag-to-reorder overlays was not built;** overlays draw in registry order, and a cap drops the later ones in registry order.
+- **Region and political borders** belong to the civilisation milestones; the plate boundaries are the only line layer of borders so far.
+- **Disaster markers** stay a separate ring mesh on the globe and are hidden on the flat map.
 
 **Frame budget:** see Section 9.
 
@@ -1019,3 +996,4 @@ The user added an outside review of the report, which the report agrees with on 
 - Session 2 (physical work after the research absorption): moisture recycling over land with Budyko ET (§3.2); sediment routed down the rivers to deltas, shelves and silting inland seas, with a deep-sea share as the continental-volume sink; erosion graded to the open sea; a 0/0 in hole healing (stage 3d) that gave a few crust particles NaN thickness fixed; diagnostics for exact median and mean height, endorheic share, interior/coast rain, farthest inland point, recycled share and the crust-body supercontinent measure (§3.1a).
 - Session 2: camera rebuilt as a quaternion "grab the globe" trackball (§5 Camera). Continents: warped-ellipse cratons, volume-conserving collisions, nonlinear crustal flow, graded erosion base level, ragged rifts, slower arc growth, accretion only near sea level (§3.1). Terrain rebuilt as CDLOD with an exact GPU cell lookup, domain-warped sampling and multiplicative relief (§5.1); occluder and placeholder planet (§5.1b); dynamic resolution (§5.4). Tier render refinement k replaced by a LOD pixel target. Save format 2.
 - Session 1 (end): default height exaggeration 18× → 10×; camera altitude fits the viewport; rivers fade in with zoom; water shaded with a flat normal; tap and hold by event timestamps with a one-frame-deferred long press; long press opens the inspector sheet at full height (not a page); sheets rise above the time and nav bars inside a clipping wrapper; hidden panels remember their dock; e2e judging rules for software GL (§9).
+- Session 3 (M3): the layer registry with nine base maps, nineteen overlays, tier caps, presets and legends; worker-built fills, boundary lines, isotherms, plate arrows, volcanoes and earthquake hazard; display-only PET/GDD5; a barotropic ocean-current solver; animated wind and current trails; four flat projections drawn through a per-pixel inverse in a separate map-space mesh with cross-dissolve; flat-map pan, zoom and pick; "this layer" inspector rows; keyboard 1–9, Shift+1–9, M (§5.5).
