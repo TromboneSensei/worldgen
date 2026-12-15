@@ -2,6 +2,7 @@
 // the ocean currents, all derived from the world's display fields. Runs in the sim worker; nothing
 // here feeds back into the world (so none of it is saved or fingerprinted).
 
+import { lifeMarks } from './lifeview.ts';
 import { BIOME } from '../sim/climate.ts';
 import { solveCurrents } from '../sim/currents.ts';
 import { getGrid, locate, type Grid } from '../sim/grid.ts';
@@ -99,6 +100,10 @@ export class LayerBuilder {
   private owner: World | null = null;
   /** The selected species for the range layers (−1: none). */
   private species = -1;
+  private lifeMarksTick = -1;
+  private lifeMarksAt = -Infinity;
+  private now = 0;
+  private forceGlyphs = false;
 
   /** Clears everything tied to one world (a new world, or a loaded save). */
   reset(): void {
@@ -108,6 +113,8 @@ export class LayerBuilder {
     this.currentsAt = -1e9;
     this.currentsTick = -1;
     this.owner = null;
+    this.lifeMarksTick = -1;
+    this.lifeMarksAt = -Infinity;
   }
 
   /**
@@ -122,6 +129,8 @@ export class LayerBuilder {
     }
     const out: LayerPayload = { fills: {}, lines: {}, glyphs: {} };
     this.species = req.species ?? -1;
+    this.forceGlyphs = force;
+    this.now = now;
     for (const id of req.fills) {
       const a = this.fill(w, id);
       if (a) out.fills[id] = a;
@@ -428,6 +437,14 @@ export class LayerBuilder {
   private glyph(w: World, id: string): GlyphSet | null {
     if (id === 'plateArrows') return this.plateArrows(w);
     if (id === 'volcanoes') return this.volcanoes(w);
+    if (id === 'lifeMarks') {
+      // rebuilt once per simulation tick (the hubs and canopies only change when life does), and
+      // at most three times a second while time races (a build takes 5–20 ms at XS)
+      if (!this.forceGlyphs && (this.lifeMarksTick === w.geoTicks || this.now - this.lifeMarksAt < 330)) return null;
+      this.lifeMarksTick = w.geoTicks;
+      this.lifeMarksAt = this.now;
+      return lifeMarks(w);
+    }
     return null;
   }
 

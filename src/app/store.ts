@@ -67,6 +67,12 @@ export const page = signal<PanelId | null>(null);
 export const helpOpen = signal(false);
 export const toasts = signal<{ id: number; text: string }[]>([]);
 export const errorText = signal<string | null>(null);
+/** A full-screen flash for a historic moment (a mass extinction, the loss of a sapient species). */
+export const flash = signal<{ kind: 'extinction' | 'sapientLost'; at: number } | null>(null);
+/** Followed species shown on the globe (sapient life and the selection). */
+export const beaconCount = signal(0);
+/** F hides every control so only the world shows. */
+export const chromeHidden = signal(false);
 export const bootMs = signal<{ firstFrame?: number; probe?: number }>({});
 
 /** A fresh random seed (UI only; the simulation never draws entropy). */

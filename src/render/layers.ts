@@ -97,6 +97,11 @@ export const OVERLAYS: readonly OverlayDef[] = [
     { color: TROPH_COLORS[0], name: 'Producers only (and decomposers)' }, { color: TROPH_COLORS[2], name: 'Up to grazers' }, { color: TROPH_COLORS[3], name: 'Up to omnivores' },
     { color: TROPH_COLORS[4], name: 'Up to hunters' }, { color: TROPH_COLORS[5], name: 'Apex predators' }] } },
   { id: 'speciesRange', name: 'Species range', group: 'Life', kind: 'fill', defaultOpacity: 0.8, hint: 'Where the selected species lives, and how densely', legend: { type: 'ramp', ramp: RAMP_DENSITY, ticks: [0, 0.33, 0.67, 1], label: 'Density of the selected species (relative to its densest place, 1000-fold span)', format: (v) => (v === 0 ? 'sparse' : v === 1 ? 'densest' : '') } },
+  { id: 'lifeMarks', name: 'Life on the map', group: 'Life', kind: 'glyph', defaultOpacity: 1, hint: 'Where life gathers: animals, plants and fungi as dots, and forest canopy where woody plants grow', legend: { type: 'glyphs', items: [
+    { shape: 'dot', color: [1, 0.86, 0.3], name: 'Sapient species (also marked with a beacon and a name)' },
+    { shape: 'dot', color: [1, 0.68, 0.3], name: 'Animals (red: predators)' }, { shape: 'dot', color: [0.5, 0.85, 0.45], name: 'Plants, in their own colour' },
+    { shape: 'dot', color: [0.86, 0.72, 0.95], name: 'Fungi' }, { shape: 'dot', color: [0.45, 0.95, 0.9], name: 'Microbial life (faint)' },
+    { shape: 'dot', color: [0.16, 0.32, 0.14], name: 'Forest canopy, once plants grow woody (seen up close)' }] } },
   { id: 'speciesEdge', name: 'Range outline', group: 'Life', kind: 'line', defaultOpacity: 1, hint: 'The edge of the selected species’ range', legend: { type: 'glyphs', items: [{ shape: 'line', color: [1, 0.95, 0.6], name: 'Range edge of the selected species' }] } },
   { id: 'currents', name: 'Ocean currents', group: 'Climate', kind: 'flow', defaultOpacity: 0.9, hint: 'Animated surface currents: wind-driven gyres', legend: { type: 'glyphs', items: [{ shape: 'line', color: [0.4, 0.85, 1.0], name: 'Surface current (up to ~2 m/s in boundary currents)' }] } },
 ];
@@ -116,9 +121,13 @@ export interface LayerState {
   projection: ProjectionId;
   /** Flat maps: a fixed north-west sun instead of the day/night sun. */
   flatLight: boolean;
+  /** Revision of the defaults this state has seen (older saved states get new default layers once). */
+  rev?: number;
 }
+/** 2: "Life on the map" joined the defaults (session 4 review). */
+export const LAYERS_REV = 2;
 
-export const DEFAULT_LAYERS: LayerState = { base: 'natural', overlays: [{ id: 'rivers', opacity: 0.9 }], view: 'globe', projection: 'equalEarth', flatLight: true };
+export const DEFAULT_LAYERS: LayerState = { base: 'natural', overlays: [{ id: 'rivers', opacity: 0.9 }, { id: 'lifeMarks', opacity: 1 }], view: 'globe', projection: 'equalEarth', flatLight: true, rev: LAYERS_REV };
 
 const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
 
@@ -130,7 +139,7 @@ export function normalizeLayers(s: Partial<LayerState> | null | undefined): Laye
   const overlays: OverlayState[] = [];
   for (const def of OVERLAYS) if (have.has(def.id)) overlays.push({ id: def.id, opacity: Number.isFinite(have.get(def.id)!) ? have.get(def.id)! : def.defaultOpacity });
   const proj = s?.projection && PROJECTION_ORDER.includes(s.projection) ? s.projection : DEFAULT_LAYERS.projection;
-  return { base, overlays, view: s?.view === 'flat' ? 'flat' : 'globe', projection: proj, flatLight: s?.flatLight ?? DEFAULT_LAYERS.flatLight };
+  return { base, overlays, view: s?.view === 'flat' ? 'flat' : 'globe', projection: proj, flatLight: s?.flatLight ?? DEFAULT_LAYERS.flatLight, rev: LAYERS_REV };
 }
 
 export function withBase(s: LayerState, base: BaseId): LayerState {
@@ -210,8 +219,8 @@ export const BUILTIN_PRESETS: readonly Preset[] = [
   { id: 'climate', name: 'Climate story', builtin: true, state: P('relief', [['zonesFill', 0.65], ['isotherms'], ['wind']]) },
   { id: 'water', name: 'Water and ice', builtin: true, state: P('depth', [['rivers'], ['lakes'], ['ice', 0.8], ['currents']]) },
   { id: 'weather', name: 'Weather', builtin: true, state: P('relief', [['tempFill', 0.5], ['clouds', 0.8], ['wind']]) },
-  { id: 'life', name: 'Life', builtin: true, state: P('relief', [['rivers'], ['richness', 0.75]]) },
-  { id: 'species', name: 'Species range', builtin: true, state: P('natural', [['rivers'], ['speciesRange', 0.8], ['speciesEdge']]) },
+  { id: 'life', name: 'Life', builtin: true, state: P('relief', [['rivers'], ['richness', 0.75], ['lifeMarks']]) },
+  { id: 'species', name: 'Species range', builtin: true, state: P('natural', [['rivers'], ['lifeMarks'], ['speciesRange', 0.8], ['speciesEdge']]) },
 ];
 
 export function presetState(p: Preset): LayerState {
@@ -228,7 +237,13 @@ type Writer = Pick<Storage, 'setItem'> | null | undefined;
 export function loadLayerState(store: Reader): LayerState {
   try {
     const raw = store?.getItem(LAYERS_KEY);
-    return raw ? normalizeLayers(JSON.parse(raw)) : normalizeLayers(DEFAULT_LAYERS);
+    if (!raw) return normalizeLayers(DEFAULT_LAYERS);
+    const saved = JSON.parse(raw) as Partial<LayerState> | null;
+    // a state saved before life was drawn on the map gets the life layer once
+    if (saved && typeof saved === 'object' && (saved.rev ?? 1) < 2 && Array.isArray(saved.overlays) && !saved.overlays.some((o) => o?.id === 'lifeMarks')) {
+      saved.overlays = [...saved.overlays, { id: 'lifeMarks', opacity: 1 }];
+    }
+    return normalizeLayers(saved);
   } catch {
     return normalizeLayers(DEFAULT_LAYERS);
   }

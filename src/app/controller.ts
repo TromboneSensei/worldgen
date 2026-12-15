@@ -1,6 +1,7 @@
 // Wires the workers, the globe and the signals together. The only module that talks to
 // the simulation worker.
 import { effect } from '@preact/signals';
+import { Vector3 } from 'three';
 import { SIZE_FREQ, parseWorldCode, worldCode, type WorldSettings } from '../sim/settings.ts';
 import { FORMAT_VERSION } from '../sim/serialize.ts';
 import { Globe } from '../render/globe.ts';
@@ -242,6 +243,7 @@ export class Controller {
         if (msg.frame.layers?.plates) S.plateInfo.value = msg.frame.layers.plates;
         if (this.meshReady()) this.globe.setFrame(msg.frame, blend);
         else this.pendingFrame = msg.frame;
+        this.showLife(msg.frame);
         if (!this.firstFrameDone && this.meshReady()) {
           this.firstFrameDone = true;
           requestAnimationFrame(() => requestAnimationFrame(() => (S.bootMs.value = { ...S.bootMs.value, firstFrame: performance.now() - this.t0 })));
@@ -269,6 +271,8 @@ export class Controller {
         for (const e of msg.events) {
           const mk = DISASTER_MARK[e.type];
           if (mk && e.places.length > 0 && e.year >= latest - 10e6) this.globe.addMarker(e.places[0].cell, mk.color, mk.size(e));
+          // a mass extinction darkens the whole screen for a moment
+          if (e.type === 'mass_extinction' && e.year >= latest - 10e6) S.flash.value = { kind: 'extinction', at: performance.now() };
         }
         for (const e of this.alerts.take(msg.events, performance.now())) {
           this.narrator.narrateEvent(e, { worldName: name, nameOf: () => '' }).then((t) => S.toast(t, 6000));
@@ -298,6 +302,21 @@ export class Controller {
   }
 
   private pendingFrame: FramePayload | null = null;
+  private hadBeacons = false;
+
+  /** Followed species (beacons and migration trails) and where notable species just died. */
+  private showLife(f: FramePayload): void {
+    const b = f.beacons ?? [];
+    if (b.length > 0 || this.hadBeacons) this.globe.setBeacons(b);
+    this.hadBeacons = b.length > 0;
+    S.beaconCount.value = b.length;
+    for (const c of f.cues ?? []) {
+      const dir = new Vector3(c.dir[0], c.dir[1], c.dir[2]);
+      if (c.kind === 'sapient') this.globe.addMarkerAt(dir, 0xff4a3a, 0.09, 12000);
+      else this.globe.addMarkerAt(dir, c.kind === 'animal' ? 0xb48cff : 0x8fa6c8, 0.035, 7000);
+    }
+    if ((f.cues ?? []).some((c) => c.kind === 'sapient')) S.flash.value = { kind: 'sapientLost', at: performance.now() };
+  }
   private benchResolve: ((m: { cpuScore: number; ms: number }) => void) | null = null;
   private meshReady(): boolean {
     return this.globe.meshKey !== '' && this.globe.meshKey === this.meshKey;

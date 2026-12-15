@@ -73,6 +73,28 @@ export interface FramePayload {
   extra: Float32Array; // N4: cloud, mana, windE, windN (layers)
   /** Layer data for the overlays asked for with `layers` (layerdata.ts); parts are absent when unchanged. */
   layers?: LayerPayload;
+  /** Sapient (and the selected) species to mark on the globe, with their trails. */
+  beacons?: LifeBeacon[];
+  /** Notable species that died since the last frame. */
+  cues?: LifeCue[];
+}
+
+/** A species followed on the globe: every sapient species, and the selected one (lifeview.ts). */
+export interface LifeBeacon {
+  id: number;
+  name: string;
+  /** Centre of its densest regions (unit vector, planet frame). */
+  dir: [number, number, number];
+  sapient: boolean;
+  /** Where that centre has been, oldest first (xyz triples); a migration trail. */
+  trail: number[];
+}
+/** A notable species that died since the last frame, where it last lived. */
+export interface LifeCue {
+  id: number;
+  name: string;
+  dir: [number, number, number];
+  kind: 'animal' | 'plant' | 'sapient';
 }
 
 /** Overlays the main thread wants data for (ids from render/layers.ts). */
@@ -163,6 +185,8 @@ export interface CellLife {
   regionSpecies: number;
   cover: number;
   producer: SpeciesLink | null;
+  /** The woody plant that makes a forest here (lifeview.ts draws its canopy), or null. */
+  forest: (SpeciesLink & { kind: string }) | null;
   topConsumer: (SpeciesLink & { role: string }) | null;
   /** The commonest species here by biomass. */
   species: (SpeciesLink & { role: string })[];

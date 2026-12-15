@@ -302,7 +302,20 @@ const SHAPES: Record<string, number[]> = {
     0.12, -0.26, 0.5, 0, 0.12, 0.26,
   ],
   triangle: [0.6, 0, -0.4, 0.5, -0.4, -0.5],
+  // an octagon of radius 0.5: population hubs and forest canopies
+  dot: (() => {
+    const v: number[] = [];
+    for (let i = 0; i < 8; i++) {
+      const a0 = (i / 8) * 2 * Math.PI, a1 = ((i + 1) / 8) * 2 * Math.PI;
+      v.push(0, 0, 0.5 * Math.cos(a0), 0.5 * Math.sin(a0), 0.5 * Math.cos(a1), 0.5 * Math.sin(a1));
+    }
+    return v;
+  })(),
 };
+/** Glyph shape of each glyph layer (arrows unless named here). */
+const SHAPE_OF: Record<string, string> = { volcanoes: 'triangle', lifeMarks: 'dot' };
+/** Smallest drawn size of each layer's markers, in multiples of the line width (0: true size). */
+const MIN_PX: Record<string, number> = { lifeMarks: 1.6 };
 
 interface GlyphMesh {
   main: THREE.Mesh;
@@ -549,7 +562,7 @@ export class OverlayRenderer {
         gm = undefined;
       }
       if (!gm) {
-        const shape = new Float32Array(SHAPES[id === 'volcanoes' ? 'triangle' : 'arrow']);
+        const shape = new Float32Array(SHAPES[SHAPE_OF[id] ?? 'arrow']);
         const geo = new THREE.InstancedBufferGeometry();
         geo.setAttribute('shape', new THREE.BufferAttribute(shape, 2));
         geo.setAttribute('gPos', new THREE.InstancedBufferAttribute(set.pos, 3));
@@ -570,7 +583,7 @@ export class OverlayRenderer {
               uScale: { value: halo ? 1.35 : 1 },
               uLift: { value: halo ? 0.0010 : 0.0012 },
               uHalo: { value: halo ? new THREE.Vector3(0.02, 0.02, 0.03) : new THREE.Vector3(-1, -1, -1) },
-              uGlyphPx: { value: 1 },
+              uMinPx: { value: (MIN_PX[id] ?? 0) * this.lineWidthPx * (halo ? 1.35 : 1) },
             },
             transparent: true,
             depthWrite: false,

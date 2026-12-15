@@ -13,7 +13,8 @@ import { LodSelector, MAX_NODES, PATCH_N, patchGeometry } from './cdlod.ts';
 import { Lattice, MAX_STEPS, icosahedron } from './lattice.ts';
 import { TerrainSampler, terrainParams } from './terrain.ts';
 import { DynamicResolution } from './dynres.ts';
-import { TEX_WIDTH, texHeight, type FramePayload, type MeshResult, type WorldInfo } from '../worker/protocol.ts';
+import { Beacons } from './beacons.ts';
+import { TEX_WIDTH, texHeight, type FramePayload, type LifeBeacon, type MeshResult, type WorldInfo } from '../worker/protocol.ts';
 
 export interface GlobeStats {
   frameMs: number; // smoothed interval between rendered frames
@@ -164,6 +165,8 @@ export class Globe {
   private viewSent = { h: NaN, t: NaN };
   private markers: { mesh: THREE.Mesh; born: number; life: number; size: number; dir: THREE.Vector3 }[] = [];
   private markerGeo = new THREE.RingGeometry(0.75, 1, 48);
+  /** Followed species: sapient life and the selected species (beacons.ts). */
+  readonly beacons = new Beacons();
   private stats: GlobeStats = { frameMs: 16.7, renderMs: 0, worstFrameMs: 0, drawCalls: 0, triangles: 0, fps: 60, patches: 0, pixelRatio: 1 };
   private worstWindow: number[] = [];
   private statsAt = 0;
@@ -179,6 +182,7 @@ export class Globe {
     this.cam = new GlobeCamera();
     this.body.rotation.x = -Math.PI / 2;
     this.planet.add(this.body);
+    this.body.add(this.beacons.group);
     this.scene.add(this.planet);
 
     const sun = new THREE.Vector3(0.05, 0.28, 0.96).normalize();
@@ -247,6 +251,7 @@ export class Globe {
       uLon0: { value: 0 },
       uXmax: { value: 1 },
       uMapPerRad: { value: 1 },
+      uGlyphPx: { value: 1000 },
       uProjKind: { value: 0 },
       uEps: { value: 0.001 },
     };
@@ -704,6 +709,7 @@ export class Globe {
     if (this.flatMesh) this.flatMesh.visible = on && flat;
     this.overlays.setVisible(on);
     for (const m of this.markers) m.mesh.visible = !flat;
+    this.beacons.group.visible = !flat;
     this.uniforms.uFlat.value = flat ? 1 : 0;
     this.syncClouds();
     this.updateOccluder();
@@ -930,6 +936,10 @@ export class Globe {
       this.animateMarkers(t);
       this.dirty = true;
     }
+    if (this.beacons.count > 0 && this.viewMode === 'globe') {
+      this.beacons.animate(t / 1000, this.glyphPx() / this.renderer.getPixelRatio(), this.reducedMotion);
+      if (!this.reducedMotion) this.dirty = true;
+    }
     this.onBeforeRender?.(dt);
     const moving = this.cam.isMoving();
     // the ground under a still cursor changes: whatever a hover tooltip said is stale
@@ -964,6 +974,7 @@ export class Globe {
     this.uniforms.uCloudR.value = cr;
     this.overlays.update(dt, this.flowView());
     if (this.viewMode === 'flat') this.syncFlatUniforms();
+    this.uniforms.uGlyphPx.value = this.glyphPx();
     const t0 = performance.now();
     this.selectLod();
     this.renderer.render(this.scene, this.cam.camera);
@@ -1017,6 +1028,18 @@ export class Globe {
   private tmpM = new THREE.Matrix4();
   private tmpM2 = new THREE.Matrix4();
   private tmpCam = new THREE.Vector3();
+  /** Drawing-buffer pixels per radian of arc on the ground at the view centre (glyph sizing). */
+  private glyphPx(): number {
+    const sz = this.renderer.getDrawingBufferSize(this.tmpV2);
+    if (this.viewMode === 'flat') {
+      const win = this.flatView.window();
+      return (sz.x / Math.max(1e-6, win[2])) * (PROJECTIONS[this.flatView.projection].xmax / Math.PI);
+    }
+    const cam = this.cam.camera;
+    const dist = Math.max(1e-4, cam.position.length() - 1);
+    return sz.y / (2 * Math.tan((cam.fov * Math.PI) / 360) * dist);
+  }
+
   /** Chooses the terrain nodes for this frame (cdlod.ts) and uploads them as instances. */
   private selectLod(): void {
     if (!this.terrain.visible) return;
@@ -1107,8 +1130,12 @@ export class Globe {
    */
   addMarker(cell: number, color: number, size: number, lifeMs = 6000): void {
     const d = this.cellDirection(cell);
-    if (!d) return;
-    d.normalize();
+    if (d) this.addMarkerAt(d, color, size, lifeMs);
+  }
+
+  /** As addMarker, at a planet-frame direction (a species' last home, for extinction cues). */
+  addMarkerAt(dir: THREE.Vector3, color: number, size: number, lifeMs = 6000): void {
+    const d = dir.clone().normalize();
     const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
     const mesh = new THREE.Mesh(this.markerGeo, mat);
     mesh.renderOrder = 3;
@@ -1119,6 +1146,43 @@ export class Globe {
     this.markers.push({ mesh, born: performance.now(), life: this.reducedMotion ? lifeMs / 2 : lifeMs, size, dir: d });
     while (this.markers.length > 24) this.dropMarker(0);
     this.kick();
+  }
+
+  /** Shows the followed species (sapient life and the selection) with their migration trails. */
+  setBeacons(list: LifeBeacon[]): void {
+    const sm = this.sampler;
+    this.beacons.set(list, (d) => (sm ? sm.radius(d.x, d.y, d.z) : 1));
+    this.kick();
+  }
+
+  /**
+   * Canvas-relative CSS pixels of the beacons that can be seen now (front of the globe, or on the
+   * flat map's window), for HTML labels. Also the screen point of any planet-frame direction.
+   */
+  screenPoint(dir: THREE.Vector3): { x: number; y: number } | null {
+    if (this.viewMode === 'flat') {
+      const p = this.flatView.toScreen(Math.atan2(dir.y, dir.x), Math.asin(Math.max(-1, Math.min(1, dir.z / (dir.length() || 1)))));
+      return p ? { x: p[0], y: p[1] } : null;
+    }
+    const sm = this.sampler;
+    const r = (sm ? sm.radius(dir.x, dir.y, dir.z) : 1) + 0.004;
+    const w = this.toWorld(dir.clone().normalize().multiplyScalar(r));
+    const q = this.cam.project(w);
+    if (!q.front) return null;
+    // hidden behind the limb: the camera must see the point over the horizon
+    const toCam = this.cam.camera.position.clone().sub(w);
+    if (toCam.dot(w) < 0.02 * toCam.length()) return null;
+    return { x: q.x, y: q.y };
+  }
+
+  beaconLabels(): { id: number; name: string; sapient: boolean; x: number; y: number }[] {
+    const out: { id: number; name: string; sapient: boolean; x: number; y: number }[] = [];
+    if (!this.ready) return out;
+    for (const b of this.beacons.list()) {
+      const p = this.screenPoint(b.dir);
+      if (p) out.push({ id: b.id, name: b.name, sapient: b.sapient, x: p.x, y: p.y });
+    }
+    return out;
   }
 
   /** Disaster markers on screen (tests and the inspector). */

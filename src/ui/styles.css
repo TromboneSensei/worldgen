@@ -342,3 +342,21 @@ canvas.dragging.flat { cursor: grabbing; }
 .domestic, .life-list { margin: 0; padding-left: 18px; }
 .life-list li { margin: 2px 0; }
 .children { columns: 2; column-gap: 12px; }
+
+/* ---- world annotations: species labels and historic flashes (ui/world.tsx) */
+.world-labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+.world-label {
+  position: absolute; left: 0; top: 0; pointer-events: auto;
+  margin: 0; padding: 1px 7px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.18);
+  font-weight: 600; font-size: 12px; line-height: 1.5; font-family: inherit; white-space: nowrap; cursor: pointer;
+  background: rgba(8, 12, 20, 0.72); color: #cfeeff;
+  /* the label sits just above and right of its point */
+  translate: 10px -24px;
+  text-shadow: 0 1px 2px #000;
+}
+.world-label.sapient { color: #ffd34d; border-color: rgba(255, 211, 77, 0.55); font-size: 13px; }
+.world-label:hover, .world-label:focus-visible { background: rgba(20, 28, 44, 0.92); outline: none; border-color: currentColor; }
+.world-flash { position: fixed; inset: 0; pointer-events: none; z-index: 5; animation: world-flash 1.6s ease-out forwards; }
+.world-flash.extinction { background: radial-gradient(circle at 50% 50%, rgba(120, 70, 200, 0.0) 20%, rgba(40, 10, 60, 0.55) 100%); }
+.world-flash.sapientLost { background: radial-gradient(circle at 50% 50%, rgba(255, 60, 40, 0.0) 25%, rgba(120, 10, 10, 0.5) 100%); }
+@keyframes world-flash { 0% { opacity: 0; } 15% { opacity: 1; } 100% { opacity: 0; } }

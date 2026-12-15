@@ -12,6 +12,7 @@ import {
   IconBack, IconChevron, IconClose, IconCopy, IconFaster, IconGlobe, IconGrip, IconHelp, IconMore, IconPause, IconPlay, IconSlower, IconSpark, IconStep,
 } from './icons.tsx';
 import { PANELS, PanelBody, newRandomWorld } from './panels.tsx';
+import { WorldFlash, WorldLabels } from './world.tsx';
 import { BASES, OVERLAY_KEY_ORDER, toggleOverlay, withBase } from '../render/layers.ts';
 
 const TOP_H = { regular: 48, compact: 44 };
@@ -94,6 +95,8 @@ export function App() {
       };
   return (
     <>
+      <WorldLabels />
+      <WorldFlash />
       <div ref={shellRef} class={`shell ${compact ? 'compact' : 'regular'}`} style={vars}>
         <TopBar compact={compact} />
         {!compact && (['left', 'right', 'bottom'] as DockId[]).map((d) => <Dock id={d} key={d} shell={shellRef} />)}

@@ -271,6 +271,14 @@ export function cellLife(w: World, c: number, selected: number): CellLife | null
     const t = sp.troph[x.s] === TROPH.decomposer ? 0 : sp.troph[x.s];
     if (t > top) { top = t; topS = x.s; }
   }
+  // the forest here: the commonest woody land plant (≥ 1 kg) under dense cover, as lifeview draws it
+  let forest: CellLife['forest'] = null;
+  const cv = sea ? 0 : L.plantCover[c];
+  const tree = here.find((x) => sp.troph[x.s] === TROPH.producer && sp.realm[x.s] === REALM.land && sp.kingdom[x.s] === KINGDOM.plant);
+  if (!sea && cv >= 0.45 && w.f.ice[c] <= 0.5 && tree && sp.logM[tree.s] >= 0) {
+    const m = sp.logM[tree.s];
+    forest = { ...link(L, tree.s), kind: m < 1 ? 'Scrub woodland' : m < 2.5 ? 'Forest' : 'Tall forest' };
+  }
   let selDensity = -1;
   if (selected > 0 && selected < sp.n) {
     const d = speciesDensity(w, selected);
@@ -281,6 +289,7 @@ export function cellLife(w: World, c: number, selected: number): CellLife | null
     regionSpecies: here.length,
     cover: sea ? 0 : L.plantCover[c],
     producer: producer ? link(L, producer.s) : null,
+    forest,
     topConsumer: topS > 0 && top >= TROPH.herbivore ? { ...link(L, topS), role: TROPH_NAMES[sp.troph[topS]] } : null,
     species: here.slice(0, 8).map((x) => ({ ...link(L, x.s), role: `${KINGDOM_SINGULAR[sp.kingdom[x.s]]}, ${TROPH_NAMES[sp.troph[x.s]].toLowerCase()}` })),
     selectedDensity: selDensity,

@@ -13,6 +13,7 @@ import { cpuScore, runCpuKernel } from './bench.ts';
 import { buildFrame, cellInfo, frameTransferables } from './frame.ts';
 import { LayerBuilder, layerTransferables } from './layerdata.ts';
 import { speciesDetail, speciesRows } from './lifeinfo.ts';
+import { LifeWatch } from './lifeview.ts';
 import type { FromSim, LayerRequest, ToSim, WorldInfo } from './protocol.ts';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
@@ -33,6 +34,7 @@ let tickMsAvg = 0;
 const rateSamples: { wall: number; year: number }[] = [];
 const queue: (() => Promise<void>)[] = [];
 const layerBuilder = new LayerBuilder();
+const lifeWatch = new LifeWatch();
 let layerReq: LayerRequest = { fills: [], lines: [], glyphs: [], flows: [] };
 let layersForce = true;
 const wantsLayers = (r: LayerRequest): boolean => r.fills.length + r.lines.length + r.glyphs.length + r.flows.length > 0;
@@ -120,6 +122,11 @@ function sendFrame(now: number): void {
   if (!sim) return;
   const frame = buildFrame(sim.world, { tickMs: tickMsAvg, yearsPerSecond: achievedRate(now) });
   const transfer = frameTransferables(frame);
+  if (sim.world.life) {
+    const v = lifeWatch.update(sim.world, layerReq.species ?? -1);
+    frame.beacons = v.beacons;
+    frame.cues = v.cues;
+  }
   if (wantsLayers(layerReq)) {
     frame.layers = layerBuilder.build(sim.world, layerReq, now, layersForce);
     layersForce = false;

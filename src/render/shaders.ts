@@ -963,14 +963,26 @@ in float gSize;
 in vec4 gCol;
 uniform float uScale; // 1, or larger for the halo
 uniform float uLift;
-uniform float uGlyphPx; // px per radian of arc at the globe's centre (zoom), used to keep glyphs readable
+uniform float uGlyphPx; // drawing-buffer px per radian of arc on the ground at the view centre (zoom)
+uniform float uMinPx; // a positive-size glyph is never drawn smaller than this (px); 0: true size
 out vec4 vColor;
 out vec3 vG;
 void main() {
   vec3 dir = gPos;
   vec3 t = normalize(gTan - dir * dot(gTan, dir));
   vec3 b = cross(dir, t);
-  float sz = gSize * uScale;
+  // a negative size marks a glyph that is scenery, not a marker (forest canopies): true size,
+  // fading out when it would be under a couple of pixels; a positive one keeps a readable size
+  float fade = 1.0;
+  float s0 = gSize;
+  if (s0 < 0.0) {
+    s0 = -s0;
+    // faint scenery (alpha < 0.9: canopies, microbes) has no dark halo: texture, not markers
+    fade = uScale > 1.0 && gCol.a < 0.9 ? 0.0 : smoothstep(1.2, 3.5, s0 * uGlyphPx);
+  } else if (uMinPx > 0.0) {
+    s0 = max(s0, uMinPx / max(uGlyphPx, 1e-3));
+  }
+  float sz = s0 * uScale;
   bool bad = false;
   if (uFlat > 0.5) {
     vec2 c0 = projForward(dir, uLon0);
@@ -994,7 +1006,7 @@ void main() {
     gl_Position = projectionMatrix * viewMatrix * wp;
     vG = normalize(mat3(modelMatrix) * dir);
   }
-  vColor = gCol;
+  vColor = vec4(gCol.rgb, gCol.a * fade);
 }
 `;
 

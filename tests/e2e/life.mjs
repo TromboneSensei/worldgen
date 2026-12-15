@@ -182,6 +182,29 @@ export async function runLife(browser, BASE, check, info, OUT) {
   check('species: the record opens with name, population, range, history, ancestry, traits and uses', card === 1 && name.includes(pick.name) && ['Range', 'History', 'Ancestry', 'Traits', 'To a future people'].every((s) => sections.some((x) => x.toLowerCase() === s.toLowerCase())), sections.join(' / '));
   await shot(page, 'life-species-range');
   const focus = await page.evaluate(() => window.worldgenState.speciesDetail.value?.focusCell ?? 0);
+
+  // ---- life on the map: population hubs and canopies, the followed species' beacon and label
+  await setL(page, `() => ({ base: 'natural', overlays: [{ id: 'rivers', opacity: 0.9 }, { id: 'lifeMarks', opacity: 1 }], view: 'globe', projection: 'equalEarth', flatLight: true })`);
+  await page.evaluate(() => window.worldgen.step());
+  await page.waitForFunction(() => window.worldgen.globe.overlays.info().glyphs.includes('lifeMarks'), null, { timeout: 15000 }).catch(() => {});
+  const marks = await page.evaluate(() => window.worldgen.globe.overlays.info().glyphs);
+  check('life on the map: the hubs-and-forests layer draws', marks.includes('lifeMarks'), marks.join(', '));
+  await page.waitForFunction(() => window.worldgen.globe.beacons.count > 0, null, { timeout: 15000 }).catch(() => {});
+  await page.evaluate(() => {
+    const g = window.worldgen.globe;
+    const b = g.beacons.list()[0];
+    if (b) g.cam.flyTo(g.toWorld(b.dir), 1.2);
+  });
+  await sleep(2500);
+  const beacon = await page.evaluate(() => ({ n: window.worldgen.globe.beacons.count, labels: [...document.querySelectorAll('.world-label')].map((e) => e.textContent) }));
+  check('life on the map: the selected species is followed by a beacon with its name', beacon.n >= 1 && beacon.labels.some((t) => t.includes(pick.name)), `${beacon.n} beacon(s), labels ${beacon.labels.join(', ')}`);
+  await shot(page, 'life-on-the-map');
+  await page.locator('.world-label').first().click();
+  await sleep(500);
+  const viaLabel = await page.evaluate(() => window.worldgenState.selectedSpecies.value);
+  check('life on the map: clicking a species label opens its record', viaLabel === pick.id, `selected ${viaLabel}`);
+  const sel0 = await page.evaluate(() => window.worldgenState.selectedSpecies.value);
+  if (sel0 !== pick.id) await page.evaluate((id) => window.worldgen.selectSpecies(id, false), pick.id);
   // an ancestry link opens the ancestor
   const anc = page.locator('.ancestry .species-link').first();
   if (await anc.count()) {

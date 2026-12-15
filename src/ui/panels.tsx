@@ -245,6 +245,7 @@ function InspectorPanel() {
           <dl class="kv" data-testid="life-here">
             <dt>Species</dt><dd>{c.life.regionSpecies} {water ? 'in this sea' : 'on this land'} · {c.life.richness} in the region</dd>
             {!water && <><dt>Plant cover</dt><dd>{Math.round(c.life.cover * 100)} %</dd></>}
+            {c.life.forest && <><dt>{c.life.forest.kind}</dt><dd data-testid="forest-here"><SpeciesLinkButton s={c.life.forest} /></dd></>}
           </dl>
           {c.life.species.length > 0 && (
             <ul class="life-list">

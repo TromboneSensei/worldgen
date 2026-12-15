@@ -106,6 +106,15 @@ function overlayRows(id: string, c: CellInfo): [string, string][] {
         : [['Plant cover', 'no life yet']];
     case 'foodChain':
       return c.life ? [['Top of the food chain', c.life.topConsumer ? `${c.life.topConsumer.name} (${c.life.topConsumer.role.toLowerCase()})` : 'producers only']] : [['Top of the food chain', 'no life yet']];
+    case 'lifeMarks': {
+      if (!c.life) return [['Life here', 'none yet']];
+      const rows: [string, string][] = [];
+      if (c.life.forest) rows.push([c.life.forest.kind, c.life.forest.name]);
+      if (c.life.topConsumer) rows.push(['Top animal here', `${c.life.topConsumer.name} (${c.life.topConsumer.role.toLowerCase()})`]);
+      else if (c.life.producer) rows.push(['Commonest here', c.life.producer.name]);
+      if (!rows.length) rows.push(['Life here', c.life.regionSpecies > 0 ? `${c.life.regionSpecies} species, all small` : 'none']);
+      return rows;
+    }
     case 'speciesRange':
     case 'speciesEdge':
       if (!c.life || c.life.selectedDensity < 0) return [['Selected species', 'none: pick one in the Life panel']];
