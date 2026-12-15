@@ -356,21 +356,22 @@ try {
 
     // the rail: one drawer at a time, a second click closes it, shift-click pins one on the right
     const drawers = () => page.evaluate(() => [...document.querySelectorAll('.drawer')].map((d) => `${d.classList.contains('right') ? 'R' : 'L'}:${d.getAttribute('data-panel')}`).join(' '));
-    await page.locator('[data-rail=world]').click();
-    await sleep(150);
-    const d0 = await drawers();
+    const d0 = await drawers(); // the default shell opens World
     await page.locator('[data-rail=layers]').click();
     await sleep(150);
     const d1 = await drawers();
     await page.locator('[data-rail=layers]').click();
     await sleep(150);
     const d2 = await drawers();
-    check('rail: one drawer at a time; a second click closes it', d0 === 'L:world' && d1 === 'L:layers' && d2 === '', `${d0} → ${d1} → "${d2}"`);
+    await page.locator('[data-rail=world]').click();
+    await sleep(150);
+    const d3 = await drawers();
+    check('rail: one drawer at a time; a second click closes it', d0 === 'L:world' && d1 === 'L:layers' && d2 === '' && d3 === 'L:world', `${d0} → ${d1} → "${d2}" → ${d3}`);
     await page.locator('[data-rail=layers]').click();
     await page.locator('[data-rail=life]').click({ modifiers: ['Shift'] });
     await sleep(300);
-    const d3 = await drawers();
-    check('rail: shift-click keeps a second panel open on the right', d3 === 'L:layers R:life', d3);
+    const d4 = await drawers();
+    check('rail: shift-click keeps a second panel open on the right', d4 === 'L:layers R:life', d4);
     await shot(page, 'desktop-1366x768-two-drawers');
     // the globe moves into the space the drawers leave
     const ins = await page.evaluate(() => {
