@@ -53,7 +53,34 @@ The user's review of session 4 asked for three things before peoples (session 5)
 
 Session 5 adds kyr/s speeds with the peoples' short ticks (100 yr life, 1 yr peoples, DESIGN §3.0), so history plays at a watchable pace there.
 
-**Honest notes (review stages).**
+**Tests after the review.**
+- `npm test`: 33 files, 239 tests, all pass. New: `lifeview.test.ts` (7: hubs then canopies on the sphere, deterministic and rebuilt only when the world moves on, range centres, following the selected species with a trail and marking notable deaths, sapient species always followed, on by default, added once to older saved settings) and `shell.test.ts` (12: one drawer, pinning, well-formed shells, drawer widths, card placement, the era cap, which events are moments, lingering and resuming, tree layout, folding and living-only, time ticks, palette matching). `layout.test.ts` went with the old dock model.
+- Long suite (determinism + the 12-seed life sweep): 17 pass, 523 s, after the last simulation change (stage A).
+- `npm run e2e` (`MILESTONE=m4`, software GL): **193 pass, 0 fail**. New checks:
+  - the rail: one drawer at a time, Shift-click pins a second panel, the globe re-centres, drawer resize;
+  - a workspace takes the screen and Escape returns; F hides the controls; Ctrl-K runs a command;
+  - the era clock; the inspector card;
+  - the phone's tree of life;
+  - life on the map: the hub layer, the followed species' beacon and label, and clicking the label;
+  - the tree of life: every species, a click opens the record, "Show on world" returns;
+  - the species atlas.
+- Four full runs were needed. The fixes:
+  - **Real bugs:**
+    - the phone's More button could stick after the back gesture;
+    - the selected species had a beacon only while its range layer was on (now followed always, `follow` in the layer request).
+  - **Test fixes:**
+    - the rail check assumed the World drawer was closed;
+    - the mouse-grab check ran while the globe was still sliding beside the opening drawer;
+    - Playwright's real Shift-click hung on a navigation check, so it is now a dispatched click with Shift;
+    - the test world (TESTWRLD) gains a sapient species while the checks run, so the clock check now covers both eras.
+  - **Unexplained:** in two of the four runs, Ctrl-K did not open a focused palette within 5 s, even after a second press. It never failed in any standalone replay, with the same flags and the same steps, and it passed first time in the final run. It may be the page stalling under software GL; it is not understood. The check now records the palette's state if it fails again.
+  - **Not covered by the final e2e run:** it took the sapient-era branch of the clock check. The moment slow-down (5 → 1 Myr/s and back) is covered by the unit tests and was checked by hand in the browser.
+
+**Screenshots (`docs/screenshots/m4/`).**
+- Desktop: [the rail, Layers in the drawer and Life pinned](docs/screenshots/m4/desktop-1366x768-two-drawers.png) · [inspector card](docs/screenshots/m4/desktop-1366x768-inspect.png) · [tree of life](docs/screenshots/m4/life-tree-of-life.png) · [species atlas](docs/screenshots/m4/life-atlas.png) · [life on the map, the followed species](docs/screenshots/m4/life-on-the-map.png) · [a sapient species' beacon](docs/screenshots/m4/ui-sapient-beacon.png) · [timeline](docs/screenshots/m4/ui-timeline.png) · [command palette](docs/screenshots/m4/ui-palette.png) · [controls hidden](docs/screenshots/m4/ui-hidden-controls.png) · [tree of life with a mind](docs/screenshots/m4/ui-tree-with-mind.png).
+- Phone: [tree of life](docs/screenshots/m4/phone-412x915-tree.png).
+
+**Honest notes (review stages).
 - **No sapient species was seen on the test seeds** (BBBBBBBB, EARTH002 and the 12-seed sweep by 2.5 Gyr; LIFE0001 reaches sapience at 3.6 Gyr). So the beacon's *look* with a real sapient species was checked by following a selected species, which uses the same path. The unit test forces the sapient case.
 - **The era cap and auto-slow** are unit-tested (`shell.test.ts`), and the e2e drives a moment through `noteMoments`. They have not been watched on a device.
 - **The tree canvas** draws only visible rows. Layout of a 3,500-species tree (more than any 4 Gyr world here) takes 3–4 ms in Node; not measured on the Pixel.
@@ -316,7 +343,12 @@ Branches: work happens on `claude/charming-allen-xi6i2k` and is pushed to `main`
 
 ## Next
 
-**Next session: 5, Opus, high effort — peoples and languages (DESIGN §3.7, §3.8).** Keep it a separate session: it is new simulation with determinism risk, and it builds on life's sapience flag (`sapience` events, `sp.sapient`), domesticability flags and food sources. The food-surplus gate (farming, herding or fishing) is in §3.7, and common names for species come from each people's language (§3.8). Paste: "Read PROGRESS.md and continue."
+**Next session: 5, Opus, high effort — peoples and languages (DESIGN §3.7, §3.8). Waiting for the user's go.** Keep it a separate session: it is new simulation with determinism risk, and it builds on life's sapience flag (`sapience` events, `sp.sapient`), domesticability flags and food sources. The food-surplus gate (farming, herding or fishing) is in §3.7, and common names for species come from each people's language (§3.8). What the review stages leave ready for it:
+- **Peoples on the map:** sapient beacons, labels and trails (`render/beacons.ts`, `ui/world.tsx`), and glyph markers that keep a minimum pixel size (`lifeMarks`). Settlements, borders (a line layer) and the city-light channel plug in the same way, through `render/layers.ts` + `worker/layerdata.ts`.
+- **Time:** the era clock caps deep-time speeds once a mind exists (`app/clock.ts`). Session 5 adds kyr/s and slower steps to `SPEEDS` with the peoples' 1-year tick, and `first_people`, `first_farming` and `first_city` are already moments.
+- **UI:** a people's record can live beside the species record (drawer + atlas pattern), and a "Peoples" rail button and workspace slot into `PANELS` and `WORKSPACES`.
+
+Paste: "Read PROGRESS.md and continue."
 
 **Device measurements still wanted** (none of these can be measured in this sandbox):
 1. Pixel 9a and Chromebook fps with the M3 presets (Tectonics, Weather) and the new Life and Species range presets, on a world past ~2 Gyr.
