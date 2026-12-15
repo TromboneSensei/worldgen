@@ -1,9 +1,9 @@
 {
-  "date": "2026-12-15T21:30:18.565Z",
+  "date": "2026-12-15T21:35:56.580Z",
   "gl": "SwiftShader (software); frame times do not represent the reference devices",
   "base": "http://localhost:4317/",
-  "passed": 52,
-  "failed": 6,
+  "passed": 17,
+  "failed": 1,
   "results": [
     {
       "name": "startup: no star pixels inside the planet disc",
@@ -23,12 +23,12 @@
     {
       "name": "desktop: boots to a globe with a world",
       "ok": true,
-      "detail": "ready after 4714 ms"
+      "detail": "ready after 4812 ms"
     },
     {
       "name": "desktop: advance to the view year",
       "ok": true,
-      "detail": "900000000 in 54062 ms"
+      "detail": "900000000 in 50655 ms"
     },
     {
       "name": "desktop: export after advance",
@@ -87,225 +87,25 @@
     },
     {
       "name": "rail: one drawer at a time; a second click closes it",
-      "ok": false,
-      "detail": " → L:layers → \"\""
-    },
-    {
-      "name": "rail: shift-click keeps a second panel open on the right",
       "ok": true,
-      "detail": "L:layers R:life"
-    },
-    {
-      "name": "drawers: the globe centres in the space they leave",
-      "ok": true,
-      "detail": "{\"off\":34,\"want\":34}"
-    },
-    {
-      "name": "a drawer resizes from its edge",
-      "ok": true,
-      "detail": "340 → 419 px"
-    },
-    {
-      "name": "workspace: Tech opens full screen (drawers step aside) and Escape closes it",
-      "ok": true,
-      "detail": "open 1, drawers while open \"\""
-    },
-    {
-      "name": "F hides every control and brings them back",
-      "ok": true,
-      "detail": "{\"shell\":0,\"back\":true}"
-    },
-    {
-      "name": "Ctrl-K: the command palette runs a command",
-      "ok": false,
-      "detail": "natural"
-    },
-    {
-      "name": "clock: a historic moment slows time to 1 Myr/s and returns to the chosen speed",
-      "ok": false,
-      "detail": "5 → 1 (undefined) → 1"
-    },
-    {
-      "name": "mouse drag turns the globe",
-      "ok": false,
-      "detail": "view moved 0.0°"
-    },
-    {
-      "name": "wheel zooms",
-      "ok": true,
-      "detail": "alt 2.70 → 1.64"
-    },
-    {
-      "name": "right-drag pans the view (turn and tilt)",
-      "ok": true,
-      "detail": "heading 0.00 → -0.36, tilt 0.00 → 0.48"
-    },
-    {
-      "name": "hover shows a tooltip",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "click inspects a cell",
-      "ok": true,
-      "detail": "cell 10567"
-    },
-    {
-      "name": "the inspector opens as a card beside the clicked place",
-      "ok": true,
-      "detail": "{\"x\":691,\"y\":278,\"width\":320,\"height\":430}"
-    },
-    {
-      "name": "Escape closes the inspector card",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "close-up view reaches low altitude with tilt",
-      "ok": true,
-      "detail": "alt 0.20"
-    },
-    {
-      "name": "tilted flyover: low and tilted toward the horizon",
-      "ok": true,
-      "detail": "alt 0.0061, tilt 1.48 rad"
-    },
-    {
-      "name": "tilted flyover: camera stays above the displayed ground",
-      "ok": true,
-      "detail": "clearance 9.7 km (Earth radii scale)"
-    },
-    {
-      "name": "tilted flyover: sky at the top of the frame, shaded ground at the bottom",
-      "ok": false,
-      "detail": "top row: 5/5 rays miss the planet; bottom row: 5/5 hit the ground; bottom-third luminance sd 1.3"
-    },
-    {
-      "name": "keyboard focus is visible",
-      "ok": true,
-      "detail": "visible"
-    },
-    {
-      "name": "desktop: UI work alone never blocks the main thread over 50 ms",
-      "ok": true,
-      "detail": "0 long tasks, longest 0 ms"
-    },
-    {
-      "name": "desktop: UI work alone answers every input within 100 ms (Event Timing)",
-      "ok": true,
-      "detail": "slowest keydown 80 ms"
-    },
-    {
-      "name": "open drawers are remembered across reload",
-      "ok": true,
-      "detail": "life"
-    },
-    {
-      "name": "desktop: no page errors",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "1920x1080: loads the exported world exactly",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "1920x1080: no page errors",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "1280x720: loads the exported world exactly",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "1280x720: no page errors",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "phone: loads the exported world exactly",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "phone: compact shell with a nav bar",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "phone: nav opens a bottom sheet",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "phone: dragging the sheet handle snaps it taller",
-      "ok": true,
-      "detail": "snap 1 → 2"
-    },
-    {
-      "name": "touch: one finger turns the globe",
-      "ok": true,
-      "detail": "view moved 17.0°"
-    },
-    {
-      "name": "touch: pinch zooms",
-      "ok": true,
-      "detail": "alt 2.70 → 0.86"
-    },
-    {
-      "name": "touch: two-finger sideways drag pans",
-      "ok": true,
-      "detail": "view moved 3.9°"
-    },
-    {
-      "name": "touch: two-finger vertical drag tilts",
-      "ok": true,
-      "detail": "tilt 0.00 → 0.64"
-    },
-    {
-      "name": "touch: tap inspects into a sheet",
-      "ok": true,
-      "detail": "inspector"
-    },
-    {
-      "name": "touch: long press opens the inspector full height",
-      "ok": true,
-      "detail": "{\"panel\":\"inspector\",\"snap\":2}"
-    },
-    {
-      "name": "phone: back closes the sheet and stays in the app",
-      "ok": true,
-      "detail": "{\"sheet\":null,\"page\":null} http://localhost:4317/#TESTWR1D-AC000R8PD2N"
-    },
-    {
-      "name": "phone: the Life button opens the species sheet",
-      "ok": true,
-      "detail": "life"
-    },
-    {
-      "name": "phone: tech web opens as a full page and back closes it",
-      "ok": true,
-      "detail": "tech"
+      "detail": "L:world → L:layers → \"\" → L:world"
     },
     {
       "name": "e2e run finished without an exception",
       "ok": false,
-      "detail": "locator.tap: Timeout 30000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('.sheet-head').getByRole('button', { name: 'Tree' })\u001b[22m\n\n    at /home/user/worldgen/tests/e2e/run.mjs:733:77"
+      "detail": "locator.click: Timeout 30000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('[data-rail=life]')\u001b[22m\n\u001b[2m    - locator resolved to <button data-rail=\"life\" aria-label=\"Life\" class=\"rail-btn  \" aria-pressed=\"false\" title=\"Life (B) · Shift-click: keep it open on the right\">…</button>\u001b[22m\n\u001b[2m  - attempting click action\u001b[22m\n\u001b[2m    - waiting for element to be visible, enabled and stable\u001b[22m\n\u001b[2m    - element is visible, enabled and stable\u001b[22m\n\u001b[2m    - scrolling into view if needed\u001b[22m\n\u001b[2m    - done scrolling\u001b[22m\n\u001b[2m    - performing click action\u001b[22m\n\u001b[2m    - click action done\u001b[22m\n\u001b[2m    - waiting for scheduled navigations to finish\u001b[22m\n\n    at /home/user/worldgen/tests/e2e/run.mjs:371:44"
     }
   ],
   "measurements": {
     "fastForward": {
       "size": "M",
       "years": 900000000,
-      "wallMs": 54062
+      "wallMs": 50655
     },
     "1366x768": {
-      "fps": 12.66964997841105,
-      "frameMs": 78.9287787511091,
-      "renderMs": 7.791919004338425,
+      "fps": 13.85434719166451,
+      "frameMs": 72.17951060167249,
+      "renderMs": 8.502386631434092,
       "worstFrameMs": 233.29999999999995,
       "drawCalls": 55,
       "triangles": 260148,
@@ -314,82 +114,11 @@
       "worldSize": "M",
       "maxDpr": 1.25,
       "helpers": 2,
-      "gpuMs": 7.400000000372529,
-      "cpuMs": 67.79999999981374,
+      "gpuMs": 8.899999999441206,
+      "cpuMs": 64.3999999994412,
       "boot": {
-        "probe": 322.1999999997206,
-        "firstFrame": 3721.2999999998137
-      },
-      "interaction": {
-        "longTasks": 361,
-        "longestTaskMs": 4923,
-        "events": 259,
-        "slowestEventMs": 6552,
-        "slowestEvent": "keydown"
-      },
-      "uiOnly": {
-        "longTasks": 0,
-        "longestTaskMs": 0,
-        "events": 71,
-        "slowestEventMs": 80,
-        "slowestEvent": "keydown"
-      }
-    },
-    "1920x1080": {
-      "fps": 19.528074253408473,
-      "frameMs": 51.20832638299999,
-      "renderMs": 11.634049754247322,
-      "worstFrameMs": 100,
-      "drawCalls": 19,
-      "triangles": 262932,
-      "tier": "desktop-low",
-      "autoTier": "desktop-low",
-      "worldSize": "M",
-      "maxDpr": 1.25,
-      "helpers": 2,
-      "gpuMs": 7.400000000372529,
-      "cpuMs": 61.89999999944121,
-      "boot": {
-        "probe": 338.29999999981374,
-        "firstFrame": 4523.5
-      }
-    },
-    "1280x720": {
-      "fps": 23.839074085119357,
-      "frameMs": 41.94793792868878,
-      "renderMs": 11.517991094647696,
-      "worstFrameMs": 66.70000000000005,
-      "drawCalls": 17,
-      "triangles": 256948,
-      "tier": "desktop-low",
-      "autoTier": "desktop-low",
-      "worldSize": "M",
-      "maxDpr": 1.25,
-      "helpers": 2,
-      "gpuMs": 8.599999999627471,
-      "cpuMs": 60.200000000186265,
-      "boot": {
-        "probe": 737.6000000005588,
-        "firstFrame": 4623.600000000559
-      }
-    },
-    "412x915": {
-      "fps": 16.411656435192874,
-      "frameMs": 60.93230162042737,
-      "renderMs": 14.201578584916847,
-      "worstFrameMs": 116.69999999999982,
-      "drawCalls": 17,
-      "triangles": 227860,
-      "tier": "phone-low",
-      "autoTier": "phone-low",
-      "worldSize": "XS",
-      "maxDpr": 1.5,
-      "helpers": 1,
-      "gpuMs": 6.8999999994412065,
-      "cpuMs": 79.70000000018626,
-      "boot": {
-        "probe": 592.1999999992549,
-        "firstFrame": 5338.399999999441
+        "probe": 318.79999999981374,
+        "firstFrame": 4120.5999999996275
       }
     }
   }

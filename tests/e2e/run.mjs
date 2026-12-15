@@ -368,7 +368,9 @@ try {
     const d3 = await drawers();
     check('rail: one drawer at a time; a second click closes it', d0 === 'L:world' && d1 === 'L:layers' && d2 === '' && d3 === 'L:world', `${d0} → ${d1} → "${d2}" → ${d3}`);
     await page.locator('[data-rail=layers]').click();
-    await page.locator('[data-rail=life]').click({ modifiers: ['Shift'] });
+    // a Shift-click as an event: Playwright's real Shift-click can wait forever on Chromium's
+    // "open in a new window" navigation check under software-GL load
+    await page.locator('[data-rail=life]').dispatchEvent('click', { shiftKey: true, bubbles: true });
     await sleep(300);
     const d4 = await drawers();
     check('rail: shift-click keeps a second panel open on the right', d4 === 'L:layers R:life', d4);
