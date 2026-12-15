@@ -104,6 +104,9 @@ async function waitReady(page, timeout = 120000) {
     null,
     { timeout, polling: 100 },
   );
+  // the clock's own slow-downs (historic moments) would change speeds under the checks; the
+  // clock check turns them back on
+  await page.evaluate(() => (window.worldgenState.autoSlow.value = false));
   return page.evaluate(() => performance.now());
 }
 
@@ -351,37 +354,34 @@ try {
     await page.getByRole('button', { name: 'Slower' }).click();
     check('time controls change speed', s1 === s0 + 1, `${s0} → ${s1}`);
 
-    // panel toggle from the toolbar
-    await page.locator('nav.toolbar').getByRole('button', { name: 'Layers' }).click();
+    // the rail: one drawer at a time, a second click closes it, shift-click pins one on the right
+    const drawers = () => page.evaluate(() => [...document.querySelectorAll('.drawer')].map((d) => `${d.classList.contains('right') ? 'R' : 'L'}:${d.getAttribute('data-panel')}`).join(' '));
+    await page.locator('[data-rail=world]').click();
     await sleep(150);
-    const layersGone = (await page.locator('[data-panel=layers]').count()) === 0;
-    await page.locator('nav.toolbar').getByRole('button', { name: 'Layers' }).click();
+    const d0 = await drawers();
+    await page.locator('[data-rail=layers]').click();
     await sleep(150);
-    check('toolbar hides and shows a panel', layersGone && (await page.locator('[data-panel=layers]').count()) === 1);
-
-    // collapse
-    await page.getByRole('button', { name: 'Collapse World' }).click();
+    const d1 = await drawers();
+    await page.locator('[data-rail=layers]').click();
     await sleep(150);
-    const collapsed = await page.locator('[data-panel=world].collapsed').count();
-    await page.getByRole('button', { name: 'Expand World' }).click();
-    check('panel collapses and expands', collapsed === 1 && (await page.locator('[data-panel=world].collapsed').count()) === 0);
-
-    // drag the World panel into the right dock
-    const grip = await page.locator('[data-panel=world] .grip').boundingBox();
-    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
-    await page.mouse.down();
-    for (let i = 1; i <= 20; i++) {
-      await page.mouse.move(grip.x + (1366 - 160 - grip.x) * (i / 20), grip.y + 200 * (i / 20));
-      await sleep(16);
-    }
-    await page.mouse.up();
+    const d2 = await drawers();
+    check('rail: one drawer at a time; a second click closes it', d0 === 'L:world' && d1 === 'L:layers' && d2 === '', `${d0} → ${d1} → "${d2}"`);
+    await page.locator('[data-rail=layers]').click();
+    await page.locator('[data-rail=life]').click({ modifiers: ['Shift'] });
     await sleep(300);
-    check('drag a panel to another dock', (await page.locator('.dock.right [data-panel=world]').count()) === 1);
-    await shot(page, 'desktop-1366x768-redocked');
+    const d3 = await drawers();
+    check('rail: shift-click keeps a second panel open on the right', d3 === 'L:layers R:life', d3);
+    await shot(page, 'desktop-1366x768-two-drawers');
+    // the globe moves into the space the drawers leave
+    const ins = await page.evaluate(() => {
+      const sh = window.worldgenState.shell.value;
+      return { off: window.worldgen.globe.cam.wantOffX, want: (68 + sh.drawerW - sh.pinW) / 2 };
+    });
+    check('drawers: the globe centres in the space they leave', Math.abs(ins.off - ins.want) < 1, JSON.stringify(ins));
 
-    // resize the left dock
-    const leftW0 = (await page.locator('.dock.left').boundingBox())?.width ?? 0;
-    const split = await page.locator('.dock.left .splitter').boundingBox();
+    // resize the drawer from its edge
+    const leftW0 = (await page.locator('.drawer.left').boundingBox())?.width ?? 0;
+    const split = await page.locator('.drawer.left .splitter').boundingBox();
     if (split) {
       await page.mouse.move(split.x + split.width / 2, split.y + split.height / 2);
       await page.mouse.down();
@@ -392,8 +392,54 @@ try {
       await page.mouse.up();
       await sleep(200);
     }
-    const leftW1 = (await page.locator('.dock.left').boundingBox())?.width ?? 0;
-    check('splitter resizes a dock', leftW1 > leftW0 + 40, `${Math.round(leftW0)} → ${Math.round(leftW1)} px`);
+    const leftW1 = (await page.locator('.drawer.left').boundingBox())?.width ?? 0;
+    check('a drawer resizes from its edge', leftW1 > leftW0 + 40, `${Math.round(leftW0)} → ${Math.round(leftW1)} px`);
+
+    // workspaces take the screen for browsing; Escape brings the world back
+    await page.locator('[data-rail=tech]').click();
+    await sleep(300);
+    const wsOpen = await page.locator('.workspace[data-workspace=tech]').count();
+    const wsDrawers = await drawers();
+    await page.keyboard.press('Escape');
+    await sleep(200);
+    check('workspace: Tech opens full screen (drawers step aside) and Escape closes it', wsOpen === 1 && wsDrawers === '' && (await page.locator('.workspace').count()) === 0 && (await drawers()) === 'L:layers R:life', `open ${wsOpen}, drawers while open "${wsDrawers}"`);
+
+    // F: only the world
+    await page.keyboard.press('f');
+    await sleep(200);
+    const bare = await page.evaluate(() => ({ shell: document.querySelectorAll('.shell').length, back: !!document.querySelector('.chrome-back') }));
+    await page.keyboard.press('f');
+    await sleep(200);
+    check('F hides every control and brings them back', bare.shell === 0 && bare.back && (await page.locator('.shell').count()) === 1, JSON.stringify(bare));
+
+    // Ctrl-K finds anything
+    await page.keyboard.press('Control+k');
+    await sleep(150);
+    await page.keyboard.type('elevation map');
+    await page.keyboard.press('Enter');
+    await sleep(500);
+    const viaPalette = await state(page, () => window.worldgenState.mode.value);
+    check('Ctrl-K: the command palette runs a command', viaPalette === 'elevation' && (await page.locator('.palette').count()) === 0, viaPalette);
+    await page.keyboard.press('1');
+
+    // the clock slows down for a historic moment, then goes back to the chosen speed
+    await page.evaluate(() => {
+      const S = window.worldgenState;
+      S.autoSlow.value = true;
+      window.worldgen.setSpeed(5);
+      window.worldgen.noteMoments([{ seq: 0, type: 'mass_extinction', year: S.simYear.value, data: {}, actors: [], places: [] }]);
+    });
+    await sleep(200);
+    const slowed = await page.evaluate(() => ({ i: window.worldgenState.speedIndex.value, m: window.worldgenState.moment.value }));
+    const chip = await page.locator('[data-testid=moment]').count();
+    await page.evaluate(() => window.worldgen.endMoment(true));
+    await sleep(100);
+    const back = await state(page, () => window.worldgenState.speedIndex.value);
+    check('clock: a historic moment slows time to 1 Myr/s and returns to the chosen speed', slowed.i === 1 && !!slowed.m && chip === 1 && back === 5, `5 → ${slowed.i} (${slowed.m?.label}) → ${back}`);
+    await page.evaluate(() => {
+      window.worldgenState.autoSlow.value = false;
+      window.worldgen.setSpeed(3);
+    });
 
     // globe mouse input
     const canvasBox = await page.locator('#globe').boundingBox();
@@ -437,7 +483,12 @@ try {
     const cell = await state(page, () => ({ sel: window.worldgenState.selectedCell.value, info: !!window.worldgenState.cellInfo.value }));
     check('click inspects a cell', cell.sel >= 0 && cell.info, `cell ${cell.sel}`);
     await sleep(400);
+    const card = await page.locator('.inspect-card').boundingBox();
+    check('the inspector opens as a card beside the clicked place', !!card && card.x > cx - 10 && card.y >= 48, JSON.stringify(card));
     await shot(page, 'desktop-1366x768-inspect');
+    await page.keyboard.press('Escape');
+    await sleep(150);
+    check('Escape closes the inspector card', (await page.locator('.inspect-card').count()) === 0);
 
     // close-up of the highest land: raised terrain seen from the side, rivers drawn when zoomed in
     await page.evaluate(() => {
@@ -550,13 +601,13 @@ try {
         await page.keyboard.press(k);
         await sleep(120);
       }
-      await page.getByRole('button', { name: 'Collapse Layers' }).click();
+      await page.locator('[data-rail=life]').click();
       await sleep(120);
-      await page.getByRole('button', { name: 'Expand Layers' }).click();
+      await page.locator('[data-rail=life]').click();
       await sleep(120);
-      await page.locator('nav.toolbar').getByRole('button', { name: 'Tech web' }).click();
+      await page.locator('[data-rail=tech]').click();
       await sleep(250);
-      await page.locator('nav.toolbar').getByRole('button', { name: 'Tech web' }).click();
+      await page.locator('[data-rail=tech]').click();
       await sleep(120);
     });
     measurements['1366x768'].uiOnly = ui;
@@ -566,7 +617,8 @@ try {
     await sleep(600);
     await page.reload();
     await waitReady(page);
-    check('layout persists across reload', (await page.locator('.dock.right [data-panel=world]').count()) === 1);
+    const kept = await page.evaluate(() => [...document.querySelectorAll('.drawer')].map((d) => d.getAttribute('data-panel')).join(' '));
+    check('open drawers are remembered across reload', kept.includes('life'), kept);
     check('desktop: no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
     await context.close();
   }
@@ -675,12 +727,23 @@ try {
     await page.goBack();
     await sleep(400);
     check('phone: tech web opens as a full page and back closes it', techPage === 'tech' && (await state(page, () => window.worldgenState.page.value)) === null, String(techPage));
+    // the tree of life (under More) opens full screen, time running down the screen
+    await page.locator('nav.navbar').getByRole('button', { name: 'More' }).tap();
+    await sleep(500);
+    await page.locator('.sheet-head').getByRole('button', { name: 'Tree' }).tap();
+    await sleep(1500);
+    const treeWs = await state(page, () => window.worldgenState.workspace.value);
+    const treeBox = await page.locator('.workspace .tree-box, .workspace [data-testid=no-tree]').first().boundingBox();
+    await shot(page, 'phone-412x915-tree');
+    await page.goBack();
+    await sleep(400);
+    check('phone: the tree of life opens full screen and back closes it', treeWs === 'tree' && !!treeBox && treeBox.width > 300 && (await state(page, () => window.worldgenState.workspace.value)) === null, `${treeWs} ${JSON.stringify(treeBox)}`);
 
     const perf = await perfSince(page, since + 1000);
     measurements['412x915'].interaction = perf;
     judgeWithGpu('phone', perf);
     const ui = await uiOnly(page, async () => {
-      for (const name of ['World', 'Layers', 'Inspect']) {
+      for (const name of ['World', 'Layers', 'Events']) {
         await page.locator('nav.navbar').getByRole('button', { name }).tap();
         await sleep(300);
         await page.locator('nav.navbar').getByRole('button', { name }).tap();

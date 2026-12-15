@@ -3,7 +3,7 @@ import type { ComponentChildren, FunctionComponent } from 'preact';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { controller } from '../app/controller.ts';
 import { formatElev, formatYear, titleCase } from '../app/format.ts';
-import type { DockId, PanelId } from '../app/layout.ts';
+import type { PanelId, WorkspaceId } from '../app/shell.ts';
 import * as S from '../app/store.ts';
 import { deleteWorld, listWorlds, type WorldRecord } from '../app/storage.ts';
 import { TIERS, TIER_ORDER, type TierId } from '../app/tiers.ts';
@@ -16,7 +16,7 @@ import {
 import { BRANCHES, ERAS, TECHS } from '../sim/tech/techs.ts';
 import { validateTechWeb } from '../sim/tech/techLogic.ts';
 import {
-  IconCopy, IconDice, IconDownload, IconGauge, IconGlobe, IconInfo, IconLayers, IconLeaf, IconList, IconSave, IconSpark, IconTarget, IconTech, IconTrash, IconUpload,
+  IconCopy, IconDice, IconDownload, IconGauge, IconGlobe, IconHelix, IconInfo, IconLayers, IconSave, IconScroll, IconSpark, IconTarget, IconTech, IconTrash, IconUpload,
 } from './icons.tsx';
 import type { WorldEvent } from '../sim/events.ts';
 import { VirtualList } from './VirtualList.tsx';
@@ -25,12 +25,15 @@ import { LifePanel, SpeciesLinkButton, showSpecies } from './life.tsx';
 export interface PanelDef {
   id: PanelId;
   title: string;
+  /** The rail and nav bar label (one short word). */
+  short: string;
   key: string;
-  home: DockId;
   icon: FunctionComponent<{ size?: number }>;
   component: FunctionComponent;
   /** Opens as a full-screen page in compact mode instead of a sheet. */
   page?: boolean;
+  /** Opens as this full-screen workspace on desktop instead of a drawer. */
+  workspace?: WorkspaceId;
 }
 
 // ---------------------------------------------------------------- World
@@ -199,7 +202,7 @@ export function newRandomWorld(): void {
 const LayersPanel = LayersPanelView;
 
 // ---------------------------------------------------------------- Inspector
-function InspectorPanel() {
+export function InspectorPanel() {
   const c = S.cellInfo.value;
   if (!c) return <div class="hint">Click or tap the globe to inspect a place.</div>;
   // before oceans exist the sea level is a sentinel far below: heights are relative to the datum
@@ -392,7 +395,7 @@ function DetailPanel() {
 }
 
 // ---------------------------------------------------------------- Tech web (data model view)
-function TechPanel() {
+export function TechPanel() {
   const [q, setQ] = useState('');
   const [branch, setBranch] = useState('');
   const issues = useMemo(() => validateTechWeb(), []);
@@ -446,7 +449,7 @@ function TechPanel() {
 }
 
 // ---------------------------------------------------------------- Saved worlds
-function SavesPanel() {
+export function SavesPanel() {
   const [list, setList] = useState<WorldRecord[] | null>(null);
   const [err, setErr] = useState('');
   const refresh = () => listWorlds().then(setList).catch((e) => setErr(String(e.message ?? e)));
@@ -537,7 +540,7 @@ function speciesOf(e: WorldEvent): number {
 }
 
 // ---------------------------------------------------------------- Events
-function EventsPanel() {
+export function EventsPanel() {
   const ev = S.events.value;
   return (
     <div style={{ height: '100%', minHeight: '160px', display: 'flex', flexDirection: 'column' }}>
@@ -574,14 +577,14 @@ function EventsPanel() {
 }
 
 export const PANELS: Record<PanelId, PanelDef> = {
-  world: { id: 'world', title: 'World', key: 'W', home: 'left', icon: IconGlobe, component: WorldPanel },
-  layers: { id: 'layers', title: 'Layers', key: 'L', home: 'left', icon: IconLayers, component: LayersPanel },
-  inspector: { id: 'inspector', title: 'Inspector', key: 'I', home: 'right', icon: IconInfo, component: InspectorPanel },
-  life: { id: 'life', title: 'Life', key: 'B', home: 'right', icon: IconLeaf, component: LifePanel },
-  detail: { id: 'detail', title: 'Detail & performance', key: 'D', home: 'right', icon: IconGauge, component: DetailPanel },
-  tech: { id: 'tech', title: 'Tech web', key: 'T', home: 'right', icon: IconTech, component: TechPanel, page: true },
-  saves: { id: 'saves', title: 'Saved worlds', key: 'S', home: 'right', icon: IconSave, component: SavesPanel, page: true },
-  events: { id: 'events', title: 'Events', key: 'V', home: 'right', icon: IconList, component: EventsPanel },
+  world: { id: 'world', title: 'World', short: 'World', key: 'W', icon: IconGlobe, component: WorldPanel },
+  layers: { id: 'layers', title: 'Layers', short: 'Layers', key: 'L', icon: IconLayers, component: LayersPanel },
+  life: { id: 'life', title: 'Life', short: 'Life', key: 'B', icon: IconHelix, component: LifePanel },
+  events: { id: 'events', title: 'Events', short: 'Events', key: 'V', icon: IconScroll, component: EventsPanel },
+  inspector: { id: 'inspector', title: 'Inspector', short: 'Inspect', key: 'I', icon: IconInfo, component: InspectorPanel },
+  tech: { id: 'tech', title: 'Tech web', short: 'Tech', key: 'T', icon: IconTech, component: TechPanel, page: true, workspace: 'tech' },
+  saves: { id: 'saves', title: 'Saved worlds', short: 'Saves', key: 'S', icon: IconSave, component: SavesPanel, page: true, workspace: 'saves' },
+  detail: { id: 'detail', title: 'Detail & performance', short: 'Device', key: 'D', icon: IconGauge, component: DetailPanel },
 };
 
 export function PanelBody({ id }: { id: PanelId }): ComponentChildren {

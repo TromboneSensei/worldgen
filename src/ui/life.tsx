@@ -8,12 +8,11 @@ import { DEFAULT_FILTER, SORT_LABEL, filterSpecies, popShort, popText, type Spec
 import * as S from '../app/store.ts';
 import { KINGDOM_NAMES, REALM_NAMES, TROPH_NAMES } from '../sim/life/species.ts';
 import type { SpeciesDetail, SpeciesLink, SpeciesRow } from '../worker/protocol.ts';
-import { IconBack, IconTarget } from './icons.tsx';
+import { IconBack, IconExpand, IconKingdom, IconTarget, IconTree } from './icons.tsx';
 import { VirtualList } from './VirtualList.tsx';
 import { flyToCell } from './panels.tsx';
-import { openPanel } from './App.tsx';
+import { openPanel, openWorkspace } from './App.tsx';
 
-const KINGDOM_SHORT = ['Mic', 'Pla', 'Fun', 'Ani'];
 const TREND = ['▼', '•', '▲'];
 const TREND_TEXT = ['shrinking', 'steady', 'growing'];
 
@@ -62,6 +61,10 @@ export function LifePanel() {
   }
   return (
     <div class="life-panel" style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: '360px' }}>
+      <div class="row" style={{ marginBottom: '6px' }}>
+        <button class="btn small" onClick={() => openWorkspace('atlas')} title="The species atlas: list and record side by side, full screen"><IconExpand size={14} /> Atlas</button>
+        <button class="btn small" onClick={() => openWorkspace('tree')} data-testid="open-tree" title="Every species that ever lived, as a family tree"><IconTree size={14} /> Tree of life</button>
+      </div>
       <dl class="kv" aria-label="Life now">
         <dt>Living species</dt><dd data-testid="alive">{life.alive.toLocaleString('en-US')} <span class="muted">of {life.ever.toLocaleString('en-US')} ever</span></dd>
         <dt>By kingdom</dt><dd>{life.kingdoms.map((n, k) => `${n} ${KINGDOM_NAMES[k].toLowerCase()}`).join(' · ')}</dd>
@@ -78,7 +81,7 @@ export function LifePanel() {
 
 const filterSignal = { value: { ...DEFAULT_FILTER } as SpeciesFilter };
 
-function SpeciesBrowser() {
+export function SpeciesBrowser() {
   const rows = S.speciesRows.value;
   const [f, setF] = useState<SpeciesFilter>(filterSignal.value);
   const [more, setMore] = useState(false);
@@ -161,7 +164,7 @@ function SpeciesBrowser() {
           keyOf={(r) => r.id}
           render={(r: SpeciesRow) => (
             <button class={`species-row ${r.id === sel ? 'on' : ''} ${r.died >= 0 ? 'extinct' : ''}`} data-id={r.id} onClick={() => controller.selectSpecies(r.id, true)} title={`${KINGDOM_NAMES[r.kingdom]} · ${REALM_NAMES[r.realm]} · ${TROPH_NAMES[r.troph]}`}>
-              <span class="tag" style={{ minWidth: '30px', textAlign: 'center' }}>{KINGDOM_SHORT[r.kingdom]}</span>
+              <span class={`kicon k${r.kingdom}`} aria-label={KINGDOM_NAMES[r.kingdom]}><IconKingdom k={r.kingdom} size={15} /></span>
               <i class="grow" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.name}{r.died >= 0 ? ' †' : ''}</i>
               <span class="mono muted" style={{ fontSize: '12px' }}>{rowValue(r, filterSignal.value.sort)}</span>
               {r.died < 0 && <span class={`trend t${r.trend}`} aria-label={TREND_TEXT[r.trend + 1]}>{TREND[r.trend + 1]}</span>}
@@ -206,7 +209,7 @@ function Sparkline({ h }: { h: number[] }) {
   );
 }
 
-function SpeciesCard({ d, onBack }: { d: SpeciesDetail | null; onBack: () => void }) {
+export function SpeciesCard({ d, onBack }: { d: SpeciesDetail | null; onBack: () => void }) {
   const head = (
     <div class="row" style={{ margin: '10px 0 4px' }}>
       <button class="btn small" onClick={onBack} data-testid="species-back"><IconBack size={14} /> All species</button>

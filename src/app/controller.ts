@@ -8,7 +8,8 @@ import { Globe } from '../render/globe.ts';
 import { activeLayers, layerCaps, layerRequest, saveLayerState, toggleOverlay, type LayerState } from '../render/layers.ts';
 import type { ActiveEntry } from '../render/overlays.ts';
 import type { FramePayload, FromSim, MeshRequest, MeshResult, ToSim } from '../worker/protocol.ts';
-import { SPEEDS } from '../worker/protocol.ts';
+import { SPEED_LABELS, SPEEDS } from '../worker/protocol.ts';
+import { eraOf, isMoment, maxSpeedIndex, momentLabel, slowFor } from './clock.ts';
 import * as S from './store.ts';
 import { effectiveConfig, type Overrides } from './tiers.ts';
 import { probeDevice } from './probe.ts';
@@ -87,6 +88,7 @@ export class Controller {
     this.globe.onBeforeRender = (dt) => {
       this.tickDisplayYear();
       this.tickSeason(dt);
+      if (S.moment.value) this.endMoment(false);
     };
     this.globe.onView = (h, t) => {
       S.viewHeading.value = h;
@@ -208,6 +210,9 @@ export class Controller {
         S.selectedSpecies.value = -1;
         S.speciesRows.value = [];
         S.speciesDetail.value = null;
+        S.tree.value = null;
+        S.moment.value = null;
+        this.wasSapient = false;
         this.alerts.reset();
         S.selectedCell.value = -1;
         S.cellInfo.value = null;
@@ -235,6 +240,7 @@ export class Controller {
         const s = msg.frame.stats;
         S.frameStats.value = s;
         S.simYear.value = s.year;
+        this.checkEra();
         if (!S.playing.value) S.displayYear.value = s.year;
         const speed = SPEEDS[S.speedIndex.value];
         const interval = this.lastFrameAt > 0 ? now - this.lastFrameAt : 0;
@@ -274,6 +280,7 @@ export class Controller {
           // a mass extinction darkens the whole screen for a moment
           if (e.type === 'mass_extinction' && e.year >= latest - 10e6) S.flash.value = { kind: 'extinction', at: performance.now() };
         }
+        this.noteMoments(msg.events.filter((e) => e.year >= latest - 10e6));
         for (const e of this.alerts.take(msg.events, performance.now())) {
           this.narrator.narrateEvent(e, { worldName: name, nameOf: () => '' }).then((t) => S.toast(t, 6000));
         }
@@ -281,6 +288,9 @@ export class Controller {
       }
       case 'species':
         S.speciesRows.value = msg.rows;
+        return;
+      case 'tree':
+        S.tree.value = msg.tree;
         return;
       case 'speciesDetail':
         if (msg.detail && msg.detail.id === S.selectedSpecies.value) S.speciesDetail.value = msg.detail;
@@ -390,14 +400,55 @@ export class Controller {
     this.post({ type: 'step' });
   }
 
-  setSpeed(i: number): void {
-    S.speedIndex.value = Math.max(0, Math.min(SPEEDS.length - 1, i));
+  /** Sets the clock's speed, never past the era's cap (clock.ts). A person's choice ends a moment. */
+  setSpeed(i: number, byMoment = false): void {
+    const cap = maxSpeedIndex(eraOf(S.frameStats.value?.life));
+    S.speedIndex.value = Math.max(0, Math.min(SPEEDS.length - 1, cap, i));
+    if (!byMoment && S.moment.value) S.moment.value = null;
     this.post({ type: 'setSpeed', yearsPerSecond: SPEEDS[S.speedIndex.value] });
+  }
+
+  /** The clock lingers on a historic moment, then goes back to the speed that was chosen. */
+  private noteMoments(events: WorldEvent[]): void {
+    if (!S.autoSlow.value || !S.playing.value) return;
+    const e = [...events].reverse().find(isMoment);
+    if (!e) return;
+    const r = slowFor(S.speedIndex.value, S.playing.value, performance.now(), momentLabel(e), S.moment.value);
+    if (!r) return;
+    S.moment.value = r.moment;
+    if (r.index !== S.speedIndex.value) this.setSpeed(r.index, true);
+  }
+
+  /** Ends a moment: back to the chosen speed (now, or when its time is up). */
+  endMoment(now = false): void {
+    const m = S.moment.value;
+    if (!m || (!now && performance.now() < m.until)) return;
+    S.moment.value = null;
+    this.setSpeed(m.resume, true);
+  }
+
+  private wasSapient = false;
+  /** On the first mind the clock's ladder shortens; say why once. */
+  private checkEra(): void {
+    const era = eraOf(S.frameStats.value?.life);
+    const sapient = era === 'sapient';
+    if (sapient && !this.wasSapient) {
+      const cap = maxSpeedIndex(era);
+      if (S.speedIndex.value > cap) this.setSpeed(cap, true);
+      if (S.moment.value && S.moment.value.resume > cap) S.moment.value = { ...S.moment.value, resume: cap };
+      S.toast(`A mind has appeared. The clock now runs at most ${SPEED_LABELS[cap]}, so a people's history does not flash by in one frame.`, 9000);
+    }
+    this.wasSapient = sapient;
   }
 
   /** Asks the worker for the species list (arrives in S.speciesRows). */
   requestSpecies(): void {
     this.post({ type: 'species', reqId: this.reqId++ });
+  }
+
+  /** Asks for the whole tree of life (arrives in S.tree). */
+  requestTree(): void {
+    this.post({ type: 'tree', reqId: this.reqId++ });
   }
 
   /** Asks for the selected species' record (arrives in S.speciesDetail). */

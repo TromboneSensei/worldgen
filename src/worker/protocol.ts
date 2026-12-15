@@ -54,7 +54,8 @@ export interface FrameStats {
   tally: { quakes: number; eruptions: number; impacts: number; droughts: number };
   tickYears: number;
   /** Life now: living species, species ever, oxygen (share of Earth's), living species per kingdom. */
-  life: { alive: number; ever: number; o2: number; kingdoms: number[] } | null;
+  /** sapient: living sapient species; sapientEver: a species has ever become sapient. */
+  life: { alive: number; ever: number; o2: number; kingdoms: number[]; sapient: number; sapientEver: boolean } | null;
   fingerprint: string;
   tickMs: number; // mean wall time per tick over the last second (driver measurement)
   yearsPerSecond: number; // achieved rate
@@ -284,7 +285,8 @@ export type ToSim =
   | { type: 'inspect'; reqId: number; cell: number }
   | { type: 'fingerprint'; reqId: number }
   | { type: 'species'; reqId: number }
-  | { type: 'speciesDetail'; reqId: number; id: number };
+  | { type: 'speciesDetail'; reqId: number; id: number }
+  | { type: 'tree'; reqId: number };
 
 export type FromSim =
   | { type: 'ready'; helpers: number }
@@ -300,6 +302,7 @@ export type FromSim =
   | { type: 'fingerprint'; reqId: number; year: number; fingerprint: string }
   | { type: 'species'; reqId: number; year: number; rows: SpeciesRow[] }
   | { type: 'speciesDetail'; reqId: number; detail: SpeciesDetail | null }
+  | { type: 'tree'; reqId: number; tree: TreeData | null }
   | { type: 'error'; message: string };
 
 export interface MeshRequest {
@@ -326,4 +329,22 @@ export interface MeshResult {
   latTable: Uint32Array;
   latCount: number;
   ms: number;
+}
+
+/**
+ * Every species that ever lived, for the tree of life (index = species id; index 0 unused).
+ * parent 0: an origin of life. died −1: alive. end: END code (sim/life/species.ts) of an extinct one.
+ */
+export interface TreeData {
+  year: number;
+  n: number;
+  parent: Int32Array;
+  born: Float64Array;
+  died: Float64Array;
+  kingdom: Uint8Array;
+  end: Uint8Array;
+  sapient: Uint8Array;
+  /** log10 of the peak population. */
+  peak: Float32Array;
+  names: string[];
 }

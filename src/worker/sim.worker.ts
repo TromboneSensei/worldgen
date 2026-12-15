@@ -12,7 +12,7 @@ import { geoDt } from '../sim/world.ts';
 import { cpuScore, runCpuKernel } from './bench.ts';
 import { buildFrame, cellInfo, frameTransferables } from './frame.ts';
 import { LayerBuilder, layerTransferables } from './layerdata.ts';
-import { speciesDetail, speciesRows } from './lifeinfo.ts';
+import { speciesDetail, speciesRows, speciesTree } from './lifeinfo.ts';
 import { LifeWatch } from './lifeview.ts';
 import type { FromSim, LayerRequest, ToSim, WorldInfo } from './protocol.ts';
 
@@ -355,6 +355,13 @@ async function handle(msg: ToSim): Promise<void> {
       enqueue(async () => {
         if (!sim) return;
         post({ type: 'species', reqId: msg.reqId, year: sim.world.t, rows: speciesRows(sim.world) });
+      });
+      return;
+    case 'tree':
+      enqueue(async () => {
+        if (!sim) return;
+        const tree = speciesTree(sim.world);
+        post({ type: 'tree', reqId: msg.reqId, tree }, tree ? [tree.parent.buffer, tree.born.buffer, tree.died.buffer, tree.kingdom.buffer, tree.end.buffer, tree.sapient.buffer, tree.peak.buffer] : []);
       });
       return;
     case 'speciesDetail':

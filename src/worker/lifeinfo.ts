@@ -8,7 +8,7 @@ import {
 import { planName } from '../sim/life/names.ts';
 import type { LifeState } from '../sim/life/state.ts';
 import { geoDt, type World } from '../sim/world.ts';
-import type { CellLife, SpeciesDetail, SpeciesLink, SpeciesRow } from './protocol.ts';
+import type { CellLife, SpeciesDetail, SpeciesLink, SpeciesRow, TreeData } from './protocol.ts';
 
 const LN10 = Math.LN10;
 
@@ -298,15 +298,39 @@ export function cellLife(w: World, c: number, selected: number): CellLife | null
 }
 
 /** Planet-wide life summary for the status readouts. */
-export function lifeSummary(w: World): { alive: number; ever: number; o2: number; kingdoms: number[] } | null {
+export function lifeSummary(w: World): { alive: number; ever: number; o2: number; kingdoms: number[]; sapient: number; sapientEver: boolean } | null {
   const L = w.life;
   if (!L) return null;
   const k = [0, 0, 0, 0];
-  let alive = 0;
+  let alive = 0, sapient = 0;
   for (let s = 1; s < L.sp.n; s++) {
     if (L.sp.died[s] >= 0) continue;
     alive++;
     k[L.sp.kingdom[s]]++;
+    if (L.sp.sapient[s] >= 0) sapient++;
   }
-  return { alive, ever: L.sp.n - 1, o2: L.o2, kingdoms: k };
+  return { alive, ever: L.sp.n - 1, o2: L.o2, kingdoms: k, sapient, sapientEver: !!w.reached.firstSapience };
+}
+
+/** The whole tree of life (every species ever), for the tree workspace. */
+export function speciesTree(w: World): TreeData | null {
+  const L = w.life;
+  if (!L) return null;
+  const sp = L.sp, n = sp.n;
+  const peak = new Float32Array(n);
+  const sapient = new Uint8Array(n);
+  for (let s = 1; s < n; s++) {
+    peak[s] = sp.popPeak[s] > 0 ? Math.log10(sp.popPeak[s]) : 0;
+    sapient[s] = sp.sapient[s] >= 0 ? 1 : 0;
+  }
+  return {
+    year: w.t, n,
+    parent: Int32Array.from(sp.parent.subarray(0, n)),
+    born: Float64Array.from(sp.born.subarray(0, n)),
+    died: Float64Array.from(sp.died.subarray(0, n)),
+    kingdom: Uint8Array.from(sp.kingdom.subarray(0, n)),
+    end: Uint8Array.from(sp.endCause.subarray(0, n)),
+    sapient, peak,
+    names: sp.names.slice(0, n),
+  };
 }

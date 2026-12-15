@@ -253,6 +253,9 @@ export async function runLayers(browser, BASE, check, info, OUT) {
     const rows = await page.locator('.this-layer dt').allTextContents();
     check('inspector: "this layer" sections follow the base map and overlays', secs[0] === 'Temperature' && secs.includes('Wind flow') && rows.includes('Yearly mean'), `${secs.join(' / ')} | ${rows.slice(0, 6).join(', ')}`);
     await shot(page, 'desktop-inspector-layers');
+    // one drawer at a time (session 4 review): the Layers drawer comes back for the flat-map checks
+    await page.keyboard.press('l');
+    await sleep(300);
 
     // ---- help overlay lists the shortcuts
     await page.keyboard.press('?');

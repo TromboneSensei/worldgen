@@ -270,10 +270,44 @@ export async function runLife(browser, BASE, check, info, OUT) {
     const dbg = await page.evaluate(() => {
       const el = document.querySelector('[aria-label="World events"]');
       const ev = window.worldgenState.events.value;
-      return { list: !!el, h: el?.clientHeight, top: el?.scrollTop, rows: el?.querySelectorAll('.vrow').length, n: ev.length, sp: ev.filter((e) => e.actors.some((x) => x.kind === 'species')).length, layout: JSON.stringify(window.worldgenState.layout.value.docks.right) };
+      return { list: !!el, h: el?.clientHeight, top: el?.scrollTop, rows: el?.querySelectorAll('.vrow').length, n: ev.length, sp: ev.filter((e) => e.actors.some((x) => x.kind === 'species')).length, shell: JSON.stringify(window.worldgenState.shell.value) };
     });
     check('events: a life event opens its species', false, 'no species link in the log ' + JSON.stringify(dbg));
   }
+
+  // ---- the tree of life: every species ever, clickable, and back to the world
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Shift+B');
+  await page.waitForFunction(() => window.worldgenState.tree.value !== null, null, { timeout: 15000 }).catch(() => {});
+  await sleep(1200);
+  const tr = await page.evaluate(() => ({ ws: window.worldgenState.workspace.value, n: window.worldgenState.tree.value?.n ?? 0, ever: window.worldgenState.frameStats.value.life?.ever ?? -1 }));
+  check('tree of life: opens full screen with every species that ever lived', tr.ws === 'tree' && tr.n - 1 === tr.ever, JSON.stringify(tr));
+  await page.evaluate(() => window.worldgen.selectSpecies(-1));
+  const box = await page.locator('[data-testid=tree-canvas]').boundingBox();
+  // click down the middle of the tree until a row is hit
+  let picked = -1;
+  for (let i = 0; i < 12 && picked <= 0 && box; i++) {
+    await page.mouse.click(box.x + box.width * 0.2, box.y + 40 + i * 9);
+    await sleep(150);
+    picked = await page.evaluate(() => window.worldgenState.selectedSpecies.value);
+  }
+  await page.waitForFunction(() => window.worldgenState.speciesDetail.value !== null, null, { timeout: 8000 }).catch(() => {});
+  await sleep(400);
+  const card2 = await page.locator('.tree-side [data-testid="species-card"]').count();
+  check('tree of life: clicking a branch shows that species\' record beside the tree', picked > 0 && card2 === 1, `species ${picked}`);
+  await shot(page, 'life-tree-of-life');
+  await page.getByRole('button', { name: 'Show on world' }).click();
+  await sleep(1500);
+  const back = await page.evaluate(() => ({ ws: window.worldgenState.workspace.value, sel: window.worldgenState.selectedSpecies.value, drawer: window.worldgenState.shell.value.drawer }));
+  check('tree of life: "Show on world" returns to the globe with the species selected', back.ws === null && back.sel === picked && back.drawer === 'life', JSON.stringify(back));
+
+  // ---- the species atlas: list and record side by side
+  await page.locator('.drawer [aria-label="Open Life full screen"]').click();
+  await sleep(1200);
+  const atlas = await page.evaluate(() => ({ ws: window.worldgenState.workspace.value, list: !!document.querySelector('.atlas-list .species-row'), rec: !!document.querySelector('.atlas-record [data-testid="species-card"]') }));
+  check('species atlas: the list and the record side by side, full screen', atlas.ws === 'atlas' && atlas.list && atlas.rec, JSON.stringify(atlas));
+  await shot(page, 'life-atlas');
+  await page.keyboard.press('Escape');
   check('life: no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
   await context.close();
 }

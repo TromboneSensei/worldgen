@@ -1,52 +1,104 @@
-// The responsive shell (DESIGN.md §6): docks on desktop, bottom sheets and pages on phones.
+// The responsive shell (DESIGN.md §6, session 4 review). Desktop: a labelled rail of tools, one
+// drawer at a time beside the globe (shift-click pins a second on the right), full-screen
+// workspaces for browsing, and a floating inspector card at the clicked place. Phone: a labelled
+// nav bar, bottom sheets and full-screen pages. F hides every control; Ctrl-K finds anything.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { controller } from '../app/controller.ts';
 import { formatElev } from '../app/format.ts';
+import { eraOf, maxSpeedIndex } from '../app/clock.ts';
 import {
-  clampDock, findPanel, hidePanel, movePanel, saveLayoutDebounced, setCollapsed, togglePanel, type DockId, type Layout, type PanelId,
-} from '../app/layout.ts';
+  RAIL_W, cardPlacement, clampDrawer, closePanel, isOpen, openDrawer, pinPanel, saveShellDebounced, toggleDrawer, type PanelId, type Shell, type WorkspaceId,
+} from '../app/shell.ts';
 import * as S from '../app/store.ts';
 import { BIOME_NAMES } from '../sim/climate.ts';
 import { SPEED_LABELS, SPEEDS } from '../worker/protocol.ts';
 import {
-  IconBack, IconChevron, IconClose, IconCopy, IconFaster, IconGlobe, IconGrip, IconHelp, IconMore, IconPause, IconPlay, IconSlower, IconSpark, IconStep,
+  IconBack, IconClose, IconCopy, IconEye, IconExpand, IconFaster, IconGlobe, IconHelp, IconMore, IconPause, IconPin, IconPlay, IconSearch, IconSlower, IconSpark, IconStep, IconTree,
 } from './icons.tsx';
-import { PANELS, PanelBody, newRandomWorld } from './panels.tsx';
+import { PANELS, PanelBody, newRandomWorld, InspectorPanel } from './panels.tsx';
 import { WorldFlash, WorldLabels } from './world.tsx';
+import { Workspace } from './workspace.tsx';
+import { Palette } from './palette.tsx';
 import { BASES, OVERLAY_KEY_ORDER, toggleOverlay, withBase } from '../render/layers.ts';
 
 const TOP_H = { regular: 48, compact: 44 };
 const TIME_H = { regular: 52, compact: 48 };
 const NAV_H = 60;
 const SNAPS = [0.3, 0.6, 0.94];
+const CARD = { w: 320, h: 430 };
 
-function setLayout(l: Layout): void {
-  S.layout.value = l;
-  saveLayoutDebounced(l);
+function setShell(s: Shell): void {
+  S.shell.value = s;
+  saveShellDebounced(s);
 }
 
-/** Shows a panel (desktop: in its dock; compact: as a sheet or page). */
+/** Shows a panel: desktop in the drawer (or as its workspace), phone as a sheet or page. */
 export function openPanel(id: PanelId, snap = 1): void {
   if (S.uiMode.value === 'compact') {
     if (PANELS[id].page) openPage(id);
     else openSheet(id, snap);
     return;
   }
-  const at = findPanel(S.layout.value, id);
-  if (!at) setLayout(movePanel(S.layout.value, id, PANELS[id].home, 0));
-  else if (S.layout.value.docks[at.dock].panels[at.index].collapsed) setLayout(setCollapsed(S.layout.value, id, false));
+  const ws = PANELS[id].workspace;
+  if (ws) return openWorkspace(ws);
+  S.workspace.value = null; // a drawer panel is about the world: bring it back
+  // a click on the globe shows the inspector as a card by the place, unless it is in a drawer
+  if (id === 'inspector' && !isOpen(S.shell.value, 'inspector')) {
+    if (!S.inspectCard.value) S.inspectCard.value = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    return;
+  }
+  setShell(openDrawer(S.shell.value, id));
 }
 
-function togglePanelUi(id: PanelId): void {
+/** Shows a panel in the drawer (the inspector too, not as a card). */
+export function openDrawerPanel(id: PanelId): void {
+  if (S.uiMode.value === 'compact') return openPanel(id);
+  S.workspace.value = null;
+  if (id === 'inspector') S.inspectCard.value = null;
+  setShell(openDrawer(S.shell.value, id));
+}
+
+/** A rail click (shift: pin on the right) or a shortcut key. */
+export function togglePanelUi(id: PanelId, pin = false): void {
   if (S.uiMode.value === 'compact') {
     if (S.sheet.value?.panel === id || S.page.value === id) closeOverlays();
     else openPanel(id);
     return;
   }
-  setLayout(togglePanel(S.layout.value, id, PANELS[id].home));
+  const ws = PANELS[id].workspace;
+  if (ws) {
+    if (S.workspace.value === ws) closeWorkspace();
+    else openWorkspace(ws);
+    return;
+  }
+  const wasWs = S.workspace.value !== null;
+  S.workspace.value = null;
+  if (id === 'inspector') S.inspectCard.value = null;
+  if (pin) setShell(pinPanel(S.shell.value, id));
+  else if (wasWs) setShell(openDrawer(S.shell.value, id));
+  else setShell(toggleDrawer(S.shell.value, id));
 }
 
-// ---- history entries so the Android back gesture closes sheets and pages
+export function openWorkspace(id: WorkspaceId): void {
+  if (S.uiMode.value === 'compact') {
+    pushOverlayState();
+    S.sheet.value = null;
+    S.page.value = null;
+  }
+  S.workspace.value = id;
+}
+export function closeWorkspace(): void {
+  if (!S.workspace.value) return;
+  S.workspace.value = null;
+  if (S.uiMode.value === 'compact' && history.state?.wg === 'overlay') history.back();
+}
+
+export function toggleChrome(): void {
+  S.chromeHidden.value = !S.chromeHidden.value;
+  controller.globe?.kick();
+}
+
+// ---- history entries so the Android back gesture closes sheets, pages and workspaces
 function pushOverlayState(): void {
   if (history.state?.wg !== 'overlay') history.pushState({ wg: 'overlay' }, '', location.href);
 }
@@ -61,10 +113,11 @@ function openPage(id: PanelId): void {
   S.page.value = id;
 }
 export function closeOverlays(): void {
-  const had = S.sheet.value || S.page.value || S.helpOpen.value;
+  const had = S.sheet.value || S.page.value || S.helpOpen.value || S.workspace.value;
   S.sheet.value = null;
   S.page.value = null;
   S.helpOpen.value = false;
+  S.workspace.value = null;
   if (had && history.state?.wg === 'overlay') history.back();
 }
 
@@ -74,41 +127,52 @@ export function App() {
   useResponsive();
   useKeyboard();
   useGlobeInput();
-  useInsets(shellRef);
+  useInsets();
   useEffect(() => {
     const onPop = () => {
       S.sheet.value = null;
       S.page.value = null;
       S.helpOpen.value = false;
+      S.workspace.value = null;
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
   const compact = S.uiMode.value === 'compact';
-  const l = S.layout.value;
+  const sh = S.shell.value;
+  const ws = S.workspace.value;
+  const hidden = S.chromeHidden.value;
   const vars: Record<string, string> = compact
     ? {}
     : {
-        '--left': l.docks.left.panels.length ? `${l.docks.left.size}px` : '0px',
-        '--right': l.docks.right.panels.length ? `${l.docks.right.size}px` : '0px',
-        '--bottom': l.docks.bottom.panels.length ? `${l.docks.bottom.size}px` : '0px',
+        '--rail': `${RAIL_W}px`,
+        '--drawer': sh.drawer && !ws ? `${sh.drawerW}px` : '0px',
+        '--pin': sh.pinned && !ws ? `${sh.pinW}px` : '0px',
       };
   return (
     <>
       <WorldLabels />
       <WorldFlash />
-      <div ref={shellRef} class={`shell ${compact ? 'compact' : 'regular'}`} style={vars}>
-        <TopBar compact={compact} />
-        {!compact && (['left', 'right', 'bottom'] as DockId[]).map((d) => <Dock id={d} key={d} shell={shellRef} />)}
-        <div class="center"><Compass /></div>
-        <TimeBar compact={compact} />
-        {compact && <NavBar />}
-      </div>
-      <DragLayer />
+      {hidden ? (
+        <button class="chrome-back" onClick={toggleChrome} title="Show the controls again (F)" aria-label="Show controls"><IconEye size={16} /> F</button>
+      ) : (
+        <div ref={shellRef} class={`shell ${compact ? 'compact' : 'regular'}`} style={vars}>
+          <TopBar compact={compact} />
+          {!compact && <Rail />}
+          {!compact && sh.drawer && !ws && <Drawer id={sh.drawer} side="left" key={`d-${sh.drawer}`} shell={shellRef} />}
+          {!compact && sh.pinned && !ws && <Drawer id={sh.pinned} side="right" key={`p-${sh.pinned}`} shell={shellRef} />}
+          <div class="center"><Compass /></div>
+          {ws && <Workspace id={ws} compact={compact} />}
+          <TimeBar compact={compact} />
+          {compact && <NavBar />}
+        </div>
+      )}
+      {!compact && !hidden && !ws && <InspectorCard />}
       <Tooltip />
-      {compact && S.sheet.value && <Sheet key={S.sheet.value.panel} />}
-      {S.page.value && <Page id={S.page.value} />}
+      {!hidden && compact && S.sheet.value && <Sheet key={S.sheet.value.panel} />}
+      {!hidden && S.page.value && <Page id={S.page.value} />}
       {S.helpOpen.value && <Help />}
+      {S.paletteOpen.value && <Palette />}
       <Toasts />
       {S.errorText.value && (
         <div class="error-banner" role="alert">
@@ -138,31 +202,33 @@ function useResponsive(): void {
   }, []);
 }
 
-/** Keeps the globe centred in the area the panels leave free. */
-function useInsets(shell: { current: HTMLDivElement | null }): void {
+/** Keeps the globe centred in the area the rail and drawers leave free. */
+function useInsets(): void {
   const compact = S.uiMode.value === 'compact';
-  const l = S.layout.value;
-  const sh = S.sheet.value;
+  const sh = S.shell.value;
+  const sheet = S.sheet.value;
+  const ws = S.workspace.value;
+  const hidden = S.chromeHidden.value;
   useEffect(() => {
     const apply = () => {
       const g = controller.globe;
       if (!g) return;
-      if (compact) {
+      if (hidden) g.cam.setInsets(0, 0, 0, 0);
+      else if (compact) {
         const bars = TIME_H.compact + NAV_H;
-        const sheetPx = sh ? Math.min(SNAPS[sh.snap], 0.6) * (window.innerHeight - bars) : 0;
+        const sheetPx = sheet ? Math.min(SNAPS[sheet.snap], 0.6) * (window.innerHeight - bars) : 0;
         g.cam.setInsets(0, 0, TOP_H.compact, bars + sheetPx);
       } else {
-        const left = l.docks.left.panels.length ? l.docks.left.size : 0;
-        const right = l.docks.right.panels.length ? l.docks.right.size : 0;
-        const bottom = (l.docks.bottom.panels.length ? l.docks.bottom.size : 0) + TIME_H.regular;
-        g.cam.setInsets(left, right, TOP_H.regular, bottom);
+        const left = RAIL_W + (sh.drawer && !ws ? sh.drawerW : 0);
+        const right = sh.pinned && !ws ? sh.pinW : 0;
+        g.cam.setInsets(left, right, TOP_H.regular, TIME_H.regular);
       }
       g.kick();
     };
     apply();
     const id = setInterval(() => controller.globe && (apply(), clearInterval(id)), 200);
     return () => clearInterval(id);
-  }, [compact, l, sh?.snap, sh?.panel, shell]);
+  }, [compact, sh, sheet?.snap, sheet?.panel, ws, hidden]);
 }
 
 // ------------------------------------------------------------------ top bar
@@ -180,7 +246,6 @@ function TopBar({ compact }: { compact: boolean }) {
       S.toast(`World code: ${code}`);
     }
   };
-  const order: PanelId[] = ['world', 'layers', 'inspector', 'events', 'tech', 'saves', 'detail'];
   return (
     <header class="topbar">
       <div class="brand"><IconGlobe size={20} />{!compact && 'Worldgen'}</div>
@@ -195,23 +260,15 @@ function TopBar({ compact }: { compact: boolean }) {
         </button>
       )}
       <div class="spacer" />
-      {!compact && (
-        <nav class="toolbar" aria-label="Panels">
-          {order.map((id) => {
-            const P = PANELS[id];
-            const at = findPanel(S.layout.value, id);
-            const on = !!at && !S.layout.value.docks[at.dock].panels[at.index].collapsed;
-            return (
-              <button class={`btn ghost icon ${on ? 'on' : ''}`} aria-pressed={on} title={`${P.title} (${P.key})`} aria-label={P.title} onClick={() => togglePanelUi(id)}>
-                <P.icon />
-              </button>
-            );
-          })}
-        </nav>
-      )}
-      <button class="btn ghost icon" title="Shortcuts and help (?)" aria-label="Help" onClick={() => (S.helpOpen.value = true)}>
-        <IconHelp />
+      <button class="btn ghost search-btn" title="Find anything: panels, maps, layers, species (Ctrl+K)" aria-label="Search" onClick={() => (S.paletteOpen.value = true)}>
+        <IconSearch size={16} />{!compact && <><span class="muted">Search</span><kbd>Ctrl K</kbd></>}
       </button>
+      {compact && (
+        <button class="btn ghost icon" title="Shortcuts and help (?)" aria-label="Help" onClick={() => (S.helpOpen.value = true)}>
+          <IconHelp />
+        </button>
+      )}
+      <button class="btn ghost icon" title="Hide all controls (F)" aria-label="Hide controls" onClick={toggleChrome}><IconEye size={18} /></button>
       <button class="btn primary" title="New random world (N)" onClick={() => newRandomWorld()}>
         <IconSpark />
         {!compact && 'New World'}
@@ -220,10 +277,156 @@ function TopBar({ compact }: { compact: boolean }) {
   );
 }
 
+// ------------------------------------------------------------------ rail (desktop)
+const RAIL: PanelId[] = ['world', 'layers', 'life', 'events', 'inspector', 'tech', 'saves', 'detail'];
+
+function Rail() {
+  const sh = S.shell.value;
+  const ws = S.workspace.value;
+  return (
+    <nav class="rail" aria-label="Tools">
+      {RAIL.map((id) => {
+        const P = PANELS[id];
+        const on = P.workspace ? ws === P.workspace : !ws && isOpen(sh, id);
+        return (
+          <button
+            class={`rail-btn ${on ? 'on' : ''} ${sh.pinned === id && !ws ? 'pinned' : ''}`}
+            aria-pressed={on}
+            aria-label={P.title}
+            data-rail={id}
+            title={`${P.title} (${P.key})${P.workspace ? ' · full screen' : ' · Shift-click: keep it open on the right'}`}
+            onClick={(e) => togglePanelUi(id, (e as MouseEvent).shiftKey)}
+          >
+            <P.icon size={22} />
+            <span>{P.short}</span>
+          </button>
+        );
+      })}
+      <button class={`rail-btn ${ws === 'tree' ? 'on' : ''}`} aria-pressed={ws === 'tree'} aria-label="Tree of life" data-rail="tree" title="Tree of life: every species that ever lived (Shift+B) · full screen" onClick={() => (ws === 'tree' ? closeWorkspace() : openWorkspace('tree'))}>
+        <IconTree size={22} />
+        <span>Tree</span>
+      </button>
+      <span class="grow" />
+      <button class="rail-btn" aria-label="Help" title="Shortcuts and help (?)" onClick={() => (S.helpOpen.value = true)}>
+        <IconHelp size={20} />
+        <span>Help</span>
+      </button>
+    </nav>
+  );
+}
+
+// ------------------------------------------------------------------ drawers (desktop)
+function Drawer({ id, side, shell }: { id: PanelId; side: 'left' | 'right'; shell: { current: HTMLDivElement | null } }) {
+  const P = PANELS[id];
+  const sh = S.shell.value;
+  const pinned = sh.pinned === id;
+  const startResize = (e: PointerEvent) => {
+    e.preventDefault();
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    el.classList.add('active');
+    let size = side === 'left' ? sh.drawerW : sh.pinW;
+    let raf = 0;
+    const move = (ev: PointerEvent) => {
+      size = clampDrawer(side === 'left' ? ev.clientX - RAIL_W : window.innerWidth - ev.clientX, window.innerWidth);
+      if (!raf)
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          shell.current?.style.setProperty(side === 'left' ? '--drawer' : '--pin', `${size}px`);
+        });
+    };
+    const up = () => {
+      el.classList.remove('active');
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+      setShell(side === 'left' ? { ...S.shell.value, drawerW: size } : { ...S.shell.value, pinW: size });
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  };
+  const expand = id === 'life' ? 'atlas' : id === 'events' ? 'timeline' : null;
+  return (
+    <aside class={`drawer ${side}`} data-panel={id} aria-label={P.title}>
+      <div class="panel-head">
+        <span class="panel-icon"><P.icon size={16} /></span>
+        <span class="panel-title">{P.title}</span>
+        {expand && (
+          <button class="btn ghost icon small" aria-label={`Open ${P.title} full screen`} title="Full screen" onClick={() => openWorkspace(expand)}>
+            <IconExpand size={15} />
+          </button>
+        )}
+        <button class={`btn ghost icon small ${pinned ? 'on' : ''}`} aria-pressed={pinned} aria-label={pinned ? `Unpin ${P.title}` : `Pin ${P.title} on the right`} title={pinned ? 'Unpin' : 'Keep it open on the right (Shift-click a tool)'} onClick={() => setShell(pinPanel(S.shell.value, id))}>
+          <IconPin size={15} />
+        </button>
+        <button class="btn ghost icon small" aria-label={`Close ${P.title}`} title="Close" onClick={() => setShell(closePanel(S.shell.value, id))}>
+          <IconClose size={15} />
+        </button>
+      </div>
+      <div class="panel-body"><PanelBody id={id} /></div>
+      <div class="splitter" role="separator" aria-orientation="vertical" aria-label={`Resize ${P.title}`} onPointerDown={(e) => startResize(e as unknown as PointerEvent)} />
+    </aside>
+  );
+}
+
+/** The inspector as a card by the clicked place, with a dot that stays on the place. */
+function InspectorCard() {
+  const at = S.inspectCard.value;
+  const cell = S.selectedCell.value;
+  const dot = useRef<HTMLDivElement>(null);
+  const sh = S.shell.value;
+  useEffect(() => {
+    if (!at || cell < 0) return;
+    let raf = 0;
+    const step = () => {
+      raf = requestAnimationFrame(step);
+      const g = controller.globe;
+      const el = dot.current;
+      if (!g || !el) return;
+      const d = g.cellDirection(cell);
+      const p = d ? g.screenPoint(d) : null;
+      el.style.opacity = p ? '1' : '0';
+      if (p) el.style.transform = `translate(${p.x}px, ${p.y}px)`;
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [at, cell]);
+  if (!at || cell < 0 || isOpen(sh, 'inspector')) return null;
+  const area = {
+    left: RAIL_W + (sh.drawer ? sh.drawerW : 0),
+    right: window.innerWidth - (sh.pinned ? sh.pinW : 0),
+    top: TOP_H.regular,
+    bottom: window.innerHeight - TIME_H.regular,
+  };
+  const h = Math.min(CARD.h, area.bottom - area.top - 16);
+  const pos = cardPlacement(at.x, at.y, { w: CARD.w, h }, area);
+  const close = () => {
+    S.inspectCard.value = null;
+    S.selectedCell.value = -1;
+  };
+  return (
+    <>
+      <div ref={dot} class="inspect-dot" aria-hidden="true" />
+      <section class="inspect-card" data-panel="inspector-card" aria-label="Inspector" style={{ transform: `translate(${pos.x}px, ${pos.y}px)`, maxHeight: `${h}px`, width: `${CARD.w}px` }}>
+        <div class="panel-head">
+          <span class="panel-title">Here</span>
+          <button class="btn ghost icon small" aria-label="Keep the inspector in a drawer" title="Keep it open in a drawer" onClick={() => openDrawerPanel('inspector')}><IconPin size={15} /></button>
+          <button class="btn ghost icon small" aria-label="Close the inspector" title="Close (Esc)" onClick={close}><IconClose size={15} /></button>
+        </div>
+        <div class="panel-body"><InspectorPanel /></div>
+      </section>
+    </>
+  );
+}
+
 // ------------------------------------------------------------------ time bar
 function TimeBar({ compact }: { compact: boolean }) {
   const p = S.progress.value;
   const playing = S.playing.value;
+  const era = eraOf(S.frameStats.value?.life);
+  const cap = maxSpeedIndex(era);
+  const m = S.moment.value;
   return (
     <footer class="timebar" aria-label="Time controls">
       {p && (
@@ -234,6 +437,11 @@ function TimeBar({ compact }: { compact: boolean }) {
           <div class="busy-label">{p.label} · {Math.round(p.fraction * 100)}%</div>
         </>
       )}
+      {m && (
+        <button class="moment-chip" data-testid="moment" onClick={() => controller.endMoment(true)} title="The clock slowed down for this. Click to go back to your speed now.">
+          Slowed for: <b>{m.label}</b> · resume {SPEED_LABELS[m.resume]}
+        </button>
+      )}
       <button class="btn icon primary" aria-label={playing ? 'Pause' : 'Play'} title={playing ? 'Pause (Space)' : 'Play (Space)'} onClick={() => controller.togglePlay()}>
         {playing ? <IconPause /> : <IconPlay />}
       </button>
@@ -243,9 +451,14 @@ function TimeBar({ compact }: { compact: boolean }) {
       <button class="btn icon ghost" aria-label="Slower" title="Slower (−)" disabled={S.speedIndex.value === 0} onClick={() => controller.setSpeed(S.speedIndex.value - 1)}>
         <IconSlower />
       </button>
-      <span class="speed-label" aria-live="polite" title="Simulation speed">{SPEED_LABELS[S.speedIndex.value]}</span>
-      <button class="btn icon ghost" aria-label="Faster" title="Faster (+)" disabled={S.speedIndex.value === SPEEDS.length - 1} onClick={() => controller.setSpeed(S.speedIndex.value + 1)}>
+      <span class="speed-label" aria-live="polite" title={era === 'sapient' ? 'Simulation speed · capped while sapient life lives, so a people’s history does not pass in one frame' : 'Simulation speed'}>
+        {SPEED_LABELS[S.speedIndex.value]}
+      </span>
+      <button class="btn icon ghost" aria-label="Faster" title={S.speedIndex.value >= cap && era === 'sapient' ? 'Capped while sapient life lives' : 'Faster (+)'} disabled={S.speedIndex.value >= Math.min(cap, SPEEDS.length - 1)} onClick={() => controller.setSpeed(S.speedIndex.value + 1)}>
         <IconFaster />
+      </button>
+      <button class={`btn ghost small auto-slow ${S.autoSlow.value ? 'on' : ''}`} aria-pressed={S.autoSlow.value} title="Slow down by itself for historic moments (a mass extinction, the first animals, the first mind)" onClick={() => (S.autoSlow.value = !S.autoSlow.value)}>
+        {compact ? 'Auto' : 'Auto-slow'}
       </button>
       <span class="year" aria-label="Planet age">{S.yearText}</span>
       <span class="era grow">{S.eraText}</span>
@@ -254,203 +467,31 @@ function TimeBar({ compact }: { compact: boolean }) {
   );
 }
 
-// ------------------------------------------------------------------ docks
-interface DragState {
-  id: PanelId;
-  x: number;
-  y: number;
-  target: { dock: DockId; index: number } | null;
-}
-let dragState: DragState | null = null;
-let setDragUi: ((d: DragState | null) => void) | null = null;
-
-function zones(): Record<DockId, DOMRect> {
-  const W = window.innerWidth, H = window.innerHeight;
-  const l = S.layout.value;
-  const top = TOP_H.regular, bottomEdge = H - TIME_H.regular;
-  const lw = l.docks.left.panels.length ? l.docks.left.size : 220;
-  const rw = l.docks.right.panels.length ? l.docks.right.size : 220;
-  const bh = l.docks.bottom.panels.length ? l.docks.bottom.size : 170;
-  const lx = l.docks.left.panels.length ? l.docks.left.size : 0;
-  const rx = l.docks.right.panels.length ? l.docks.right.size : 0;
-  return {
-    left: new DOMRect(0, top, lw, bottomEdge - top),
-    right: new DOMRect(W - rw, top, rw, bottomEdge - top),
-    bottom: new DOMRect(lx, bottomEdge - bh, W - lx - rx, bh),
-  };
-}
-
-function dropTarget(x: number, y: number): { dock: DockId; index: number } | null {
-  const z = zones();
-  for (const dock of ['bottom', 'left', 'right'] as DockId[]) {
-    const r = z[dock];
-    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
-      const els = Array.from(document.querySelectorAll<HTMLElement>(`.dock.${dock} [data-panel]`));
-      let index = els.length;
-      for (let i = 0; i < els.length; i++) {
-        const b = els[i].getBoundingClientRect();
-        const mid = dock === 'bottom' ? b.left + b.width / 2 : b.top + b.height / 2;
-        if ((dock === 'bottom' ? x : y) < mid) {
-          index = i;
-          break;
-        }
-      }
-      return { dock, index };
-    }
-  }
-  return null;
-}
-
-function startPanelDrag(id: PanelId, e: PointerEvent): void {
-  e.preventDefault();
-  const el = e.currentTarget as HTMLElement;
-  el.setPointerCapture(e.pointerId);
-  const sx = e.clientX, sy = e.clientY;
-  let started = false;
-  const move = (ev: PointerEvent) => {
-    if (!started && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
-    started = true;
-    dragState = { id, x: ev.clientX, y: ev.clientY, target: dropTarget(ev.clientX, ev.clientY) };
-    setDragUi?.({ ...dragState });
-  };
-  const up = () => {
-    el.removeEventListener('pointermove', move);
-    el.removeEventListener('pointerup', up);
-    el.removeEventListener('pointercancel', up);
-    if (started && dragState?.target) setLayout(movePanel(S.layout.value, id, dragState.target.dock, dragState.target.index));
-    dragState = null;
-    setDragUi?.(null);
-  };
-  el.addEventListener('pointermove', move);
-  el.addEventListener('pointerup', up);
-  el.addEventListener('pointercancel', up);
-}
-
-function DragLayer() {
-  const [d, setD] = useState<DragState | null>(null);
-  useEffect(() => {
-    setDragUi = setD;
-    return () => (setDragUi = null);
-  }, []);
-  if (!d) return null;
-  const z = zones();
-  let line: { left: number; top: number; width: number; height: number } | null = null;
-  if (d.target) {
-    const els = Array.from(document.querySelectorAll<HTMLElement>(`.dock.${d.target.dock} [data-panel]`));
-    const r = z[d.target.dock];
-    if (d.target.dock === 'bottom') {
-      const x = els[d.target.index]?.getBoundingClientRect().left ?? (els.length ? els[els.length - 1].getBoundingClientRect().right : r.left + 8);
-      line = { left: x - 3, top: r.top + 6, width: 3, height: r.height - 12 };
-    } else {
-      const y = els[d.target.index]?.getBoundingClientRect().top ?? (els.length ? els[els.length - 1].getBoundingClientRect().bottom : r.top + 8);
-      line = { left: r.left + 8, top: y - 3, width: r.width - 16, height: 3 };
-    }
-  }
-  return (
-    <>
-      {(['left', 'right', 'bottom'] as DockId[]).map((k) => {
-        const r = z[k];
-        return <div class={`drop-zone ${d.target?.dock === k ? 'hot' : ''}`} style={{ left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` }} />;
-      })}
-      {line && <div class="drop-line" style={{ left: `${line.left}px`, top: `${line.top}px`, width: `${line.width}px`, height: `${line.height}px` }} />}
-      <div class="drop-ghost" style={{ transform: `translate(${d.x + 12}px, ${d.y + 8}px)` }}>{PANELS[d.id].title}</div>
-    </>
-  );
-}
-
-function Dock({ id, shell }: { id: DockId; shell: { current: HTMLDivElement | null } }) {
-  const dock = S.layout.value.docks[id];
-  const dragging = dragState?.id;
-  if (dock.panels.length === 0) return <div class={`dock ${id} empty`} />;
-  const startResize = (e: PointerEvent) => {
-    e.preventDefault();
-    const el = e.currentTarget as HTMLElement;
-    el.setPointerCapture(e.pointerId);
-    el.classList.add('active');
-    let size = dock.size;
-    let raf = 0;
-    const move = (ev: PointerEvent) => {
-      const vp = id === 'bottom' ? window.innerHeight : window.innerWidth;
-      size = id === 'left' ? ev.clientX : id === 'right' ? window.innerWidth - ev.clientX : window.innerHeight - TIME_H.regular - ev.clientY;
-      size = clampDock(size, vp);
-      if (!raf)
-        raf = requestAnimationFrame(() => {
-          raf = 0;
-          shell.current?.style.setProperty(`--${id}`, `${size}px`);
-        });
-    };
-    const up = () => {
-      el.classList.remove('active');
-      el.removeEventListener('pointermove', move);
-      el.removeEventListener('pointerup', up);
-      el.removeEventListener('pointercancel', up);
-      const l = S.layout.value;
-      setLayout({ ...l, docks: { ...l.docks, [id]: { ...l.docks[id], size } } });
-    };
-    el.addEventListener('pointermove', move);
-    el.addEventListener('pointerup', up);
-    el.addEventListener('pointercancel', up);
-  };
-  return (
-    <aside class={`dock ${id}`} aria-label={`${id} dock`}>
-      <div class="dock-scroll">
-        {dock.panels.map((slot) => {
-          const P = PANELS[slot.id];
-          return (
-            <section class={`panel ${slot.collapsed ? 'collapsed' : ''} ${dragging === slot.id ? 'dragging' : ''}`} data-panel={slot.id} key={slot.id} aria-label={P.title}>
-              <div class="panel-head">
-                <span class="grip" title="Drag to move" onPointerDown={(e) => startPanelDrag(slot.id, e as unknown as PointerEvent)} aria-hidden="true">
-                  <IconGrip size={16} />
-                </span>
-                <button class="btn ghost icon small" aria-expanded={!slot.collapsed} aria-label={slot.collapsed ? `Expand ${P.title}` : `Collapse ${P.title}`} onClick={() => setLayout(setCollapsed(S.layout.value, slot.id, !slot.collapsed))}>
-                  <span class="chev" style={{ display: 'flex' }}><IconChevron size={16} /></span>
-                </button>
-                <span class="panel-title">{P.title}</span>
-                <button class="btn ghost icon small" aria-label={`Close ${P.title}`} title="Close" onClick={() => setLayout(hidePanel(S.layout.value, slot.id))}>
-                  <IconClose size={15} />
-                </button>
-              </div>
-              {!slot.collapsed && <div class="panel-body"><PanelBody id={slot.id} /></div>}
-            </section>
-          );
-        })}
-      </div>
-      <div class="splitter" role="separator" aria-orientation={id === 'bottom' ? 'horizontal' : 'vertical'} aria-label={`Resize ${id} dock`} onPointerDown={(e) => startResize(e as unknown as PointerEvent)} />
-    </aside>
-  );
-}
-
 // ------------------------------------------------------------------ compact: nav, sheet, page
 function NavBar() {
   const cur = S.sheet.value?.panel ?? S.page.value;
-  const items: { id: PanelId | 'more'; label: string }[] = [
-    { id: 'world', label: 'World' },
-    { id: 'layers', label: 'Layers' },
-    { id: 'inspector', label: 'Inspect' },
-    { id: 'life', label: 'Life' },
-    { id: 'more', label: 'More' },
-  ];
+  const items: (PanelId | 'more')[] = ['world', 'layers', 'life', 'events', 'more'];
   const [more, setMore] = useState(false);
   return (
     <nav class="navbar" aria-label="Panels">
-      {items.map((it) => {
-        const Icon = it.id === 'more' ? IconMore : PANELS[it.id].icon;
-        const on = it.id === 'more' ? more : cur === it.id;
+      {items.map((id) => {
+        const Icon = id === 'more' ? IconMore : PANELS[id].icon;
+        const on = id === 'more' ? more : cur === id;
         return (
           <button
             aria-pressed={on}
             onClick={() => {
-              if (it.id === 'more') {
+              if (id === 'more') {
                 setMore(!more);
                 if (!more) openSheet('detail', 1);
                 return;
               }
               setMore(false);
-              togglePanelUi(it.id);
+              togglePanelUi(id);
             }}
           >
             <Icon size={22} />
-            {it.label}
+            {id === 'more' ? 'More' : PANELS[id].short}
           </button>
         );
       })}
@@ -502,7 +543,8 @@ function Sheet() {
     el.addEventListener('pointercancel', up);
   };
   const P = PANELS[sh.panel];
-  const others: PanelId[] = sh.panel === 'detail' || sh.panel === 'events' || sh.panel === 'saves' ? ['detail', 'events', 'saves', 'tech'] : [];
+  // "More" gathers the rest: device detail, the inspector, tech, saves and the tree of life
+  const others: (PanelId | 'tree')[] = sh.panel === 'detail' || sh.panel === 'saves' ? ['detail', 'tech', 'saves', 'tree'] : [];
   return (
     <div class="sheet-wrap" style={{ bottom: `${bars}px` }}>
     <div ref={ref} class={`sheet ${dragY !== null ? 'dragging' : ''}`} style={{ transform: `translateY(${y}px)`, height: `${0.94 * H}px` }} role="dialog" aria-label={P.title}>
@@ -512,8 +554,11 @@ function Sheet() {
         {others.length > 0 && (
           <div class="seg" style={{ fontWeight: 400 }}>
             {others.map((o) => (
-              <button aria-pressed={o === sh.panel} onClick={() => (PANELS[o].page ? openPage(o) : (S.sheet.value = { panel: o, snap: sh.snap }))}>
-                {PANELS[o].title.split(' ')[0]}
+              <button
+                aria-pressed={o === sh.panel}
+                onClick={() => (o === 'tree' ? openWorkspace('tree') : PANELS[o].page ? openPage(o) : (S.sheet.value = { panel: o, snap: sh.snap }))}
+              >
+                {o === 'tree' ? 'Tree' : PANELS[o].short}
               </button>
             ))}
           </div>
@@ -550,8 +595,9 @@ function Page({ id }: { id: PanelId }) {
 // ------------------------------------------------------------------ help, toasts, tooltip
 const SHORTCUTS: [string, string][] = [
   ['Space', 'Play / pause'], ['+ / −', 'Faster / slower'], ['.', 'Step one tick'], ['N', 'New random world'],
-  ['W', 'World panel'], ['L', 'Layers panel'], ['I', 'Inspector'], ['T', 'Tech web'], ['D', 'Detail & performance'], ['V', 'Events'],
-  ['F', 'Focus the globe'], ['1–9', 'Base map (Natural, Elevation, Relief, Ocean depth, Temperature, Rain, Biomes, Climate zones, Plates)'], ['Shift+1–9', 'Toggle an overlay (rivers, lakes, ice, contours, boundaries, wind, currents, isotherms, clouds)'], ['M', 'Globe / flat map'], ['O', 'Drain the oceans'], ['E / Shift+E', 'More / less height'],
+  ['Ctrl+K', 'Find anything: panels, maps, layers, actions, species'], ['Shift+click a tool', 'Keep a second panel open on the right'],
+  ['W', 'World'], ['L', 'Layers'], ['B', 'Life'], ['Shift+B', 'Tree of life'], ['V', 'Events'], ['I', 'Inspector in a drawer'], ['T', 'Tech web'], ['S', 'Saved worlds'], ['D', 'Device detail & performance'],
+  ['F', 'Hide all controls: just the world'], ['G', 'Focus the globe (for the arrow keys)'], ['1–9', 'Base map (Natural, Elevation, Relief, Ocean depth, Temperature, Rain, Biomes, Climate zones, Plates)'], ['Shift+1–9', 'Toggle an overlay (rivers, lakes, ice, contours, boundaries, wind, currents, isotherms, clouds)'], ['M', 'Globe / flat map'], ['O', 'Drain the oceans'], ['E / Shift+E', 'More / less height'],
   ['Arrows', 'Move across the globe or map (focused)'], ['PgUp / PgDn', 'Zoom'], ['U / Shift+U', 'North up / north up and level (flat map: reset the view)'], ['?', 'This help'], ['Esc', 'Close'],
 ];
 const MOUSE: [string, string][] = [
@@ -584,7 +630,7 @@ function Help() {
         <h3>About</h3>
         <p class="muted" style={{ margin: 0 }}>
           Everything on the globe emerges from rules: plates drift and collide, oceans fill, winds carry rain, rivers find the sea. The same world code always
-          grows the same world. Panels can be dragged by their grip, resized from their edge and collapsed; the layout is remembered.
+          grows the same world. The tools on the left open one drawer at a time; the edge of a drawer resizes it, and the pin keeps a second one open on the right. Browsing views (the species atlas, the tree of life, the timeline, the tech web, saved worlds) take the whole screen; “Show on world” brings you back to what you picked. The clock slows by itself for historic moments (Auto-slow), and once a mind appears it runs at most 1 Myr/s.
         </p>
       </div>
     </div>
@@ -602,7 +648,8 @@ function Toasts() {
 function Tooltip() {
   const h = S.hover.value;
   const g = controller.globe;
-  if (!h || h.cell < 0 || !g?.lastFrame || S.uiMode.value === 'compact') return null;
+  // the card already speaks for the inspected place
+  if (!h || h.cell < 0 || !g?.lastFrame || S.uiMode.value === 'compact' || (S.inspectCard.value && h.cell === S.selectedCell.value)) return null;
   const fr = g.lastFrame;
   const o = h.cell * 4;
   const elev = fr.texA[o];
@@ -625,6 +672,13 @@ function Tooltip() {
 function useKeyboard(): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Ctrl-K (Cmd-K) finds anything, even from a text field
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault();
+        S.paletteOpen.value = !S.paletteOpen.value;
+        return;
+      }
+      if (S.paletteOpen.value) return; // the palette's own input handles its keys
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) {
         if (e.key === 'Escape') t.blur();
@@ -645,15 +699,23 @@ function useKeyboard(): void {
       else if (k === 't' || k === 'T') togglePanelUi('tech');
       else if (k === 'd' || k === 'D') togglePanelUi('detail');
       else if (k === 'v' || k === 'V') togglePanelUi('events');
-      else if (k === 'b' || k === 'B') togglePanelUi('life');
-      else if (k === 'f' || k === 'F') document.getElementById('globe')?.focus();
+      else if (k === 's' || k === 'S') togglePanelUi('saves');
+      else if (k === 'b') togglePanelUi('life');
+      else if (k === 'B') S.workspace.value === 'tree' ? closeWorkspace() : openWorkspace('tree');
+      else if (k === 'f' || k === 'F') toggleChrome();
+      else if (k === 'g' || k === 'G') document.getElementById('globe')?.focus();
       else if (k === 'o' || k === 'O') S.oceansShown.value = !S.oceansShown.value;
       else if (k === 'e') S.exaggeration.value = Math.min(50, S.exaggeration.value + (S.exaggeration.value < 10 ? 1 : 5));
       else if (k === 'E') S.exaggeration.value = Math.max(1, S.exaggeration.value - (S.exaggeration.value <= 10 ? 1 : 5));
       else if (k === '?') S.helpOpen.value = !S.helpOpen.value;
       else if (k === 'Escape') {
         if (S.helpOpen.value) S.helpOpen.value = false;
-        else closeOverlays();
+        else if (S.chromeHidden.value) toggleChrome();
+        else if (S.workspace.value) closeWorkspace();
+        else if (S.inspectCard.value && S.uiMode.value === 'regular') {
+          S.inspectCard.value = null;
+          S.selectedCell.value = -1;
+        } else closeOverlays();
       } else if (/^Digit[1-9]$/.test(e.code) && !(e.shiftKey && e.code === 'Digit0')) {
         // 1–9 choose the base map; Shift+1–9 toggle the overlay at that place in the list
         const n = Number(e.code.slice(5)) - 1;
@@ -767,7 +829,11 @@ function useGlobeInput(): void {
       if (!p) return;
       controller.inspect(p.cell);
       if (S.uiMode.value === 'compact') openPanel('inspector', full ? 2 : 0);
-      else openPanel('inspector');
+      else {
+        // the card goes beside the place clicked (or the drawer shows it, if it is open there)
+        S.inspectCard.value = { x, y };
+        openPanel('inspector');
+      }
     };
     const startGrab = (x: number, y: number) => {
       const gl = g();

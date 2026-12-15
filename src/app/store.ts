@@ -7,10 +7,11 @@ import { PRESET_SLIDERS, defaultSettings, seedFromEntropy, type WorldSettings } 
 import type { GlobeStats } from '../render/globe.ts';
 import { BUILTIN_PRESETS, DEFAULT_LAYERS, loadLayerState, loadUserPresets, normalizeLayers, type BaseId, type LayerState, type Preset } from '../render/layers.ts';
 import type { PlateInfo } from '../worker/protocol.ts';
-import type { CellInfo, FrameStats, SpeciesDetail, SpeciesRow, WorldInfo } from '../worker/protocol.ts';
+import type { CellInfo, FrameStats, SpeciesDetail, SpeciesRow, TreeData, WorldInfo } from '../worker/protocol.ts';
 import { DEFAULT_SPEED_INDEX } from '../worker/protocol.ts';
 import { eraLabel, formatRate, formatYear } from './format.ts';
-import { loadLayout, type Layout, type PanelId } from './layout.ts';
+import { loadShell, type PanelId, type Shell, type WorkspaceId } from './shell.ts';
+import type { MomentState } from './clock.ts';
 import type { Overrides, Probe, TierConfig } from './tiers.ts';
 
 export const worldInfo = signal<WorldInfo | null>(null);
@@ -28,6 +29,8 @@ export const cellInfo = signal<CellInfo | null>(null);
 export const selectedSpecies = signal(-1);
 export const speciesRows = signal<SpeciesRow[]>([]);
 export const speciesDetail = signal<SpeciesDetail | null>(null);
+/** The whole tree of life, while the tree workspace is open. */
+export const tree = signal<TreeData | null>(null);
 export const hover = signal<{ x: number; y: number; cell: number } | null>(null);
 /** The layer state: one base map plus overlays with opacity, and the view (globe or flat map). */
 export const layers = signal<LayerState>(
@@ -60,7 +63,16 @@ export const tier = signal<(TierConfig & { auto: string }) | null>(null);
 export const globeStats = signal<GlobeStats | null>(null);
 export const simHelpers = signal(0);
 export const meshMs = signal(0);
-export const layout = signal<Layout>(loadLayout());
+export const shell = signal<Shell>(loadShell(typeof localStorage === 'undefined' ? null : localStorage));
+/** A full-screen workspace (species atlas, tree of life, timeline, tech, saves), or none. */
+export const workspace = signal<WorkspaceId | null>(null);
+/** Where the floating inspector card points (canvas px of the inspected place), or none. */
+export const inspectCard = signal<{ x: number; y: number } | null>(null);
+export const paletteOpen = signal(false);
+/** Slow the clock down by itself for historic moments (clock.ts). */
+export const autoSlow = signal(true);
+/** The moment the clock is lingering on, and the speed it returns to afterwards. */
+export const moment = signal<MomentState | null>(null);
 export const uiMode = signal<'regular' | 'compact'>('regular');
 export const sheet = signal<{ panel: PanelId; snap: number } | null>(null);
 export const page = signal<PanelId | null>(null);

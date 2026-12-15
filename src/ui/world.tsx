@@ -17,7 +17,7 @@ export function WorldLabels() {
       const g = controller.globe;
       const div = host.current;
       if (!g || !div) return;
-      const list = S.chromeHidden.value ? [] : g.beaconLabels();
+      const list = g.beaconLabels();
       const seen = new Set<number>();
       for (const b of list) {
         seen.add(b.id);
