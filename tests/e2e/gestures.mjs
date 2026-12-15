@@ -352,6 +352,12 @@ export async function runGestures(browser, BASE, check, info) {
     await pg.goto(`${BASE}#${CODE}`);
     await pg.waitForFunction(() => window.worldgen?.globe?.isReady && window.worldgenState?.worldInfo.value, null, { timeout: 120000, polling: 100 });
     await pg.evaluate(() => window.worldgen.pause());
+    // the World drawer opens on a first visit and the globe eases into the space it leaves: let
+    // that settle, or the moving view offset would read as grab error
+    await pg.waitForFunction(() => {
+      const c = window.worldgen.globe.cam;
+      return Math.abs(c.offX - c.wantOffX) < 0.3 && Math.abs(c.offY - c.wantOffY) < 0.3;
+    }, null, { timeout: 30000, polling: 100 });
     const point = (x, y) =>
       pg.evaluate(([x, y]) => {
         const cam = window.worldgen.globe.cam;
