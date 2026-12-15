@@ -433,7 +433,7 @@ try {
       if (!(await state(page, () => window.worldgenState.paletteOpen.value))) await page.keyboard.press('Control+k');
       focused = await paletteFocused();
     }
-    let viaPalette = 'palette never took focus';
+    let viaPalette = 'palette never took focus ' + JSON.stringify(await page.evaluate(() => ({ open: window.worldgenState.paletteOpen.value, n: document.querySelectorAll('.palette').length, ae: `${document.activeElement?.tagName}.${document.activeElement?.className}`, help: window.worldgenState.helpOpen.value, hidden: window.worldgenState.chromeHidden.value })));
     if (focused) {
       await page.keyboard.type('elevation map');
       await sleep(150);
@@ -445,20 +445,30 @@ try {
     await page.evaluate(() => (window.worldgenState.paletteOpen.value = false));
     await page.keyboard.press('1');
 
-    // the clock slows down for a historic moment, then goes back to the chosen speed
-    await page.evaluate(() => {
-      const S = window.worldgenState;
-      S.autoSlow.value = true;
-      window.worldgen.setSpeed(5);
-      window.worldgen.noteMoments([{ seq: 0, type: 'mass_extinction', year: S.simYear.value, data: {}, actors: [], places: [] }]);
-    });
-    await sleep(200);
-    const slowed = await page.evaluate(() => ({ i: window.worldgenState.speedIndex.value, m: window.worldgenState.moment.value }));
-    const chip = await page.locator('[data-testid=moment]').count();
-    await page.evaluate(() => window.worldgen.endMoment(true));
-    await sleep(100);
-    const back = await state(page, () => window.worldgenState.speedIndex.value);
-    check('clock: a historic moment slows time to 1 Myr/s and returns to the chosen speed', slowed.i === 1 && !!slowed.m && chip === 1 && back === 5, `5 → ${slowed.i} (${slowed.m?.label}) → ${back}`);
+    // the clock slows down for a historic moment, then goes back to the chosen speed. Once a mind
+    // has appeared (TESTWRLD gets one while the checks run) the clock is capped at 1 Myr/s instead
+    const sapientEra = await state(page, () => !!window.worldgenState.frameStats.value.life?.sapientEver);
+    if (!sapientEra) {
+      await page.evaluate(() => {
+        const S = window.worldgenState;
+        S.autoSlow.value = true;
+        window.worldgen.setSpeed(5);
+        window.worldgen.noteMoments([{ seq: 0, type: 'mass_extinction', year: S.simYear.value, data: {}, actors: [], places: [] }]);
+      });
+      await sleep(200);
+      const slowed = await page.evaluate(() => ({ i: window.worldgenState.speedIndex.value, m: window.worldgenState.moment.value }));
+      const chip = await page.locator('[data-testid=moment]').count();
+      await page.evaluate(() => window.worldgen.endMoment(true));
+      await sleep(100);
+      const back = await state(page, () => window.worldgenState.speedIndex.value);
+      check('clock: a historic moment slows time to 1 Myr/s and returns to the chosen speed', slowed.i === 1 && !!slowed.m && chip === 1 && back === 5, `5 → ${slowed.i} (${slowed.m?.label}) → ${back}`);
+    } else {
+      await page.evaluate(() => window.worldgen.setSpeed(5));
+      await sleep(200);
+      const capped = await state(page, () => window.worldgenState.speedIndex.value);
+      const fasterOff = await page.getByRole('button', { name: 'Faster' }).isDisabled();
+      check('clock: with a sapient species the clock runs at most 1 Myr/s (Faster is off)', capped === 1 && fasterOff, `asked 5, runs ${capped}; Faster disabled ${fasterOff}`);
+    }
     await page.evaluate(() => {
       window.worldgenState.autoSlow.value = false;
       window.worldgen.setSpeed(3);
