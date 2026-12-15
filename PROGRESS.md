@@ -81,7 +81,7 @@ Session 5 adds kyr/s speeds with the peoples' short ticks (100 yr life, 1 yr peo
 - Phone: [tree of life](docs/screenshots/m4/phone-412x915-tree.png).
 
 **Honest notes (review stages).
-- **No sapient species was seen on the test seeds** (BBBBBBBB, EARTH002 and the 12-seed sweep by 2.5 Gyr; LIFE0001 reaches sapience at 3.6 Gyr). So the beacon's *look* with a real sapient species was checked by following a selected species, which uses the same path. The unit test forces the sapient case.
+- **Minds are rare and late.** None appeared on BBBBBBBB, EARTH002 or the 12-seed XS sweep by 2.5 Gyr. LIFE0001 reaches sapience at 3.6 Gyr, and TESTWRLD (size M) between 2.5 and 2.75 Gyr (*Gozillequogops voides*). That world gave the [beacon shot](docs/screenshots/m4/ui-sapient-beacon.png) and the e2e's sapient-era clock check: the gold label reads from orbit and the clock holds at 1 Myr/s. Its migration trail over a long run has not been watched (it needs the sim playing for many minutes in the sapient era).
 - **The era cap and auto-slow** are unit-tested (`shell.test.ts`), and the e2e drives a moment through `noteMoments`. They have not been watched on a device.
 - **The tree canvas** draws only visible rows. Layout of a 3,500-species tree (more than any 4 Gyr world here) takes 3–4 ms in Node; not measured on the Pixel.
 - **The inspector card** stays where it opened; its dot follows the place every frame (`screenPoint`) and hides when the place turns to the far side.
