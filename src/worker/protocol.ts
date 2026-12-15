@@ -107,6 +107,8 @@ export interface LayerRequest {
   flows: string[];
   /** The selected species (for its range layers), or −1. */
   species?: number;
+  /** The selected species to follow with a beacon whatever layers are on (§3.6b), or −1. */
+  follow?: number;
 }
 
 /** A species named in a list or a link. */

@@ -133,7 +133,7 @@ export class Controller {
     g.setProjection(L.projection);
     g.setFlatLight(L.flatLight);
     g.setViewMode(L.view);
-    const req = layerRequest(act, species);
+    const req = { ...layerRequest(act, species), follow: species };
     const key = JSON.stringify(req);
     if (key !== this.layerKey) {
       this.layerKey = key;

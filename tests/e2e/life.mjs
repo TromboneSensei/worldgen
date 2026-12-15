@@ -199,7 +199,9 @@ export async function runLife(browser, BASE, check, info, OUT) {
   const beacon = await page.evaluate(() => ({ n: window.worldgen.globe.beacons.count, labels: [...document.querySelectorAll('.world-label')].map((e) => e.textContent) }));
   check('life on the map: the selected species is followed by a beacon with its name', beacon.n >= 1 && beacon.labels.some((t) => t.includes(pick.name)), `${beacon.n} beacon(s), labels ${beacon.labels.join(', ')}`);
   await shot(page, 'life-on-the-map');
-  await page.locator('.world-label').first().click();
+  // a world with a mind has its label too: click the followed species' own
+  const label = page.locator('.world-label', { hasText: pick.name }).first();
+  if (await label.count()) await label.click({ timeout: 10000 }).catch(() => {});
   await sleep(500);
   const viaLabel = await page.evaluate(() => window.worldgenState.selectedSpecies.value);
   check('life on the map: clicking a species label opens its record', viaLabel === pick.id, `selected ${viaLabel}`);

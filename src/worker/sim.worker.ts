@@ -123,7 +123,7 @@ function sendFrame(now: number): void {
   const frame = buildFrame(sim.world, { tickMs: tickMsAvg, yearsPerSecond: achievedRate(now) });
   const transfer = frameTransferables(frame);
   if (sim.world.life) {
-    const v = lifeWatch.update(sim.world, layerReq.species ?? -1);
+    const v = lifeWatch.update(sim.world, layerReq.follow ?? layerReq.species ?? -1);
     frame.beacons = v.beacons;
     frame.cues = v.cues;
   }
