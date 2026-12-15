@@ -197,6 +197,8 @@ export class Globe {
       uMode: { value: 0 },
       uSunDir: { value: sun },
       uSunColor: { value: new THREE.Color(1.0, 0.96, 0.9).multiplyScalar(1.25) },
+      /** Light on the night side, as a share of the sun (shaders: the night fill). */
+      uNightFill: { value: 0.42 },
       uSun2Dir: { value: new THREE.Vector3(-0.8, 0.1, -0.6).normalize() },
       uSun2Color: { value: new THREE.Color(0, 0, 0) },
       uAtmoColor: { value: new THREE.Color(0.16, 0.36, 0.86) },

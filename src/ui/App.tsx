@@ -692,7 +692,7 @@ function useGlobeInput(): void {
     let grab: { p: import('three').Vector3; r: number } | null = null;
     let two: Two | null = null;
     let hadTwo = false;
-    let dtap: { x: number; y: number; alt0: number; moved: boolean; p: import('three').Vector3 | null } | null = null;
+    let dtap: { x: number; y: number; alt0: number; moved: boolean; p: import('three').Vector3 | null; r: number } | null = null;
     let lastTap: { t: number; x: number; y: number } | null = null;
     let downAt = 0;
     let lastEventAt = 0;
@@ -788,7 +788,7 @@ function useGlobeInput(): void {
         else if (e.pointerType !== 'mouse' && lastTap && e.timeStamp - lastTap.t < DOUBLE_TAP_MS && Math.hypot(x - lastTap.x, y - lastTap.y) < 40) {
           // second press of a double tap: a tap zooms in, a vertical drag zooms one-handed
           mode = 'dtap';
-          dtap = { x, y, alt0: gl.cam.alt, moved: false, p: gl.cam.hits(x, y) ? gl.cam.surfacePoint(x, y) : null };
+          dtap = { x, y, alt0: gl.cam.alt, moved: false, ...(gl.cam.hits(x, y) ? gl.cam.groundPoint(x, y) : { p: null, r: 1 }) };
         } else {
           mode = 'grab';
           startGrab(x, y);
@@ -913,7 +913,7 @@ function useGlobeInput(): void {
         if (Math.abs(y - dtap.y) > 8) dtap.moved = true;
         if (dtap.moved) {
           cam.setAlt(dtap.alt0 * Math.exp(-(y - dtap.y) * 0.008)); // drag down: zoom in
-          if (dtap.p) cam.putUnder(dtap.p, dtap.x, dtap.y, 1, true);
+          if (dtap.p) cam.putUnder(dtap.p, dtap.x, dtap.y, dtap.r, true);
         }
       }
       gl.kick();

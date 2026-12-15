@@ -10,8 +10,9 @@ import * as S from './store.ts';
 import { effectiveConfig, type Overrides } from './tiers.ts';
 import { probeDevice } from './probe.ts';
 import { getPref, newWorldId, saveWorld, setPref, loadSnapshot, type WorldRecord } from './storage.ts';
-import { MAJOR_EVENTS, type WorldEvent } from '../sim/events.ts';
+import type { WorldEvent } from '../sim/events.ts';
 import { TemplateNarrator } from './interfaces.ts';
+import { AlertGate } from './alerts.ts';
 
 /** Globe marker per disaster kind: colour and final ring radius in planet radii. */
 const DISASTER_MARK: Partial<Record<WorldEvent['type'], { color: number; size: (e: WorldEvent) => number }>> = {
@@ -44,6 +45,8 @@ export class Controller {
   private statusAt = 0;
   private statusClock = 0;
   private narrator = new TemplateNarrator();
+  /** Which new events pop up as alerts (only the historic, with a cooldown; alerts.ts). */
+  private alerts = new AlertGate();
   private currentWorldId: string | null = null;
   private currentCreatedAt: number | undefined;
   private t0 = performance.now();
@@ -170,6 +173,7 @@ export class Controller {
       case 'world': {
         S.worldInfo.value = msg.info;
         S.events.value = [];
+        this.alerts.reset();
         S.selectedCell.value = -1;
         S.cellInfo.value = null;
         this.globe.setWorld(msg.info);
@@ -227,10 +231,8 @@ export class Controller {
           const mk = DISASTER_MARK[e.type];
           if (mk && e.places.length > 0 && e.year >= latest - 10e6) this.globe.addMarker(e.places[0].cell, mk.color, mk.size(e));
         }
-        for (const e of msg.events) {
-          if (MAJOR_EVENTS.has(e.type) && e.type !== 'world_created' && e.tier !== 'B') {
-            this.narrator.narrateEvent(e, { worldName: name, nameOf: () => '' }).then((t) => S.toast(t, 6000));
-          }
+        for (const e of this.alerts.take(msg.events, performance.now())) {
+          this.narrator.narrateEvent(e, { worldName: name, nameOf: () => '' }).then((t) => S.toast(t, 6000));
         }
         return;
       }

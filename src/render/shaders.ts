@@ -273,11 +273,12 @@ uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uAtmoColor;
 uniform vec3 uPlaceholder;
+uniform float uNightFill;
 void main() {
   vec3 G = normalize(vG);
   float geoDay = smoothstep(-0.12, 0.18, dot(G, uSunDir));
   float wrap = clamp((dot(G, uSunDir) + 0.15) / 1.15, 0.0, 1.0);
-  vec3 lit = uPlaceholder * (uSunColor * wrap * geoDay + vec3(0.020, 0.028, 0.045) + uAtmoColor * 0.06 * geoDay);
+  vec3 lit = uPlaceholder * (uSunColor * wrap * geoDay + uSunColor * uNightFill * (1.0 - 0.75 * geoDay) + vec3(0.020, 0.028, 0.045) + uAtmoColor * 0.06 * geoDay);
   vec3 x = lit * 1.35;
   vec3 tm = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
   fragColor = vec4(pow(clamp(tm, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
@@ -317,6 +318,7 @@ uniform float uTime;
 uniform float uDetail; // detail octaves scale (0..1)
 uniform int uMode;
 uniform vec3 uSunDir;
+uniform float uNightFill;
 uniform vec3 uSunColor;
 uniform vec3 uSun2Dir;
 uniform vec3 uSun2Color;
@@ -434,6 +436,13 @@ void main() {
     light *= 1.0 - 0.55 * cd;
   }
   vec3 ambient = vec3(0.020, 0.028, 0.045) + uAtmoColor * 0.06 * max(geoDay, geoDay2);
+  // Night fill (session 2, after the Chromebook and Pixel review: a black night half could not be
+  // read and made no sense for a map of the whole world). The night hemisphere is lit by a soft,
+  // sky-like light at uNightFill of the sun, shaded by slope (steep ground facing away from the
+  // local vertical is darker), so relief still reads; it fades to a quarter on the day side.
+  float dayMax = max(geoDay, geoDay2);
+  float nightK = uNightFill * (1.0 - 0.75 * dayMax);
+  vec3 fill = uSunColor * nightK * (0.55 + 0.45 * clamp(dot(N, G), 0.0, 1.0));
 
   vec3 col;
   vec3 emissive = vec3(0.0);
@@ -504,7 +513,7 @@ void main() {
     if (water && uMode != 2 && uMode != 6) col *= 0.8;
   }
 
-  vec3 lit = col * (light + ambient) + emissive;
+  vec3 lit = col * (light + ambient + fill) + emissive;
   if (uMode != 0) lit = col * (0.35 + 0.65 * (wrap * 0.8 + 0.2)) + emissive;
 
   if (uMode == 0 && (water || lake > 0.5) && uSurfaceK <= 1300.0) {
@@ -528,12 +537,12 @@ void main() {
   float camAlt = length(cameraPosition) - 1.0;
   float rayLen = length(cameraPosition - vWorldPos);
   float haze = mix(0.75 * (1.0 - exp(-rayLen / 1.4)), pow(rim, 3.0) * 0.75, smoothstep(0.25, 0.9, camAlt));
-  lit = mix(lit, uAtmoColor * (0.25 + 0.75 * max(geoDay, geoDay2)), haze * (uMode == 0 ? 1.0 : 0.3));
+  lit = mix(lit, uAtmoColor * (0.25 + 0.75 * max(dayMax, nightK)), haze * (uMode == 0 ? 1.0 : 0.3));
   // fade in from the placeholder planet
   if (uFade < 1.0) {
     float geoDayP = smoothstep(-0.12, 0.18, dot(G, uSunDir));
     float wrapP = clamp((dot(G, uSunDir) + 0.15) / 1.15, 0.0, 1.0);
-    vec3 ph = uPlaceholder * (uSunColor * wrapP * geoDayP + vec3(0.020, 0.028, 0.045) + uAtmoColor * 0.06 * geoDayP);
+    vec3 ph = uPlaceholder * (uSunColor * wrapP * geoDayP + uSunColor * uNightFill * (1.0 - 0.75 * geoDayP) + vec3(0.020, 0.028, 0.045) + uAtmoColor * 0.06 * geoDayP);
     lit = mix(ph, lit, uFade);
   }
 
@@ -673,9 +682,10 @@ out vec4 fragColor;
 uniform vec3 uSunDir;
 uniform float uOpacity;
 uniform float uRiverFade;
+uniform float uNightFill;
 void main() {
   float s = clamp(log(vFlow / 40.0) / log(200.0), 0.0, 1.0);
-  float day = 0.25 + 0.75 * smoothstep(-0.12, 0.2, dot(vG, uSunDir));
+  float day = max(0.25, 1.4 * uNightFill) + (1.0 - max(0.25, 1.4 * uNightFill)) * smoothstep(-0.12, 0.2, dot(vG, uSunDir));
   vec3 c = mix(vec3(0.16, 0.36, 0.55), vec3(0.30, 0.58, 0.86), s) * day;
   fragColor = vec4(c, (0.35 + 0.65 * s) * uOpacity * uRiverFade);
 }
@@ -722,6 +732,7 @@ uniform float uTime;
 uniform float uFade;
 uniform float uCloudR;
 uniform float uDetail;
+uniform float uNightFill;
 void main() {
   vec3 d = normalize(vD);
   if (vCover < 0.08) discard; // no cloud the sim knows of: skip the noise
@@ -732,7 +743,7 @@ void main() {
   float day = smoothstep(-0.18, 0.25, sun);
   // thick cloud is brighter on top and a little darker where it is densest (self-shadow)
   vec3 lit = uSunColor * (0.35 + 0.65 * clamp((sun + 0.1) / 1.1, 0.0, 1.0)) * day * (1.0 - 0.25 * dens) + uAtmoColor * 0.05 * (0.1 + 0.9 * day);
-  lit += vec3(0.002, 0.003, 0.005); // night: barely there
+  lit += uSunColor * uNightFill * 0.85 * (1.0 - 0.75 * day); // night fill, as on the ground
   // clouds thin out as the camera comes down to them (no wall of fog in a flyover)
   float camR = length(cameraPosition);
   float near = smoothstep(0.004, 0.05, abs(camR - uCloudR)) * smoothstep(0.0, 0.08, length(cameraPosition - vWorldPos));

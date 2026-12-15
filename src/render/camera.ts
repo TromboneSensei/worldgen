@@ -8,9 +8,19 @@
 // Live finger input changes the frame directly, with no easing. Grabbing is exact: a grabbed
 // surface point P is kept under the finger by rotating the whole camera rig about the
 // planet's centre by the minimal rotation that takes the point now under the finger (Q) to P.
-// That is a rigid motion, so it is exact at every altitude, tilt and view offset. Beyond the
-// globe's silhouette the finger is mapped past the limb onto the far side, so a drag that
-// leaves the globe keeps turning it smoothly.
+// Beyond the globe's silhouette the finger is mapped past the limb onto the far side, so a drag
+// that leaves the globe keeps turning it smoothly.
+//
+// The ground-radius rule (do not regress): P and Q lie on the sphere whose radius is the
+// *displayed ground* where the finger first touched (Globe.groundRadiusAt, or ground() here),
+// never the unit sphere: with exaggerated relief the ground sits up to ~1 % of a radius above
+// it, which at a low, tilted view is several times the camera's height. And the rotation alone
+// is not rigid: place() rebuilds the camera from the ground height under the new target and
+// lifts it clear of the ground beneath it, and both change as the view moves. A single
+// rotation then left the point up to hundreds of px off the finger, and a drag toward rising
+// ground or the horizon barely moved ("one-sided" panning on a Pixel 9a, session 2). So
+// putUnder repeats the solve (rotate, place, cast the finger's ray again) until P is under the
+// finger.
 //
 // Animated moves (fly-to, keyboard, wheel, double-tap) ease toward a target. Anchored zooms
 // (wheel, pinch, double-tap) keep the surface point under a screen position fixed while the
@@ -23,6 +33,12 @@ const FLING_TAU = 0.55; // s, decay of a fling
 const FLING_WINDOW = 80; // ms of motion used to measure release velocity
 const FLING_PAUSE = 45; // ms without motion before release: no fling
 const EASE_TAU = 0.11; // s
+/** Most solve passes in putUnder (two or three are usual; low tilted views over relief need more). */
+const PUT_UNDER_PASSES = 6;
+/** s, how fast frozen ground heights return to the terrain after a gesture. */
+const GROUND_RELAX_TAU = 0.25;
+/** Planet radii: the camera never comes closer than this to the real ground, even mid-gesture. */
+const GROUND_SAFE = 0.00025;
 const NORTH = new THREE.Vector3(0, 1, 0);
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
@@ -53,6 +69,13 @@ export class GlobeCamera {
   alt = 2.7;
   tilt = 0;
   dragging = false;
+  /**
+   * Ground heights frozen for a live gesture (ground-radius rule, header): the target's ground
+   * radius and the ground under the camera. With them fixed, place() is a rigid function of q,
+   * so a grab is exact; after release they ease back to the terrain (GROUND_RELAX_TAU).
+   */
+  private holdT: number | null = null;
+  private holdG: number | null = null;
   reducedMotion = false;
   /** True until the user zooms: the altitude then follows the viewport so the whole globe fits. */
   autoFit = true;
@@ -136,6 +159,7 @@ export class GlobeCamera {
   }
 
   setView(v: Partial<ViewState>, instant = false): void {
+    if (!this.dragging) this.holdT = this.holdG = null;
     const cur = this.view(true);
     const lat = v.lat ?? cur.lat, lon = v.lon ?? cur.lon;
     const dir = new THREE.Vector3(Math.sin(lon) * Math.cos(lat), Math.sin(lat), Math.cos(lon) * Math.cos(lat));
@@ -246,25 +270,48 @@ export class GlobeCamera {
    */
   putUnder(p: THREE.Vector3, x: number, y: number, r = 1, keepHeading = false): void {
     const h0 = keepHeading ? this.heading : 0;
-    const qp = this.surfacePoint(x, y, r);
     const axis = p.clone().normalize();
-    this.q.premultiply(new THREE.Quaternion().setFromUnitVectors(qp.normalize(), axis)).normalize();
-    if (keepHeading && Math.abs(this.up.y) < 0.995) {
-      for (let i = 0; i < 4; i++) {
-        let dh = this.heading - h0;
-        dh = Math.atan2(Math.sin(dh), Math.cos(dh));
-        if (Math.abs(dh) < 1e-9) break;
-        this.q.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, dh)).normalize();
+    const rot = new THREE.Quaternion();
+    // place() follows the ground, so the rig's rotation is not quite rigid: re-solve until the
+    // point is under the finger (each pass is much smaller than the last; 1e-7 rad ≈ 0.6 m)
+    for (let i = 0; i < PUT_UNDER_PASSES; i++) {
+      const qp = this.surfacePoint(x, y, r).normalize();
+      if (i > 0 && qp.angleTo(axis) < 1e-7) break;
+      this.q.premultiply(rot.setFromUnitVectors(qp, axis)).normalize();
+      if (keepHeading && Math.abs(this.up.y) < 0.995) {
+        for (let k = 0; k < 4; k++) {
+          let dh = this.heading - h0;
+          dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+          if (Math.abs(dh) < 1e-9) break;
+          this.q.premultiply(rot.setFromAxisAngle(axis, dh)).normalize();
+        }
       }
+      this.place();
     }
-    this.place();
     this.changed = true;
+  }
+
+  /**
+   * The displayed ground under a canvas pixel, by the ground-radius rule: the ray meets the
+   * sphere of the ground's radius there (two refinements of the radius from the unit sphere).
+   */
+  groundPoint(x: number, y: number): { p: THREE.Vector3; r: number } {
+    let r = 1;
+    let p = this.surfacePoint(x, y, r);
+    for (let i = 0; i < 2; i++) {
+      r = this.ground(p.clone().normalize());
+      p = this.surfacePoint(x, y, r);
+    }
+    return { p, r };
   }
 
   // ---------------------------------------------------------------- live input
   /** Starts a direct-manipulation gesture: stops animations and any fling. */
   beginGesture(): void {
     this.dragging = true;
+    // freeze the ground the rig rests on, at the heights place() uses now (so nothing moves)
+    this.holdT = this.ground(this.up);
+    this.holdG = this.ground(this.camera.position.clone().normalize());
     this.qT = this.altT = this.tiltT = null;
     this.anchor = null;
     this.omega.set(0, 0, 0);
@@ -338,7 +385,7 @@ export class GlobeCamera {
     this.altT = clamp(base * factor, MIN_ALT, MAX_ALT);
     this.omega.set(0, 0, 0);
     if (at && this.hits(at.x, at.y)) {
-      if (!this.anchor || Math.abs(this.anchor.x - at.x) > 2 || Math.abs(this.anchor.y - at.y) > 2) this.anchor = { p: this.surfacePoint(at.x, at.y), x: at.x, y: at.y, r: 1 };
+      if (!this.anchor || Math.abs(this.anchor.x - at.x) > 2 || Math.abs(this.anchor.y - at.y) > 2) this.anchor = { ...this.groundPoint(at.x, at.y), x: at.x, y: at.y };
     } else this.anchor = null;
     if (this.reducedMotion) this.update(0);
     this.changed = true;
@@ -371,6 +418,7 @@ export class GlobeCamera {
 
   /** Flies to look down at a world direction, keeping the heading unless one is given. */
   flyTo(dir: THREE.Vector3, alt?: number, heading?: number, tilt?: number): void {
+    if (!this.dragging) this.holdT = this.holdG = null;
     this.qT = GlobeCamera.frameAt(dir, heading ?? this.heading);
     if (alt !== undefined) {
       this.altT = clamp(alt, MIN_ALT, MAX_ALT);
@@ -394,7 +442,7 @@ export class GlobeCamera {
 
   isMoving(): boolean {
     return (
-      this.changed || this.qT !== null || this.altT !== null || this.tiltT !== null || this.omega.lengthSq() > 0 ||
+      this.changed || (!this.dragging && this.holdT !== null) || this.qT !== null || this.altT !== null || this.tiltT !== null || this.omega.lengthSq() > 0 ||
       Math.abs(this.offX - this.wantOffX) > 0.3 || Math.abs(this.offY - this.wantOffY) > 0.3
     );
   }
@@ -410,6 +458,14 @@ export class GlobeCamera {
       if (this.omega.length() < 0.004) this.omega.set(0, 0, 0);
     }
     const k = this.reducedMotion || dt === 0 ? 1 : 1 - Math.exp(-dt / EASE_TAU);
+    // after a gesture, the frozen ground heights ease back to the terrain
+    if (!this.dragging && this.holdT !== null && this.holdG !== null) {
+      const kr = this.reducedMotion ? 1 : 1 - Math.exp(-dt / GROUND_RELAX_TAU);
+      const gT = this.ground(this.up), gC = this.ground(this.camera.position.clone().normalize());
+      this.holdT += (gT - this.holdT) * kr;
+      this.holdG += (gC - this.holdG) * kr;
+      if (Math.abs(gT - this.holdT) < 1e-7 && Math.abs(gC - this.holdG) < 1e-7) this.holdT = this.holdG = null;
+    }
     const kz = this.reducedMotion || dt === 0 ? 1 : 1 - Math.exp(-dt / (EASE_TAU * 1.6));
     if (this.qT) {
       this.q.slerp(this.qT, k);
@@ -451,10 +507,14 @@ export class GlobeCamera {
   place(): void {
     const up = this.up, fwd = this.fwd;
     const tilt = this.tilt;
-    const target = up.clone().multiplyScalar(this.ground(up));
+    const target = up.clone().multiplyScalar(this.holdT ?? this.ground(up));
     const pos = target.clone().addScaledVector(up, this.alt * Math.cos(tilt)).addScaledVector(fwd, -this.alt * Math.sin(tilt));
-    // stay above the ground under the camera as well as above the target
-    const minR = this.ground(pos.clone().normalize()) + Math.max(0.0006, this.alt * 0.25);
+    // stay above the ground under the camera as well as above the target; during a gesture
+    // against the frozen ground (rigid), but never closer than GROUND_SAFE to the real ground
+    const gCam = this.ground(pos.clone().normalize());
+    const minR = this.holdG !== null
+      ? Math.max(this.holdG + Math.max(0.0006, this.alt * 0.25), gCam + GROUND_SAFE)
+      : gCam + Math.max(0.0006, this.alt * 0.25);
     if (pos.length() < minR) pos.setLength(minR);
     const camUp = up.clone().multiplyScalar(Math.sin(tilt)).addScaledVector(fwd, Math.cos(tilt)).normalize();
     const cam = this.camera;

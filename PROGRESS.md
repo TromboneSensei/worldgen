@@ -16,7 +16,9 @@ Read this first every session. Then check that the session's model and effort ma
 
 ## Where things stand (end of session 2)
 
-**Session 2 is finished: Parts A, B and C are built.** Every M2 "done when" item that this sandbox can check is met and tested (table below). The one it cannot check is the frame budget on the two real devices. **So neither M1 nor M2 is claimed done** until the Chromebook and Pixel 9a numbers come back (see "To close M1 and M2"). Deployed to `main` (the live site) from `claude/charming-allen-xi6i2k`.
+**Session 2 is finished: Parts A, B and C are built.** Every M2 "done when" item is met and tested (table below) except one detail of the frame budget: **the Pixel 9a runs at ~60 fps (16.7 ms, dips to 58–59 fps) against its 33 ms budget, and the Chromebook runs a little under 60 fps with dips to 53 fps** (the readout is a ~10-frame average, so ~18.9 ms for a short stretch, about 13 % over its 16.7 ms budget). M1 and M2 are therefore done on the phone tier and within a few ms on the Chromebook; see "To close M1 and M2" for what would close the gap. Deployed to `main` (the live site) from `claude/charming-allen-xi6i2k`.
+
+**Device review fixes (after the first device run):** touch panning no longer goes one-sided or stalls after zooming in or while the world generates (the camera rig is held rigid during a gesture; DESIGN §5.2); the night side is lit in natural colour; only historic events pop up as alerts (one per 30 s at most).
 
 **How the research report is used** is set in DESIGN.md §11.1: Earth bands judge the Earth preset only, and constants change only for a stated physical reason. The farming gate is a **food-surplus gate**: farming, herding or fishing with a steady food income lets a settlement begin (validator and unit test). **Long-term architecture is locked in DESIGN.md §2.6.** No history layer (life, peoples, languages, claims, encyclopedia) is started; they stay in their sessions.
 
@@ -31,7 +33,7 @@ Read this first every session. Then check that the session's model and effort ma
 | Raised relief with working height exaggeration | ✅ | CDLOD displaced terrain (Part A); render/pick agreement test over 5 stress worlds at ×1, ×10, ×50 and drained (`pick.test.ts`, 10,000 rays across the five worlds for each setting). |
 | Natural colour, seasons, clouds, atmosphere, lighting | ✅ | [June](docs/screenshots/m2/m2-season-jun.png) · [September](docs/screenshots/m2/m2-season-sep.png) · [December](docs/screenshots/m2/m2-season-dec.png) · [clouds](docs/screenshots/m2/m2-natural-clouds.png) · [cloud shadows](docs/screenshots/m2/m2-cloud-shadows-low-sun.png) · [ice age](docs/screenshots/m2/m2-ice-age.png) |
 | Zooms down to a tilted flyover | ✅ | New e2e checks: ~40 km above sunlit upland, tilt 1.48 rad, once the camera has stopped; the camera stays above the displayed ground, rays through the top of the frame miss the planet (sky) and rays through the bottom hit shaded ground ([flyover](docs/screenshots/m2/desktop-1366x768-flyover.png)). The tilt cap near the ground went from 77° to 87° to make this possible (Known issues). |
-| Within the frame budget on both device tiers | ❓ **needs the devices** | Software GL only here. Dynamic resolution and tiers exist; clouds are cheaper on phones (coarser shell, no cloud shadows). |
+| Within the frame budget on both device tiers | ✅ Pixel 9a · ⚠ Chromebook dips | **Measured on the devices (end of session 2):** Pixel 9a ~60 fps, 16.7 ms (dips 58–59 fps) against 33 ms; Chromebook a little under 60 fps, lowest 53 fps (~18.9 ms over ~10 frames) against 16.7 ms. Tier not yet reported. In this sandbox: software GL only. Dynamic resolution and tiers exist; clouds are cheaper on phones (coarser shell, no cloud shadows). |
 | The stress-test worlds all work | ✅ | 11 extremes at size T to 1 Gyr (`stress.test.ts`), with the M2 invariants added; a harsh dry Pangaea added. |
 
 ### Session 2, Part B (M2), what was built
@@ -70,12 +72,7 @@ Full table with bands in DESIGN.md §3.1a. Reproduce with `node scripts/worldsta
 
 ### To close M1 and M2
 
-Both milestones now wait only on device numbers. **Please open the live site on the reference Chromebook and on the Pixel 9a, let it run (auto-spin on the whole globe), press `D` (or More → Detail) and send:**
-1. fps and frame time (ms);
-2. the chosen tier (and the auto tier, if they differ);
-3. if you can, the same after zooming to a low tilted view (scroll or pinch in, right-drag or two-finger drag up to tilt).
-
-With those, `REFERENCE_KERNEL_MS = 80` and `REFERENCE_GPU_MP_PER_MS = 1.5` (estimates) get recalibrated and the budget is judged at the auto-chosen detail level.
+Device numbers so far (the user, end of session 2): **Pixel 9a ~60 fps (16.7 ms), dips to 58–59 fps; Chromebook a little under 60 fps, lowest seen 53 fps.** The phone is well inside its 33 ms budget. The Chromebook's dips are ~2 ms over its 16.7 ms budget for short stretches. Still wanted, to recalibrate `REFERENCE_KERNEL_MS = 80` and `REFERENCE_GPU_MP_PER_MS = 1.5` (estimates) and to find the dips' cause: the **tier** each device chose (Detail panel, `D` or More → Detail) and whether the Chromebook's dips come while the sim is playing (frame uploads) or also when paused. If the dips happen only while generating, the cheap fix is to spread frame uploads across frames; if paused too, the desktop-low tier's cloud octaves or `lodPx` come down a step.
 
 ## What exists
 
@@ -90,9 +87,9 @@ With those, `REFERENCE_KERNEL_MS = 80` and `REFERENCE_GPU_MP_PER_MS = 1.5` (esti
 
 ## Tests
 
-- `npm test`: 22 files, 123 tests (+1 long test, skipped by default). Last run (end of session 2): all pass. New this session: carbon cycle (8), disasters (7), render/pick agreement (4: 10,000 rays across five stress worlds for each of ×1, ×10, ×50 and drained), stress worlds to 1 Gyr with M2 invariants (11), drawn-state coherence (`display.test.ts`), rivers reach the sea or a basin, PET/GDD5 and biomes-match-climate.
+- `npm test`: 23 files, 126 tests (+1 long test, skipped by default). Last run (after the device-review fixes): all pass. New after the device review: `alerts.test.ts` (3). New this session: carbon cycle (8), disasters (7), render/pick agreement (4: 10,000 rays across five stress worlds for each of ×1, ×10, ×50 and drained), stress worlds to 1 Gyr with M2 invariants (11), drawn-state coherence (`display.test.ts`), rivers reach the sea or a basin, PET/GDD5 and biomes-match-climate.
 - `npm run test:long`: long determinism checkpoints (S size: 100 kyr, 1 Myr, 250 Myr, 1 Gyr; 0, 1 and 3 helper workers). Last run (end of session 2, after the last simulation change): 5 pass, 84 s.
-- `npm run e2e` (needs `npm run build` and Playwright; software GL unless `HARDWARE_GL=1`; `MILESTONE=m2` writes to `docs/screenshots/m2/`). Last run (end of session 2, the deployed build): 93 pass, 0 fail. New: three tilted-flyover checks (geometric). The compass check now waits for the camera ease to settle (it runs on frame time, and software-GL frames with clouds take ~0.5 s).
+- `npm run e2e` (needs `npm run build` and Playwright; software GL unless `HARDWARE_GL=1`; `MILESTONE=m2` writes to `docs/screenshots/m2/`). Last run (after the device-review fixes, the deployed build): 95 pass, 0 fail, including two new grab checks low and tilted over the highest land (0.00 px in all four directions). New: three tilted-flyover checks (geometric). The compass check now waits for the camera ease to settle (it runs on frame time, and software-GL frames with clouds take ~0.5 s).
 - `node scripts/worldstats.ts [size] [maxMyr] [stepMyr] [seeds…]`: the Earth-target diagnostics above, now with supercontinent breakups. `node scripts/mapdump.ts` + `python3 scripts/map2png.py`: elevation maps for eyeballing.
 
 ## Measurements (this sandbox; 4 cores; software GL)
@@ -118,7 +115,10 @@ Software GL rasterises on the CPU, so it blocks the main thread through GL back-
 
 ## Known issues and honest notes
 
-- **Device speed is unmeasured** (see "To close M1 and M2"). Dynamic resolution and tiers exist, but nothing has run on the real devices.
+- **Chromebook frame-time dips** to ~53 fps (see "To close M1 and M2"); the Pixel 9a is well inside its budget.
+- **Fixed after the device review: one-sided touch panning.** On a Pixel 9a, after zooming in or while the world generated, a drag went one-sided. Reproduced here: at a low tilted view over relief the grabbed point drifted up to 320 px off the finger, and a drag toward the horizon moved 3.5 km where 14 km were due. Cause: the grab sphere was already the displayed ground, but `place()` re-fitted the camera to the terrain (target height and the lift over the ground under the camera) after each step, so the rig's rotation was not rigid. Both heights are now frozen for a gesture and ease back after release, and `putUnder` iterates; the probe reads 0.0 px in all four directions at three altitudes. Two e2e grab checks fly low over the highest land. Remaining: with the sim playing and the camera at ~38 km tilted 80°, fast uplift under the camera can lift it mid-drag (a safety floor), and the finger then slips up to ~90 px; the drag still moves freely.
+- **Fixed after the device review: the black night side.** Natural colour now lights the night side with a soft fill (0.42 of the sun), so the whole world can be read. City lights (session 6) will need a toggle or a darker night.
+- **Fixed after the device review: too many alerts.** Every tier-A disaster was toasted, and a fast deep-time run logs about one notable disaster per kind per tick. Only historic events alert now (`src/app/alerts.ts`, unit-tested); all still go to the event log.
 - **Hypsometry** (12 seeds): too much land below 200 m (35–41 % vs 22–30 %), median and mean a little low, above 3 km slightly high, endorheic land low (7–12 % vs 15–22 %). Session 9, on the 100-world batch.
 - **Dry interiors**: generated worlds average 0.40 of the coast's rain 1,500–2,500 km inland (band ≥ 0.45; the flat test continent gets 0.62–0.72). Monsoons and meridional eddy flux are not modelled.
 - **Supercontinent cycle is churny**: 11 of 12 seeds form and break up within ~1 Gyr and the average time assembled is in band, but many assemblies last only one 50 Myr checkpoint, and any change anywhere reshuffles each seed's history. Session 9: tune `MANTLE_STEER`, `SUTURE_CONTACT` and the rift heat on the batch.
@@ -142,6 +142,6 @@ Branches: work happens on `claude/charming-allen-xi6i2k` and is pushed to `main`
 
 ## Next
 
-**If the device numbers show both tiers within budget, M1 and M2 are done and the next session is 3: Sonnet, high effort — visual modes and flat maps (plan in DESIGN §5.5). Paste: "Read PROGRESS.md and continue."**
+**Next session: 3, Sonnet, high effort — visual modes and flat maps (plan in DESIGN §5.5).** Start it by closing the Chromebook dips (see "To close M1 and M2": ask for the tier and whether dips come while playing), then build M3. Paste: "Read PROGRESS.md and continue."
 
-**If either device misses its budget, the next session is another Opus, high effort, for performance only:** recalibrate `REFERENCE_KERNEL_MS` and `REFERENCE_GPU_MP_PER_MS` from the numbers, then cut cost where the device is slow (cloud octaves and shell, terrain `lodPx`, normals tier, dynamic-resolution floor), re-run the suites and re-deploy before session 3.
+**Then session 4, Opus, high effort — life (DESIGN §3.6).** Keep it a separate session: it is new simulation with determinism risk.

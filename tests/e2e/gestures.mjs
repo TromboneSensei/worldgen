@@ -103,7 +103,22 @@ export async function runGestures(browser, BASE, check, info) {
     { name: 'zoomed in and tilted', v: { lat: -0.4, lon: 2.4, heading: 1.0, tilt: 1.0, alt: 0.15 } },
     { name: 'mid altitude, tilted', v: { lat: 0.9, lon: -2.0, heading: 0, tilt: 0.5, alt: 0.8 } },
   ];
+  // low and steeply tilted over the highest land: the camera rests on exaggerated relief as tall
+  // as its own height (session 2: a single rotation left the point up to 320 px off the finger
+  // and a drag toward the horizon barely moved; DESIGN §5.2, the ground-radius rule)
+  for (const [alt, tilt, label] of [[0.012, 1.0, 'low over high ground, tilted 57°'], [0.006, 1.4, 'very low over high ground, tilted 80°']]) {
+    const v = await page.evaluate(([alt, tilt]) => {
+      const g = window.worldgen.globe, a = g.lastFrame.texA, cf = g.lastFrame.texC, N = window.worldgenState.worldInfo.value.N;
+      const E = [];
+      for (let c = 0; c < N; c++) if (cf[c * 4 + 3] & 1) E.push([a[c * 4], c]);
+      E.sort((p, q) => q[0] - p[0]);
+      const d = g.toWorld(g.cellDirection(E.length ? E[Math.floor(E.length * 0.02)][1] : 0)).normalize();
+      return { lat: Math.asin(d.y), lon: Math.atan2(d.x, d.z), heading: 1.0, tilt, alt };
+    }, [alt, tilt]);
+    starts.push({ name: label, v });
+  }
   const cx = 206, cy = 520;
+  // a 110 px drag covers ground in proportion to the altitude: a stalled direction moves ~0
   for (const st of starts) {
     let worst = 0, minMove = Infinity;
     for (const [dx, dy] of [[110, 0], [-110, 0], [0, 110], [0, -110]]) {
@@ -114,7 +129,7 @@ export async function runGestures(browser, BASE, check, info) {
       const u1 = await page.evaluate(() => window.__g.up());
       minMove = Math.min(minMove, ang(u0, u1));
     }
-    check(`grab: ${st.name}: point stays under the finger in all four directions`, worst <= TOL_PX && minMove > 0.002, `worst ${worst.toFixed(2)} px, least move ${(minMove * 57.3).toFixed(2)}°`);
+    check(`grab: ${st.name}: point stays under the finger in all four directions`, worst <= TOL_PX && minMove > 0.02 * st.v.alt, `worst ${worst.toFixed(2)} px, least move ${(minMove * 57.3).toFixed(3)}° (floor ${(0.02 * st.v.alt * 57.3).toFixed(3)}°)`);
   }
 
   // 2. a long vertical drag crosses the pole without stalling
