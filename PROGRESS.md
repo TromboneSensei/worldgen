@@ -269,6 +269,8 @@ Software GL rasterises on the CPU, so it blocks the main thread through GL back-
 
 GitHub Actions (`.github/workflows/deploy.yml`) deploys `main` to <https://trombonesensei.github.io/worldgen/>. Session 1's deploy (run 49250555043): typecheck, unit tests and build passed on GitHub's runner, and the `github-pages` deployment reported success at that URL. The sandbox cannot reach github.io, so the live page itself was checked only through the workflow result.
 
+Session 4's deploy: commit `6464ab3` on `main`, Actions run 49531122564 (typecheck, unit tests, build, Pages): success.
+
 Branches: work happens on `claude/charming-allen-xi6i2k` and is pushed to `main` at the end of a session. The first push to the empty repository made `claude/charming-allen-xi6i2k` the default branch; the sandbox cannot change repository settings, so set the default back to `main` in Settings → General if you want it.
 
 ## Next
