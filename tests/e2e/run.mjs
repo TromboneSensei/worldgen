@@ -13,6 +13,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runGestures } from './gestures.mjs';
+import { runLayers } from './layers.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MILESTONE = process.env.MILESTONE ?? 'm1';
@@ -313,12 +314,12 @@ try {
     measurements['1366x768'] = await frameStats(page);
     const since = await page.evaluate(() => performance.now());
 
-    // map modes (keyboard 1–7)
-    for (const [key, name] of [['2', 'elevation'], ['3', 'plates'], ['4', 'temperature'], ['5', 'precipitation'], ['6', 'biomes']]) {
+    // map modes (keyboard 1–9: natural, elevation, relief, depth, temperature, rain, biome, zones, plates)
+    for (const [key, name] of [['2', 'elevation'], ['3', 'relief'], ['5', 'temperature'], ['6', 'precipitation'], ['7', 'biome'], ['9', 'plates']]) {
       await page.keyboard.press(key);
       await sleep(900);
       const mode = await state(page, () => window.worldgenState.mode.value);
-      check(`keyboard ${key} → ${name} mode`, mode === name || mode.startsWith(name.slice(0, 4)), mode);
+      check(`keyboard ${key} → ${name} mode`, mode === name, mode);
       await shot(page, `desktop-1366x768-${name}`);
     }
     await page.keyboard.press('1');
@@ -684,6 +685,9 @@ try {
 
   // ================================================================ gestures (grab-the-globe camera)
   await runGestures(browser, BASE, check, info);
+
+  // ================================================================ map modes, overlays, flat maps (M3)
+  await runLayers(browser, BASE, check, info, OUT);
 
   // ================================================================ phone landscape
   {

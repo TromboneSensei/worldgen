@@ -961,8 +961,13 @@ void main() {
     vec2 c0 = projForward(dir, uLon0);
     vec2 c1 = projForward(normalize(dir + t * 0.02), uLon0);
     vec2 c2 = projForward(normalize(dir + b * 0.02), uLon0);
-    vec2 tm = (c1 - c0) / 0.02;
-    vec2 bm = (c2 - c0) / 0.02;
+    // a glyph beside the seam: its tangent probe may land on the other side of the map; unwrap that
+    float rowW = 2.0 * projLonLat(vec2(PRJ_PI, asin(clamp(dir.z, -1.0, 1.0)))).x;
+    vec2 d1 = c1 - c0, d2 = c2 - c0;
+    if (abs(d1.x) > 0.5 * rowW) d1.x -= sign(d1.x) * rowW;
+    if (abs(d2.x) > 0.5 * rowW) d2.x -= sign(d2.x) * rowW;
+    vec2 tm = d1 / 0.02;
+    vec2 bm = d2 / 0.02;
     vec2 xy = c0 + (tm * shape.x + bm * shape.y) * sz;
     gl_Position = vec4((xy - uWin.xy) / uWin.zw * 2.0 - 1.0, -0.6, 1.0);
     vG = vec3(0.0, 0.0, 1.0);

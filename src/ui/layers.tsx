@@ -133,20 +133,25 @@ function setLayers(f: (s: S.LayerStateT) => S.LayerStateT): void {
   S.layers.value = f(S.layers.value);
 }
 
+/** The preset the user last chose or saved: when two presets hold the same layers, this one is "the" active one. */
+let lastPreset = '';
 function PresetBar() {
   const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
   const cur = S.layers.value;
   const all = S.allPresets.value;
-  const active = all.find((p) => JSON.stringify({ b: p.state.base, o: p.state.overlays }) === JSON.stringify({ b: cur.base, o: cur.overlays }));
+  const same = (p: { state: S.LayerStateT }) => JSON.stringify({ b: p.state.base, o: p.state.overlays }) === JSON.stringify({ b: cur.base, o: cur.overlays });
+  const active = all.find((p) => p.id === lastPreset && same(p)) ?? all.find((p) => !p.builtin && same(p)) ?? all.find(same);
   const apply = (id: string) => {
     const p = all.find((x) => x.id === id);
     if (!p) return;
+    lastPreset = id;
     // a preset sets the layers; the view (globe or flat map) stays as the user has it
     S.layers.value = { ...p.state, view: cur.view, projection: cur.projection, flatLight: cur.flatLight };
   };
   const save = () => {
     const list = withUserPreset(S.userPresets.value, name || 'My view', cur);
+    lastPreset = list[list.length - 1].id;
     S.userPresets.value = list;
     saveUserPresets(localStorage, list);
     setSaving(false);
