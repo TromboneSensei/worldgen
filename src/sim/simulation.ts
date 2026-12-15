@@ -148,7 +148,7 @@ export class Simulation {
     f.flowTo = o.flowTo;
     f.discharge = o.discharge;
     f.lake = o.lake;
-    this.world.shown = this.shownNext;
+    this.world.shown = this.shownNext ? { ...this.shownNext, pet: o.pet, gdd5: o.gdd5 } : null;
   }
 }
 

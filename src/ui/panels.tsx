@@ -7,7 +7,8 @@ import type { DockId, PanelId } from '../app/layout.ts';
 import * as S from '../app/store.ts';
 import { deleteWorld, listWorlds, type WorldRecord } from '../app/storage.ts';
 import { TIERS, TIER_ORDER, type TierId } from '../app/tiers.ts';
-import type { ModeName } from '../render/shaders.ts';
+import { LayersPanel as LayersPanelView } from './layers.tsx';
+import { thisLayerSections } from '../app/layerinfo.ts';
 import {
   SIZES, SIZE_LABEL, SLIDER_RANGE, STARTS, applyPreset, clampSettings, isValidSeed, normalizeCode, parseWorldCode, planetParams, worldCode,
   type Preset, type Sliders, type StartMode, type WorldSize,
@@ -193,58 +194,8 @@ export function newRandomWorld(): void {
 }
 
 // ---------------------------------------------------------------- Layers
-export const MODES: { id: ModeName; label: string; key: string; swatch: string }[] = [
-  { id: 'natural', label: 'Natural', key: '1', swatch: 'linear-gradient(135deg,#2c5d2a,#1b3a6b)' },
-  { id: 'elevation', label: 'Elevation', key: '2', swatch: 'linear-gradient(135deg,#0d2a5c,#5aa0d8,#3f8a44,#d8c98a,#fff)' },
-  { id: 'plates', label: 'Plates', key: '3', swatch: 'linear-gradient(135deg,#d77,#7d7,#77d)' },
-  { id: 'temperature', label: 'Temperature', key: '4', swatch: 'linear-gradient(135deg,#4038a8,#f0f0b0,#c02020)' },
-  { id: 'precipitation', label: 'Rain', key: '5', swatch: 'linear-gradient(135deg,#b38c4d,#58b36a,#2650c0)' },
-  { id: 'biome', label: 'Biomes', key: '6', swatch: 'linear-gradient(135deg,#e6c880,#3b8a33,#0d5a1a)' },
-  { id: 'crust', label: 'Crust', key: '7', swatch: 'linear-gradient(135deg,#c79e66,#33528c)' },
-];
-
-const LEGENDS: Partial<Record<ModeName, { bar: string; lo: string; hi: string }>> = {
-  elevation: { bar: 'linear-gradient(90deg,#08194f,#549ed6 45%,#33803f 50%,#d9cc73 65%,#8c5c38 82%,#f7f7f7)', lo: '−6 km', hi: '+5 km' },
-  temperature: { bar: 'linear-gradient(90deg,#4033a6,#3399e6 30%,#f2f2b3 60%,#f28c26 80%,#bf1a1a)', lo: '−40 °C', hi: '+35 °C' },
-  precipitation: { bar: 'linear-gradient(90deg,#b38c4d,#d9d98c 45%,#4db366 75%,#264dbf)', lo: '0 mm/yr', hi: '4000 mm/yr' },
-};
-
-function LayersPanel() {
-  const m = S.mode.value;
-  const lg = LEGENDS[m];
-  return (
-    <div>
-      <div class="modes" role="group" aria-label="Map mode">
-        {MODES.map((x) => (
-          <button class={`btn small ${m === x.id ? 'on' : ''}`} aria-pressed={m === x.id} onClick={() => (S.mode.value = x.id)} title={`${x.label} (${x.key})`}>
-            <span class="swatch" style={{ background: x.swatch }} />
-            {x.label}
-          </button>
-        ))}
-      </div>
-      {lg && (
-        <div class="legend" aria-label="Legend">
-          <div class="bar" style={{ background: lg.bar }} />
-          <div class="ends"><span>{lg.lo}</span><span>{lg.hi}</span></div>
-        </div>
-      )}
-      {m === 'plates' && <div class="hint" style={{ marginTop: '8px' }}>Each colour is one tectonic plate. {S.frameStats.value?.plates ?? 0} plates are active.</div>}
-      {m === 'crust' && <div class="hint" style={{ marginTop: '8px' }}>Tan: continental crust. Blue: oceanic crust.</div>}
-      <div class="section-title">Terrain</div>
-      <div class="slider">
-        <label for="exag">Height ×</label>
-        <input id="exag" type="range" min={1} max={50} step={1} value={S.exaggeration.value} onInput={(e) => (S.exaggeration.value = Number((e.target as HTMLInputElement).value))} />
-        <output for="exag">{S.exaggeration.value}×</output>
-      </div>
-      <label class="check"><input type="checkbox" checked={!S.oceansShown.value} onChange={(e) => (S.oceansShown.value = !(e.target as HTMLInputElement).checked)} /> Drain the oceans <kbd>O</kbd></label>
-      <label class="check"><input type="checkbox" checked={S.riversShown.value} onChange={(e) => (S.riversShown.value = (e.target as HTMLInputElement).checked)} /> Rivers</label>
-      <label class="check"><input type="checkbox" checked={S.cloudsShown.value} onChange={(e) => (S.cloudsShown.value = (e.target as HTMLInputElement).checked)} /> Clouds</label>
-      <label class="check"><input type="checkbox" checked={S.seasonCycle.value} onChange={(e) => (S.seasonCycle.value = (e.target as HTMLInputElement).checked)} /> Animate seasons (a typical year)</label>
-      <div class="hint" aria-live="polite">Season shown: {S.seasonLabel.value}{S.seasonCycle.value ? '' : S.seasonLabel.value === 'Annual mean' ? ' (time runs too fast for seasons)' : ''}</div>
-      <label class="check"><input type="checkbox" checked={S.autoSpin.value} disabled={S.reducedMotion.value} onChange={(e) => (S.autoSpin.value = (e.target as HTMLInputElement).checked)} /> Auto-spin{S.reducedMotion.value ? ' (off: reduced motion)' : ''}</label>
-    </div>
-  );
-}
+// The layer panel lives in layers.tsx.
+const LayersPanel = LayersPanelView;
 
 // ---------------------------------------------------------------- Inspector
 function InspectorPanel() {
@@ -265,6 +216,13 @@ function InspectorPanel() {
           <IconTarget size={14} /> Fly to
         </button>
       </div>
+      {thisLayerSections(c, S.layers.value).map((sec) => (
+        <div class="this-layer" data-section={sec.title}>
+          <div class="section-title" style={{ marginTop: '4px' }}>{sec.title}</div>
+          <dl class="kv">{sec.rows.map(([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>)}</dl>
+        </div>
+      ))}
+      <div class="section-title">Everything here</div>
       <dl class="kv">
         <dt>{water ? 'Depth' : 'Altitude'}</dt><dd>{formatElev(Math.abs(above))}</dd>
         <dt>Mean temperature</dt><dd>{c.tempMeanC.toFixed(1)} °C</dd>
@@ -289,6 +247,12 @@ export function flyToCell(cell: number): void {
   const g = controller.globe;
   const d = g.cellDirection(cell);
   if (!d) return;
+  if (g.view === 'flat') {
+    g.flatView.centerOn(Math.atan2(d.y, d.x), Math.asin(Math.max(-1, Math.min(1, d.z / d.length()))));
+    g.flatView.zoomAt(2, g.canvasSize().x / 2, g.canvasSize().y / 2);
+    g.flatChanged();
+    return;
+  }
   g.holdSpin(20000);
   g.cam.flyTo(g.toWorld(d), Math.min(g.cam.view(true).alt, 0.6));
 }

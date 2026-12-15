@@ -1,0 +1,278 @@
+// The layer system (DESIGN.md §5.5): one base mode plus overlays with opacity, legends and
+// presets. Pure data and functions, no DOM and no GL, so the registry is testable and later
+// milestones register their own layers here (species ranges, nations, routes…) without touching
+// the renderer's core: a fill layer supplies a worker-side colorizer, a line or glyph layer a
+// geometry builder, and every layer a legend and its inspector rows.
+
+import { BIOME_COLORS, PLATE_COLORS, RAMP_DEPTH, RAMP_LAND, RAMP_RAIN, RAMP_TEMP, ZONE_COLORS, ZONE_NAMES, type Ramp, type RGB } from './palette.ts';
+import { PROJECTION_ORDER, type ProjectionId } from './projection.ts';
+
+export type BaseId = 'natural' | 'elevation' | 'relief' | 'depth' | 'temperature' | 'precipitation' | 'biome' | 'zones' | 'plates';
+export type OverlayKind = 'fill' | 'line' | 'glyph' | 'flow' | 'shader';
+export type LayerGroup = 'Physical' | 'Climate' | 'Life' | 'Civilization' | 'History';
+
+export type Legend =
+  | { type: 'ramp'; ramp: Ramp; ticks: number[]; label: string; format: (v: number) => string; second?: { ramp: Ramp; ticks: number[]; label: string; format: (v: number) => string } }
+  | { type: 'swatches'; items: { color: RGB; name: string; id?: number }[]; note?: string }
+  | { type: 'glyphs'; items: { shape: 'arrow' | 'triangle' | 'line' | 'dot'; color: RGB; name: string }[] }
+  | { type: 'text'; text: string };
+
+export interface BaseDef {
+  id: BaseId;
+  name: string;
+  /** Shader branch (uMode). */
+  mode: number;
+  hint: string;
+  legend: Legend;
+  /** Overlays this base always draws (a plate map is the relief with the plates tinted), outside the tier caps. */
+  implies?: { id: string; opacity: number }[];
+}
+export interface OverlayDef {
+  id: string;
+  name: string;
+  group: LayerGroup;
+  kind: OverlayKind;
+  /** Fill layers: draw the heaviest cell's colour (categories) instead of a blend (continuous values). */
+  crisp?: boolean;
+  /** Shader overlay bit, for kind 'shader'. */
+  shaderBit?: number;
+  defaultOpacity: number;
+  hint: string;
+  legend: Legend;
+}
+
+export const fmtInt = (v: number): string => `${Math.round(v)}`;
+export const fmtMeters = (v: number): string => (Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)} km` : `${Math.round(v)} m`);
+export const fmtTemp = (v: number): string => `${v > 0 ? '+' : ''}${Math.round(v)} °C`;
+export const fmtRain = (v: number): string => `${Math.round(v)} mm`;
+
+const depthLegend: Legend = { type: 'ramp', ramp: RAMP_DEPTH, ticks: [0, 200, 1000, 3000, 6000, 10000], label: 'Sea depth', format: fmtMeters };
+const elevLegend: Legend = { type: 'ramp', ramp: RAMP_LAND, ticks: [0, 500, 1000, 2000, 3500, 5500], label: 'Land height above sea level', format: fmtMeters, second: { ramp: RAMP_DEPTH, ticks: [0, 200, 1000, 3000, 6000, 10000], label: 'Sea depth', format: fmtMeters } };
+const tempLegend: Legend = { type: 'ramp', ramp: RAMP_TEMP, ticks: [-40, -20, 0, 10, 20, 35], label: 'Yearly mean temperature (the season shown, when seasons run)', format: fmtTemp };
+const rainLegend: Legend = { type: 'ramp', ramp: RAMP_RAIN, ticks: [12, 50, 150, 500, 1500, 4000], label: 'Rain and snow per year (log scale)', format: fmtRain };
+
+/** Biome and zone swatch lists; the panel dims the classes absent from the world. */
+export const biomeSwatches = (names: readonly string[]): Legend => ({ type: 'swatches', items: names.map((name, id) => ({ color: BIOME_COLORS[id], name, id })) });
+export const zoneSwatches: Legend = { type: 'swatches', items: ZONE_NAMES.map((name, id) => ({ color: ZONE_COLORS[id], name, id })), note: 'Simplified Köppen: temperature, seasonal swing and aridity (no monthly rain).' };
+export const plateSwatches: Legend = { type: 'swatches', items: PLATE_COLORS.map((color, i) => ({ color, name: `Colour ${i + 1}`, id: i })), note: 'Neighbouring plates never share a colour. The list below names each plate and its speed.' };
+
+export const BASES: readonly BaseDef[] = [
+  { id: 'natural', name: 'Natural', mode: 0, hint: 'The planet as a camera would see it', legend: { type: 'text', text: 'True-colour: land by biome and season, oceans by depth, ice, clouds.' } },
+  { id: 'elevation', name: 'Elevation', mode: 1, hint: 'Hypsometric tints, land and sea floor', legend: elevLegend },
+  { id: 'relief', name: 'Relief', mode: 7, hint: 'Grey hill-shading', legend: { type: 'text', text: 'Shaded relief: light from the north-west, no colour. A neutral ground for overlays.' } },
+  { id: 'depth', name: 'Ocean depth', mode: 8, hint: 'Shelves, slopes, abyss and trenches', legend: depthLegend },
+  { id: 'temperature', name: 'Temperature', mode: 3, hint: 'Yearly mean, or the month shown', legend: tempLegend },
+  { id: 'precipitation', name: 'Rain', mode: 4, hint: 'Rain and snow per year', legend: rainLegend },
+  { id: 'biome', name: 'Biomes', mode: 5, hint: 'The 22 biomes', legend: { type: 'swatches', items: [] } },
+  { id: 'zones', name: 'Climate zones', mode: 7, hint: 'Simplified Köppen zones', legend: zoneSwatches, implies: [{ id: 'zonesFill', opacity: 0.85 }] },
+  { id: 'plates', name: 'Plates', mode: 7, hint: 'Tectonic plates and their boundaries', legend: plateSwatches, implies: [{ id: 'plateTint', opacity: 0.8 }, { id: 'boundaries', opacity: 1 }] },
+];
+export const BASE_BY_ID: Record<string, BaseDef> = Object.fromEntries(BASES.map((b) => [b.id, b]));
+
+const fillRain: Legend = rainLegend;
+export const OVERLAYS: readonly OverlayDef[] = [
+  { id: 'rivers', name: 'Rivers', group: 'Physical', kind: 'line', defaultOpacity: 0.9, hint: 'Rivers, drawn once you are close enough to see them', legend: { type: 'glyphs', items: [{ shape: 'line', color: [0.3, 0.58, 0.86], name: 'River (wider = more water)' }] } },
+  { id: 'lakes', name: 'Lakes', group: 'Physical', kind: 'fill', crisp: true, defaultOpacity: 0.9, hint: 'Lakes and inland seas', legend: { type: 'swatches', items: [{ color: [0.2, 0.5, 0.9], name: 'Lake' }] } },
+  { id: 'ice', name: 'Ice and snow', group: 'Physical', kind: 'shader', shaderBit: 1, defaultOpacity: 0.85, hint: 'Permanent ice, sea ice and the season’s snow', legend: { type: 'swatches', items: [{ color: [0.8, 0.84, 0.9], name: 'Ice, sea ice and snow cover' }] } },
+  { id: 'contours', name: 'Contour lines', group: 'Physical', kind: 'shader', shaderBit: 2, defaultOpacity: 0.7, hint: 'A line every 500 m of height and depth', legend: { type: 'glyphs', items: [{ shape: 'line', color: [0.1, 0.1, 0.1], name: 'Every 500 m (bold every 2 km)' }] } },
+  { id: 'crust', name: 'Crust type', group: 'Physical', kind: 'fill', crisp: true, defaultOpacity: 0.6, hint: 'Continental and oceanic crust', legend: { type: 'swatches', items: [{ color: [0.78, 0.62, 0.4], name: 'Continental crust' }, { color: [0.2, 0.32, 0.55], name: 'Oceanic crust' }] } },
+  { id: 'plateTint', name: 'Plates', group: 'Physical', kind: 'fill', crisp: true, defaultOpacity: 0.45, hint: 'Each plate tinted', legend: plateSwatches },
+  { id: 'boundaries', name: 'Plate boundaries', group: 'Physical', kind: 'line', defaultOpacity: 1, hint: 'Where plates meet, by type', legend: { type: 'glyphs', items: [
+    { shape: 'line', color: [0.92, 0.25, 0.22], name: 'Convergent (subduction)' }, { shape: 'line', color: [0.85, 0.3, 0.75], name: 'Collision' },
+    { shape: 'line', color: [0.3, 0.55, 0.95], name: 'Divergent (rift, ridge)' }, { shape: 'line', color: [0.95, 0.82, 0.25], name: 'Transform' }] } },
+  { id: 'plateArrows', name: 'Plate motion', group: 'Physical', kind: 'glyph', defaultOpacity: 0.9, hint: 'Arrows along each plate’s motion', legend: { type: 'glyphs', items: [{ shape: 'arrow', color: [1, 1, 1], name: 'Plate motion (longer = faster, up to ~10 cm/yr)' }] } },
+  { id: 'volcanoes', name: 'Volcanoes', group: 'Physical', kind: 'glyph', defaultOpacity: 0.95, hint: 'Volcanic arcs and hotspots', legend: { type: 'glyphs', items: [{ shape: 'triangle', color: [0.95, 0.3, 0.1], name: 'Volcanic centre' }] } },
+  { id: 'seismic', name: 'Earthquake zones', group: 'Physical', kind: 'fill', defaultOpacity: 0.7, hint: 'Where the ground shakes most', legend: { type: 'ramp', ramp: { unit: '', stops: [[0, 0.95, 0.75, 0.3], [1, 0.8, 0.1, 0.1]] }, ticks: [0, 1], label: 'Seismic hazard (relative)', format: (v) => (v < 0.5 ? 'low' : 'high') } },
+  { id: 'tempFill', name: 'Temperature', group: 'Climate', kind: 'fill', defaultOpacity: 0.6, hint: 'Yearly mean temperature as a tint', legend: tempLegend },
+  { id: 'rainFill', name: 'Rain', group: 'Climate', kind: 'fill', defaultOpacity: 0.6, hint: 'Yearly rain as a tint (sea dimmed)', legend: fillRain },
+  { id: 'zonesFill', name: 'Climate zones', group: 'Climate', kind: 'fill', crisp: true, defaultOpacity: 0.6, hint: 'Simplified Köppen zones as a tint', legend: zoneSwatches },
+  { id: 'biomeFill', name: 'Biomes', group: 'Climate', kind: 'fill', crisp: true, defaultOpacity: 0.6, hint: 'Biomes as a tint', legend: { type: 'swatches', items: [] } },
+  { id: 'clouds', name: 'Cloud cover', group: 'Climate', kind: 'fill', defaultOpacity: 0.85, hint: 'Yearly cloud cover', legend: { type: 'ramp', ramp: { unit: '', stops: [[0, 1, 1, 1], [1, 1, 1, 1]] }, ticks: [0, 1], label: 'Cloud cover (clear to overcast)', format: (v) => (v < 0.5 ? 'clear' : 'overcast') } },
+  { id: 'isotherms', name: 'Isotherms', group: 'Climate', kind: 'line', defaultOpacity: 1, hint: 'Lines of equal yearly temperature: 0, 10 and 18 °C', legend: { type: 'glyphs', items: [
+    { shape: 'line', color: [0.55, 0.8, 1.0], name: '0 °C' }, { shape: 'line', color: [0.95, 0.85, 0.4], name: '10 °C' }, { shape: 'line', color: [0.95, 0.5, 0.2], name: '18 °C' }] } },
+  { id: 'wind', name: 'Wind flow', group: 'Climate', kind: 'flow', defaultOpacity: 0.85, hint: 'Animated surface winds', legend: { type: 'glyphs', items: [{ shape: 'line', color: [0.85, 0.95, 1.0], name: 'Wind streams (faster = brighter)' }] } },
+  { id: 'currents', name: 'Ocean currents', group: 'Climate', kind: 'flow', defaultOpacity: 0.9, hint: 'Animated surface currents: wind-driven gyres', legend: { type: 'glyphs', items: [{ shape: 'line', color: [0.4, 0.85, 1.0], name: 'Surface current (up to ~2 m/s in boundary currents)' }] } },
+];
+export const OVERLAY_BY_ID: Record<string, OverlayDef> = Object.fromEntries(OVERLAYS.map((o) => [o.id, o]));
+
+// ------------------------------------------------------------------ state
+export type ViewMode = 'globe' | 'flat';
+export interface OverlayState {
+  id: string;
+  opacity: number;
+}
+export interface LayerState {
+  base: BaseId;
+  /** Shown overlays, in registry order. */
+  overlays: OverlayState[];
+  view: ViewMode;
+  projection: ProjectionId;
+  /** Flat maps: a fixed north-west sun instead of the day/night sun. */
+  flatLight: boolean;
+}
+
+export const DEFAULT_LAYERS: LayerState = { base: 'natural', overlays: [{ id: 'rivers', opacity: 0.9 }], view: 'globe', projection: 'equalEarth', flatLight: true };
+
+const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
+
+/** A state in canonical form: known ids only, registry order, opacities in 0..1, no duplicates. */
+export function normalizeLayers(s: Partial<LayerState> | null | undefined): LayerState {
+  const base = s?.base && BASE_BY_ID[s.base] ? s.base : DEFAULT_LAYERS.base;
+  const have = new Map<string, number>();
+  for (const o of s?.overlays ?? []) if (OVERLAY_BY_ID[o.id] && !have.has(o.id)) have.set(o.id, clamp01(Number(o.opacity)));
+  const overlays: OverlayState[] = [];
+  for (const def of OVERLAYS) if (have.has(def.id)) overlays.push({ id: def.id, opacity: Number.isFinite(have.get(def.id)!) ? have.get(def.id)! : def.defaultOpacity });
+  const proj = s?.projection && PROJECTION_ORDER.includes(s.projection) ? s.projection : DEFAULT_LAYERS.projection;
+  return { base, overlays, view: s?.view === 'flat' ? 'flat' : 'globe', projection: proj, flatLight: s?.flatLight ?? DEFAULT_LAYERS.flatLight };
+}
+
+export function withBase(s: LayerState, base: BaseId): LayerState {
+  return { ...s, base };
+}
+export function toggleOverlay(s: LayerState, id: string): LayerState {
+  const def = OVERLAY_BY_ID[id];
+  if (!def) return s;
+  const on = s.overlays.some((o) => o.id === id);
+  return normalizeLayers({ ...s, overlays: on ? s.overlays.filter((o) => o.id !== id) : [...s.overlays, { id, opacity: def.defaultOpacity }] });
+}
+export function setOpacity(s: LayerState, id: string, opacity: number): LayerState {
+  return { ...s, overlays: s.overlays.map((o) => (o.id === id ? { ...o, opacity: clamp01(opacity) } : o)) };
+}
+
+// ------------------------------------------------------------------ tier caps
+export interface LayerCaps {
+  fills: number;
+  lines: number;
+  glyphs: number;
+  flows: number;
+}
+/** Per tier: phone-low 1 fill and 1 line; phone-high 2 and 2; desktop 4 and 4 (DESIGN §5.5). */
+export function layerCaps(tierId: string): LayerCaps {
+  if (tierId === 'phone-low') return { fills: 1, lines: 1, glyphs: 1, flows: 1 };
+  if (tierId === 'phone-mid' || tierId === 'phone-high') return { fills: 2, lines: 2, glyphs: 2, flows: 1 };
+  return { fills: 4, lines: 4, glyphs: 3, flows: 2 };
+}
+
+export interface ActiveLayers {
+  base: BaseDef;
+  fills: { def: OverlayDef; opacity: number }[];
+  lines: { def: OverlayDef; opacity: number }[];
+  glyphs: { def: OverlayDef; opacity: number }[];
+  flows: { def: OverlayDef; opacity: number }[];
+  shaders: { def: OverlayDef; opacity: number }[];
+  /** Overlays the tier's caps leave out, in the order they were dropped (the latest listed first). */
+  hidden: string[];
+}
+
+/** The overlays that will actually draw: shader overlays are free; others take the first `cap` in registry order. */
+export function activeLayers(s: LayerState, caps: LayerCaps): ActiveLayers {
+  const out: ActiveLayers = { base: BASE_BY_ID[s.base], fills: [], lines: [], glyphs: [], flows: [], shaders: [], hidden: [] };
+  const bucket = { fill: out.fills, line: out.lines, glyph: out.glyphs, flow: out.flows, shader: out.shaders } as const;
+  const cap = { fill: caps.fills, line: caps.lines, glyph: caps.glyphs, flow: caps.flows, shader: 99 } as const;
+  const used = { fill: 0, line: 0, glyph: 0, flow: 0, shader: 0 };
+  // a base's implied overlays come first and sit outside the caps
+  for (const im of out.base.implies ?? []) {
+    const def = OVERLAY_BY_ID[im.id];
+    bucket[def.kind].push({ def, opacity: im.opacity });
+  }
+  for (const o of s.overlays) {
+    const def = OVERLAY_BY_ID[o.id];
+    if (out.base.implies?.some((im) => im.id === o.id)) continue; // already drawn by the base
+    if (used[def.kind] < cap[def.kind]) {
+      used[def.kind]++;
+      bucket[def.kind].push({ def, opacity: o.opacity });
+    } else out.hidden.push(def.id);
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ presets
+export interface Preset {
+  id: string;
+  name: string;
+  builtin: boolean;
+  state: LayerState;
+}
+const P = (base: BaseId, ids: [string, number?][], extra: Partial<LayerState> = {}): LayerState =>
+  normalizeLayers({ base, overlays: ids.map(([id, op]) => ({ id, opacity: op ?? OVERLAY_BY_ID[id].defaultOpacity })), ...extra });
+
+export const BUILTIN_PRESETS: readonly Preset[] = [
+  { id: 'natural', name: 'Natural', builtin: true, state: P('natural', [['rivers']]) },
+  { id: 'physical', name: 'Physical map', builtin: true, state: P('elevation', [['rivers'], ['lakes'], ['contours', 0.5]]) },
+  { id: 'tectonics', name: 'Tectonics', builtin: true, state: P('relief', [['plateTint', 0.4], ['boundaries'], ['plateArrows'], ['volcanoes'], ['seismic', 0.45]]) },
+  { id: 'climate', name: 'Climate story', builtin: true, state: P('relief', [['zonesFill', 0.65], ['isotherms'], ['wind']]) },
+  { id: 'water', name: 'Water and ice', builtin: true, state: P('depth', [['rivers'], ['lakes'], ['ice', 0.8], ['currents']]) },
+  { id: 'weather', name: 'Weather', builtin: true, state: P('relief', [['tempFill', 0.5], ['clouds', 0.8], ['wind']]) },
+];
+
+export function presetState(p: Preset): LayerState {
+  return p.state;
+}
+
+// ------------------------------------------------------------------ persistence
+export const LAYERS_KEY = 'worldgen.layers.v1';
+export const PRESETS_KEY = 'worldgen.presets.v1';
+type Reader = Pick<Storage, 'getItem'> | null | undefined;
+type Writer = Pick<Storage, 'setItem'> | null | undefined;
+
+/** The saved layer state, or the default. Anything unreadable is ignored. */
+export function loadLayerState(store: Reader): LayerState {
+  try {
+    const raw = store?.getItem(LAYERS_KEY);
+    return raw ? normalizeLayers(JSON.parse(raw)) : normalizeLayers(DEFAULT_LAYERS);
+  } catch {
+    return normalizeLayers(DEFAULT_LAYERS);
+  }
+}
+export function saveLayerState(store: Writer, s: LayerState): void {
+  try {
+    store?.setItem(LAYERS_KEY, JSON.stringify(s));
+  } catch {
+    /* storage full or blocked: the layers just are not remembered */
+  }
+}
+
+export function loadUserPresets(store: Reader): Preset[] {
+  try {
+    const raw = store?.getItem(PRESETS_KEY);
+    if (!raw) return [];
+    const list = JSON.parse(raw) as { id: string; name: string; state: Partial<LayerState> }[];
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string')
+      .slice(0, 40)
+      .map((p) => ({ id: p.id, name: p.name.slice(0, 40), builtin: false, state: normalizeLayers(p.state) }));
+  } catch {
+    return [];
+  }
+}
+export function saveUserPresets(store: Writer, list: Preset[]): void {
+  try {
+    store?.setItem(PRESETS_KEY, JSON.stringify(list.filter((p) => !p.builtin).map((p) => ({ id: p.id, name: p.name, state: p.state }))));
+  } catch {
+    /* ignore */
+  }
+}
+
+/** A user preset from the current state; saving under an existing user name replaces it. */
+export function withUserPreset(list: Preset[], name: string, state: LayerState): Preset[] {
+  const clean = name.trim().slice(0, 40) || 'My view';
+  const keep = list.filter((p) => p.builtin || p.name.toLowerCase() !== clean.toLowerCase());
+  let n = 1;
+  const taken = new Set(keep.map((p) => p.id));
+  while (taken.has(`user-${n}`)) n++;
+  return [...keep, { id: `user-${n}`, name: clean, builtin: false, state: normalizeLayers(state) }];
+}
+
+/** The data the worker must send for a set of active layers. */
+export function layerRequest(a: ActiveLayers): { fills: string[]; lines: string[]; glyphs: string[]; flows: string[] } {
+  return {
+    fills: a.fills.map((f) => f.def.id),
+    lines: a.lines.map((f) => f.def.id).filter((id) => id !== 'rivers'),
+    glyphs: a.glyphs.map((f) => f.def.id),
+    flows: a.flows.map((f) => f.def.id).filter((id) => id === 'currents'),
+  };
+}
+
+/** Number keys: 1–9 choose the base; Shift+number toggles the overlay at that position of the overlay list. */
+export const OVERLAY_KEY_ORDER: readonly string[] = ['rivers', 'lakes', 'ice', 'contours', 'boundaries', 'wind', 'currents', 'isotherms', 'clouds'];

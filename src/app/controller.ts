@@ -4,6 +4,8 @@ import { effect } from '@preact/signals';
 import { SIZE_FREQ, parseWorldCode, worldCode, type WorldSettings } from '../sim/settings.ts';
 import { FORMAT_VERSION } from '../sim/serialize.ts';
 import { Globe } from '../render/globe.ts';
+import { activeLayers, layerCaps, layerRequest, saveLayerState, type LayerState } from '../render/layers.ts';
+import type { ActiveEntry } from '../render/overlays.ts';
 import type { FramePayload, FromSim, MeshRequest, MeshResult, ToSim } from '../worker/protocol.ts';
 import { SPEEDS } from '../worker/protocol.ts';
 import * as S from './store.ts';
@@ -91,10 +93,9 @@ export class Controller {
     };
     await this.globe.start();
 
-    effect(() => this.globe.setMode(S.mode.value));
+    effect(() => this.applyLayers(S.layers.value));
     effect(() => this.globe.setExaggeration(S.exaggeration.value));
     effect(() => this.globe.setOceansShown(S.oceansShown.value));
-    effect(() => this.globe.setRiversVisible(S.riversShown.value));
     effect(() => this.globe.setCloudsVisible(S.cloudsShown.value));
     effect(() => {
       this.globe.spinEnabled = S.autoSpin.value;
@@ -105,6 +106,36 @@ export class Controller {
     const settings: WorldSettings = fromHash ?? { ...S.draft.value, size: cfg.worldSize };
     S.draft.value = settings;
     this.newWorld(settings);
+  }
+
+  private layerKey = '';
+  /** Pushes the layer state to the renderer and asks the worker for the overlays' data. */
+  private applyLayers(L: LayerState): void {
+    const act = activeLayers(L, layerCaps(S.tier.value?.id ?? 'desktop-mid'));
+    S.layerHidden.value = act.hidden;
+    saveLayerState(localStorage, L);
+    const g = this.globe;
+    g.setMode(act.base.id);
+    const rivers = act.lines.find((l) => l.def.id === 'rivers');
+    g.setRiversVisible(!!rivers, rivers?.opacity ?? 0.9);
+    const entry = (e: { def: { id: string; crisp?: boolean }; opacity: number }): ActiveEntry => ({ id: e.def.id, opacity: e.opacity, crisp: !!e.def.crisp });
+    g.setOverlays({
+      fills: act.fills.map(entry),
+      lines: act.lines.filter((l) => l.def.id !== 'rivers').map(entry),
+      glyphs: act.glyphs.map(entry),
+      flows: act.flows.map(entry),
+      ice: act.shaders.find((l) => l.def.id === 'ice')?.opacity ?? 0,
+      contours: act.shaders.find((l) => l.def.id === 'contours')?.opacity ?? 0,
+    });
+    g.setProjection(L.projection);
+    g.setFlatLight(L.flatLight);
+    g.setViewMode(L.view);
+    const req = layerRequest(act);
+    const key = JSON.stringify(req);
+    if (key !== this.layerKey) {
+      this.layerKey = key;
+      this.post({ type: 'layers', request: req });
+    }
   }
 
   private codeFromHash(): WorldSettings | null {
@@ -205,6 +236,7 @@ export class Controller {
         const interval = this.lastFrameAt > 0 ? now - this.lastFrameAt : 0;
         const blend = S.playing.value && isFinite(speed) ? Math.min(900, Math.max(120, interval)) : 250;
         this.lastFrameAt = now;
+        if (msg.frame.layers?.plates) S.plateInfo.value = msg.frame.layers.plates;
         if (this.meshReady()) this.globe.setFrame(msg.frame, blend);
         else this.pendingFrame = msg.frame;
         if (!this.firstFrameDone && this.meshReady()) {

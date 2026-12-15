@@ -289,3 +289,40 @@ kbd {
   cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 28px;
 }
 .linkish:hover, .linkish:focus-visible { color: var(--accent); text-decoration: underline; }
+
+/* ---------- layers (M3) ---------- */
+.layers-panel .preset-bar { margin-bottom: 4px; }
+.layers-panel .flat-opts { display: grid; gap: 6px; margin-top: 8px; }
+.ovrow { display: grid; grid-template-columns: 1fr auto 40px; align-items: center; column-gap: 8px; }
+.ovrow > .check { grid-column: 1 / 2; }
+.ovrow:not(.on) { grid-template-columns: 1fr; }
+.ovrow .ov-opacity { grid-column: 2 / 3; width: 96px; }
+.ovrow .ov-pct { grid-column: 3 / 4; text-align: right; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.ovrow .hint { grid-column: 1 / -1; }
+.ovrow .hint.warn { color: var(--warn, #e6b450); }
+.ovrow kbd { font-size: 10px; opacity: 0.7; }
+@media (pointer: coarse) {
+  .ovrow .ov-opacity { min-height: 44px; width: 120px; }
+  .ovrow .check { min-height: 44px; }
+}
+.legend-title { margin: 8px 0 2px; font-size: var(--fs-xs); font-weight: 600; }
+.legend-block { display: grid; gap: 3px; margin-bottom: 4px; }
+.legend-ramp { position: relative; padding-bottom: 2px; }
+.legend-ramp .bar { height: 10px; border-radius: 3px; }
+.legend-ramp .ticks { position: relative; height: 16px; font-size: 10px; color: var(--muted); }
+.legend-ramp .ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.legend-ramp .ticks span:first-child { transform: none; }
+.legend-ramp .ticks span:last-child { transform: translateX(-100%); }
+.legend-ramp .cap { font-size: 10px; color: var(--faint); }
+.legend-row { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); min-height: 18px; }
+.legend-row.absent { opacity: 0.38; }
+.swatch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 1px 8px; }
+.glyph { flex: 0 0 auto; width: 18px; height: 10px; position: relative; }
+.glyph-line::after { content: ''; position: absolute; left: 0; right: 0; top: 4px; height: 2px; border-radius: 1px; background: var(--c); }
+.glyph-arrow::after { content: ''; position: absolute; left: 0; right: 0; top: 4px; height: 2px; background: var(--c); }
+.glyph-arrow::before { content: ''; position: absolute; right: -1px; top: 0; border-left: 7px solid var(--c); border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
+.glyph-triangle::before { content: ''; position: absolute; left: 4px; top: 0; border-bottom: 10px solid var(--c); border-left: 5px solid transparent; border-right: 5px solid transparent; }
+.glyph-dot::before { content: ''; position: absolute; left: 4px; top: 1px; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.plate-list { display: grid; gap: 2px; }
+.this-layer + .this-layer { margin-top: 6px; }
+canvas.dragging.flat { cursor: grabbing; }

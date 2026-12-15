@@ -5,7 +5,8 @@ import type { WorldEvent } from '../sim/events.ts';
 import { PRESET_SLIDERS, defaultSettings, seedFromEntropy, type WorldSettings } from '../sim/settings.ts';
 
 import type { GlobeStats } from '../render/globe.ts';
-import type { ModeName } from '../render/shaders.ts';
+import { BUILTIN_PRESETS, DEFAULT_LAYERS, loadLayerState, loadUserPresets, normalizeLayers, type BaseId, type LayerState, type Preset } from '../render/layers.ts';
+import type { PlateInfo } from '../worker/protocol.ts';
 import type { CellInfo, FrameStats, WorldInfo } from '../worker/protocol.ts';
 import { DEFAULT_SPEED_INDEX } from '../worker/protocol.ts';
 import { eraLabel, formatRate, formatYear } from './format.ts';
@@ -24,7 +25,18 @@ export const events = signal<WorldEvent[]>([]);
 export const selectedCell = signal(-1);
 export const cellInfo = signal<CellInfo | null>(null);
 export const hover = signal<{ x: number; y: number; cell: number } | null>(null);
-export const mode = signal<ModeName>('natural');
+/** The layer state: one base map plus overlays with opacity, and the view (globe or flat map). */
+export const layers = signal<LayerState>(
+  loadLayerState(typeof localStorage === 'undefined' ? null : localStorage) ?? normalizeLayers(DEFAULT_LAYERS),
+);
+export type LayerStateT = LayerState;
+export const mode = computed<BaseId>(() => layers.value.base);
+export const userPresets = signal<Preset[]>(loadUserPresets(typeof localStorage === 'undefined' ? null : localStorage));
+export const allPresets = computed<Preset[]>(() => [...BUILTIN_PRESETS, ...userPresets.value]);
+/** Overlays on but not drawn because the device tier's caps leave them out. */
+export const layerHidden = signal<string[]>([]);
+/** Per-plate colour, size and speed for the plate legend (arrives with the plate layers). */
+export const plateInfo = signal<PlateInfo[]>([]);
 export const exaggeration = signal(10);
 export const oceansShown = signal(true);
 export const riversShown = signal(true);

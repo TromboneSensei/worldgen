@@ -1,0 +1,118 @@
+// "This layer" rows of the inspector (DESIGN.md §5.5): what the base map and each overlay say about
+// the clicked place, in words. Pure, so it is tested without a browser.
+import { OVERLAY_BY_ID, BASE_BY_ID, type LayerState } from '../render/layers.ts';
+import type { CellInfo } from '../worker/protocol.ts';
+import { formatElev } from './format.ts';
+
+export interface InfoSection {
+  title: string;
+  rows: [string, string][];
+}
+
+const f0 = (x: number): string => Math.round(x).toLocaleString('en-US');
+const deg = (c: number): string => `${c.toFixed(1)} °C`;
+const compass = (d: number): string => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round((((d % 360) + 360) % 360) / 45) % 8];
+
+function heightRow(c: CellInfo): [string, string] {
+  const noSea = c.seaLevel < -1e8;
+  const above = c.elev - (noSea ? 0 : c.seaLevel);
+  return above < 0 && !noSea ? ['Depth', formatElev(-above)] : ['Altitude', formatElev(above)];
+}
+function aridityText(c: CellInfo): string {
+  return c.aridity > 0 ? `${(c.aridity * 100).toFixed(0)} % (rain over potential evaporation)` : '—';
+}
+function windFrom(e: number, n: number): string {
+  const sp = Math.hypot(e, n);
+  if (sp < 0.3) return 'calm';
+  return `from the ${compass((Math.atan2(-e, -n) * 180) / Math.PI)}, ${sp.toFixed(1)} m/s`;
+}
+
+/** Rows for one base id. */
+function baseRows(id: string, c: CellInfo): [string, string][] {
+  switch (id) {
+    case 'natural':
+      return [['Biome', c.biome], ['Why', c.biomeWhy]];
+    case 'elevation':
+    case 'relief':
+    case 'depth':
+      return [heightRow(c), ['Crust', `${c.crust}, ${c.thicknessKm.toFixed(0)} km thick`]];
+    case 'temperature':
+      return [
+        ['Yearly mean', deg(c.tempMeanC)],
+        ['Coldest month', deg(c.coldestC)],
+        ['Warmest month', deg(c.warmestC)],
+        ...(c.gdd5 > 0 ? ([['Growing degree-days', f0(c.gdd5)]] as [string, string][]) : []),
+      ];
+    case 'precipitation':
+      return [['Rain and snow', `${f0(c.precipMm)} mm/yr`], ['Potential evaporation', c.petMm > 0 ? `${f0(c.petMm)} mm/yr` : '—'], ['Aridity', aridityText(c)]];
+    case 'biome':
+      return [['Biome', c.biome], ['Why', c.biomeWhy]];
+    case 'zones':
+      return [['Climate zone', c.zone], ['Yearly mean', deg(c.tempMeanC)], ['Rain', `${f0(c.precipMm)} mm/yr`], ['Aridity', aridityText(c)]];
+    case 'plates':
+      return plateRows(c);
+  }
+  return [];
+}
+
+function plateRows(c: CellInfo): [string, string][] {
+  return [
+    ['Plate', `#${c.plate}`],
+    ['Moving', c.plateSpeedCmYr > 0.05 ? `${c.plateSpeedCmYr.toFixed(1)} cm/yr toward ${compass(c.plateHeadingDeg)}` : 'almost still'],
+    ['Setting', c.boundary],
+    ['Crust', `${c.crust}, ${c.thicknessKm.toFixed(0)} km, ${c.crustAgeMyr.toFixed(0)} Myr old`],
+  ];
+}
+
+function overlayRows(id: string, c: CellInfo): [string, string][] {
+  switch (id) {
+    case 'rivers':
+      return [['River flow', c.discharge >= 1 ? `${f0(c.discharge)} m³/s` : 'none here']];
+    case 'lakes':
+      return [['Lake', c.lakeDepth > 0.5 ? `${formatElev(c.lakeDepth)} deep` : 'none here']];
+    case 'ice':
+      return [['Ice cover', c.ice > 0.05 ? `${Math.round(c.ice * 100)} %` : 'none'], ['Coldest month', deg(c.coldestC)]];
+    case 'contours':
+      return [heightRow(c)];
+    case 'crust':
+      return [['Crust', `${c.crust}, ${c.thicknessKm.toFixed(0)} km thick, ${c.crustAgeMyr.toFixed(0)} Myr old`]];
+    case 'plateTint':
+    case 'boundaries':
+    case 'plateArrows':
+      return plateRows(c);
+    case 'volcanoes':
+      return [['Volcanism', c.volcanism > 0.05 ? `${Math.round(c.volcanism * 100)} % of the strongest` : 'none'], ['Setting', c.boundary]];
+    case 'seismic':
+      return [['Earthquake setting', c.boundary], ['Mountain-building', `${Math.round(c.orogeny * 100)} %`]];
+    case 'tempFill':
+    case 'isotherms':
+      return [['Yearly mean', deg(c.tempMeanC)], ['Seasonal swing', `± ${c.tempAmpC.toFixed(1)} °C`]];
+    case 'rainFill':
+      return [['Rain and snow', `${f0(c.precipMm)} mm/yr`]];
+    case 'zonesFill':
+      return [['Climate zone', c.zone]];
+    case 'biomeFill':
+      return [['Biome', c.biome]];
+    case 'clouds':
+      return [['Cloud cover', `${Math.round(c.cloud * 100)} %`]];
+    case 'wind':
+      return [['Wind', windFrom(c.windE, c.windN)]];
+    case 'currents':
+      return c.isSea ? [['Current', c.currentSpeed > 0.01 ? `${c.currentSpeed.toFixed(2)} m/s toward ${compass(c.currentHeadingDeg)}` : 'slack water']] : [['Current', 'land']];
+  }
+  return [];
+}
+
+/** Sections for the active base and overlays, no row repeated. */
+export function thisLayerSections(c: CellInfo, L: LayerState): InfoSection[] {
+  const out: InfoSection[] = [];
+  const seen = new Set<string>();
+  const add = (title: string, rows: [string, string][]): void => {
+    const fresh = rows.filter(([k]) => !seen.has(k));
+    for (const [k] of fresh) seen.add(k);
+    if (fresh.length) out.push({ title, rows: fresh });
+  };
+  add(BASE_BY_ID[L.base].name, baseRows(L.base, c));
+  for (const o of L.overlays) add(OVERLAY_BY_ID[o.id].name, overlayRows(o.id, c));
+  return out;
+}

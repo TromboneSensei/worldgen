@@ -24,15 +24,16 @@ export interface TierConfig {
   cloudShadows: boolean;
   targetFps: number;
   detail: number; // fragment detail octaves scale 0..1
+  particles: number; // trail particles per animated flow layer (wind, currents)
 }
 
 export const TIERS: Record<TierId, TierConfig> = {
-  'phone-low': { id: 'phone-low', label: 'Phone · low', worldSize: 'XS', lodPx: 7, surfaceNormals: false, maxDpr: 1.5, helpers: 1, atmosphere: 'simple', cloudShadows: false, targetFps: 30, detail: 0 },
-  'phone-mid': { id: 'phone-mid', label: 'Phone · mid', worldSize: 'S', lodPx: 6, surfaceNormals: true, maxDpr: 2, helpers: 2, atmosphere: 'full', cloudShadows: false, targetFps: 30, detail: 0.5 },
-  'phone-high': { id: 'phone-high', label: 'Phone · high', worldSize: 'M', lodPx: 5, surfaceNormals: true, maxDpr: 2, helpers: 2, atmosphere: 'full', cloudShadows: false, targetFps: 30, detail: 0.5 },
-  'desktop-low': { id: 'desktop-low', label: 'Desktop · low', worldSize: 'M', lodPx: 5, surfaceNormals: true, maxDpr: 1.25, helpers: 2, atmosphere: 'full', cloudShadows: false, targetFps: 60, detail: 0.5 },
-  'desktop-mid': { id: 'desktop-mid', label: 'Desktop · mid', worldSize: 'L', lodPx: 4, surfaceNormals: true, maxDpr: 1.5, helpers: 3, atmosphere: 'full', cloudShadows: true, targetFps: 60, detail: 1 },
-  'desktop-high': { id: 'desktop-high', label: 'Desktop · high', worldSize: 'XL', lodPx: 3, surfaceNormals: true, maxDpr: 2, helpers: 6, atmosphere: 'full', cloudShadows: true, targetFps: 60, detail: 1 },
+  'phone-low': { id: 'phone-low', label: 'Phone · low', worldSize: 'XS', lodPx: 7, surfaceNormals: false, maxDpr: 1.5, helpers: 1, atmosphere: 'simple', cloudShadows: false, targetFps: 30, detail: 0, particles: 700 },
+  'phone-mid': { id: 'phone-mid', label: 'Phone · mid', worldSize: 'S', lodPx: 6, surfaceNormals: true, maxDpr: 2, helpers: 2, atmosphere: 'full', cloudShadows: false, targetFps: 30, detail: 0.5, particles: 1200 },
+  'phone-high': { id: 'phone-high', label: 'Phone · high', worldSize: 'M', lodPx: 5, surfaceNormals: true, maxDpr: 2, helpers: 2, atmosphere: 'full', cloudShadows: false, targetFps: 30, detail: 0.5, particles: 1400 },
+  'desktop-low': { id: 'desktop-low', label: 'Desktop · low', worldSize: 'M', lodPx: 5, surfaceNormals: true, maxDpr: 1.25, helpers: 2, atmosphere: 'full', cloudShadows: false, targetFps: 60, detail: 0.5, particles: 1600 },
+  'desktop-mid': { id: 'desktop-mid', label: 'Desktop · mid', worldSize: 'L', lodPx: 4, surfaceNormals: true, maxDpr: 1.5, helpers: 3, atmosphere: 'full', cloudShadows: true, targetFps: 60, detail: 1, particles: 2600 },
+  'desktop-high': { id: 'desktop-high', label: 'Desktop · high', worldSize: 'XL', lodPx: 3, surfaceNormals: true, maxDpr: 2, helpers: 6, atmosphere: 'full', cloudShadows: true, targetFps: 60, detail: 1, particles: 3200 },
 };
 
 export const TIER_ORDER: TierId[] = ['phone-low', 'phone-mid', 'phone-high', 'desktop-low', 'desktop-mid', 'desktop-high'];

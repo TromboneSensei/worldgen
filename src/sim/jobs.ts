@@ -29,6 +29,9 @@ export interface ClimateHydroOutput {
   windN: Float32Array;
   cloud: Float32Array;
   ice: Float32Array;
+  /** Hargreaves potential evapotranspiration (mm/yr) and growing degree-days above 5 °C (display only). */
+  pet: Float32Array;
+  gdd5: Float32Array;
   biome: Uint8Array;
   flowTo: Int32Array;
   discharge: Float32Array;
@@ -88,6 +91,8 @@ export function runJob(input: JobInput): JobOutput {
         windN: cl.windN,
         cloud: cl.cloud,
         ice: cl.ice,
+        pet: cl.pet,
+        gdd5: cl.gdd5,
         biome,
         flowTo: hy.flowTo,
         discharge: hy.discharge,

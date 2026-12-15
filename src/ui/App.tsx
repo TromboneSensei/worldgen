@@ -11,7 +11,8 @@ import { SPEED_LABELS, SPEEDS } from '../worker/protocol.ts';
 import {
   IconBack, IconChevron, IconClose, IconCopy, IconFaster, IconGlobe, IconGrip, IconHelp, IconMore, IconPause, IconPlay, IconSlower, IconSpark, IconStep,
 } from './icons.tsx';
-import { MODES, PANELS, PanelBody, newRandomWorld } from './panels.tsx';
+import { PANELS, PanelBody, newRandomWorld } from './panels.tsx';
+import { BASES, OVERLAY_KEY_ORDER, toggleOverlay, withBase } from '../render/layers.ts';
 
 const TOP_H = { regular: 48, compact: 44 };
 const TIME_H = { regular: 52, compact: 48 };
@@ -547,14 +548,16 @@ function Page({ id }: { id: PanelId }) {
 const SHORTCUTS: [string, string][] = [
   ['Space', 'Play / pause'], ['+ / −', 'Faster / slower'], ['.', 'Step one tick'], ['N', 'New random world'],
   ['W', 'World panel'], ['L', 'Layers panel'], ['I', 'Inspector'], ['T', 'Tech web'], ['D', 'Detail & performance'], ['V', 'Events'],
-  ['F', 'Focus the globe'], ['1–7', 'Map modes'], ['O', 'Drain the oceans'], ['E / Shift+E', 'More / less height'],
-  ['Arrows', 'Move across the globe (globe focused)'], ['PgUp / PgDn', 'Zoom'], ['U / Shift+U', 'North up / north up and level'], ['?', 'This help'], ['Esc', 'Close'],
+  ['F', 'Focus the globe'], ['1–9', 'Base map (Natural, Elevation, Relief, Ocean depth, Temperature, Rain, Biomes, Climate zones, Plates)'], ['Shift+1–9', 'Toggle an overlay (rivers, lakes, ice, contours, boundaries, wind, currents, isotherms, clouds)'], ['M', 'Globe / flat map'], ['O', 'Drain the oceans'], ['E / Shift+E', 'More / less height'],
+  ['Arrows', 'Move across the globe or map (focused)'], ['PgUp / PgDn', 'Zoom'], ['U / Shift+U', 'North up / north up and level (flat map: reset the view)'], ['?', 'This help'], ['Esc', 'Close'],
 ];
 const MOUSE: [string, string][] = [
+  ['Flat map: drag, wheel', 'Pan (the map wraps around) and zoom'],
   ['Drag', 'Grab and turn the globe'], ['Wheel', 'Zoom toward the cursor'], ['Right-drag or Shift+drag', 'Turn and tilt the view'], ['Hover', 'Quick info'],
   ['Click', 'Inspect'], ['Double-click', 'Zoom in there'], ['Compass', 'North up (double-click: also level)'],
 ];
 const TOUCH: [string, string][] = [
+  ['Flat map: drag, pinch, double tap', 'Pan, zoom, zoom in'],
   ['One finger', 'Grab and turn the globe (flick to spin)'], ['Pinch', 'Zoom'], ['Two fingers up/down', 'Tilt'], ['Two-finger twist', 'Turn'],
   ['Double tap', 'Zoom in'], ['Two-finger tap', 'Zoom out'], ['Double tap and drag', 'One-handed zoom'], ['Tap', 'Inspect'], ['Long press', 'Full inspector'], ['Compass', 'North up (double tap: also level)'],
 ];
@@ -647,8 +650,26 @@ function useKeyboard(): void {
       else if (k === 'Escape') {
         if (S.helpOpen.value) S.helpOpen.value = false;
         else closeOverlays();
-      } else if (k >= '1' && k <= '9' && MODES[Number(k) - 1]) S.mode.value = MODES[Number(k) - 1].id;
-      else if (g && document.activeElement === document.getElementById('globe') && k.startsWith('Arrow')) {
+      } else if (/^Digit[1-9]$/.test(e.code) && !(e.shiftKey && e.code === 'Digit0')) {
+        // 1–9 choose the base map; Shift+1–9 toggle the overlay at that place in the list
+        const n = Number(e.code.slice(5)) - 1;
+        if (e.shiftKey) {
+          const id = OVERLAY_KEY_ORDER[n];
+          if (id) S.layers.value = toggleOverlay(S.layers.value, id);
+        } else if (BASES[n]) S.layers.value = withBase(S.layers.value, BASES[n].id);
+      } else if (k === 'm' || k === 'M') S.layers.value = { ...S.layers.value, view: S.layers.value.view === 'flat' ? 'globe' : 'flat' };
+      else if (g && g.view === 'flat' && (k.startsWith('Arrow') || k === 'PageUp' || k === 'PageDown' || k === 'u' || k === 'U')) {
+        const fv = g.flatView;
+        const w = g.canvasSize();
+        if (k === 'PageUp' || k === 'PageDown') fv.zoomAt(k === 'PageUp' ? 1.4 : 1 / 1.4, w.x / 2, w.y / 2);
+        else if (k === 'u' || k === 'U') {
+          fv.reset();
+          fv.lon0 = 0;
+        } else if (document.activeElement === document.getElementById('globe')) {
+          const step = 60;
+          fv.panBy(k === 'ArrowLeft' ? step : k === 'ArrowRight' ? -step : 0, k === 'ArrowUp' ? step : k === 'ArrowDown' ? -step : 0, w.x / 2, w.y / 2);
+        } else handled = false;
+      } else if (g && document.activeElement === document.getElementById('globe') && k.startsWith('Arrow')) {
         const a = 0.08;
         if (S.autoSpin.value) S.autoSpin.value = false;
         g.cam.orbitBy(k === 'ArrowLeft' ? -a : k === 'ArrowRight' ? a : 0, k === 'ArrowUp' ? a : k === 'ArrowDown' ? -a : 0);
@@ -765,9 +786,76 @@ function useGlobeInput(): void {
         p: gl.cam.surfacePoint(m.mx, m.my, r), r, moved: 0,
       };
     };
+    // ---- flat map: pan, pinch and wheel zoom, tap to inspect (no momentum, no tilt)
+    let flatTapAt = 0;
+    let flatLast: { x: number; y: number } | null = null;
+    let pinch: { d: number; mx: number; my: number } | null = null;
+    const flatDown = (e: PointerEvent) => {
+      canvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t0: e.timeStamp });
+      S.hover.value = null;
+      downAt = e.timeStamp;
+      if (pointers.size === 1) {
+        moved = 0;
+        flatLast = { x: e.clientX, y: e.clientY };
+        canvas.classList.add('dragging');
+      } else if (pointers.size === 2) {
+        const m = multi();
+        pinch = { d: m.d, mx: m.mx, my: m.my };
+        flatLast = null;
+      }
+    };
+    const flatMove = (e: PointerEvent, gl: NonNullable<ReturnType<typeof g>>) => {
+      const p = pointers.get(e.pointerId);
+      if (!p) return;
+      p.x = e.clientX;
+      p.y = e.clientY;
+      moved = Math.max(moved, Math.hypot(e.clientX - p.sx, e.clientY - p.sy));
+      if (pointers.size === 1 && flatLast) {
+        const { x, y } = rel(e);
+        gl.flatView.panBy(e.clientX - flatLast.x, e.clientY - flatLast.y, x, y);
+        flatLast = { x: e.clientX, y: e.clientY };
+      } else if (pointers.size >= 2 && pinch) {
+        const m = multi();
+        if (m.d > 4 && pinch.d > 4) gl.flatView.zoomAt(m.d / pinch.d, m.mx, m.my);
+        gl.flatView.panBy(m.mx - pinch.mx, m.my - pinch.my, m.mx, m.my);
+        pinch = { d: m.d, mx: m.mx, my: m.my };
+      }
+      gl.flatChanged();
+    };
+    const flatUp = (e: PointerEvent, gl: NonNullable<ReturnType<typeof g>>) => {
+      const p = pointers.get(e.pointerId);
+      pointers.delete(e.pointerId);
+      const { x, y } = rel(e);
+      if (pointers.size === 0) {
+        canvas.classList.remove('dragging');
+        const held = e.timeStamp - downAt;
+        const cancelled = e.type !== 'pointerup';
+        if (p && !cancelled && !pinch && moved < TAP_PX && held < 450 && (e.button === 0 || e.pointerType !== 'mouse')) {
+          if (e.pointerType !== 'mouse' && e.timeStamp - flatTapAt < DOUBLE_TAP_MS) {
+            gl.flatView.zoomAt(2, x, y);
+            flatTapAt = 0;
+          } else {
+            inspectAt(x, y, false);
+            flatTapAt = e.timeStamp;
+          }
+        } else if (p && !cancelled && !pinch && moved < 8 && held >= 450 && e.pointerType !== 'mouse') inspectAt(x, y, true);
+        pinch = null;
+        flatLast = null;
+      } else if (pointers.size === 1) {
+        const rest = pointers.values().next().value as Pt;
+        flatLast = { x: rest.x, y: rest.y };
+        rest.sx = rest.x;
+        rest.sy = rest.y;
+        moved = 99; // a pinch that ends on one finger is never a tap
+        pinch = pinch ?? { d: 0, mx: 0, my: 0 };
+      }
+      gl.flatChanged();
+    };
     const down = (e: PointerEvent) => {
       const gl = g();
       if (!gl) return;
+      if (gl.view === 'flat') return flatDown(e);
       canvas.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t0: e.timeStamp });
       firstTouch();
@@ -889,6 +977,7 @@ function useGlobeInput(): void {
         }
         return;
       }
+      if (gl.view === 'flat') return flatMove(e, gl);
       const cam = gl.cam;
       lastEventAt = e.timeStamp;
       const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
@@ -920,6 +1009,8 @@ function useGlobeInput(): void {
     };
     const up = (e: PointerEvent) => {
       const p = pointers.get(e.pointerId);
+      const glf = g();
+      if (glf && glf.view === 'flat') return flatUp(e, glf);
       pointers.delete(e.pointerId);
       if (longTimer) clearTimeout(longTimer);
       if (pointers.size === 0) countingFrames = false;
@@ -975,12 +1066,24 @@ function useGlobeInput(): void {
       firstTouch();
       const delta = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY;
       const f = Math.exp(Math.max(-0.5, Math.min(0.5, delta * 0.0015)));
+      if (gl.view === 'flat') {
+        const q = rel(e);
+        gl.flatView.zoomAt(1 / f, q.x, q.y);
+        gl.flatChanged();
+        return;
+      }
       gl.cam.zoom(f, rel(e));
       gl.kick();
     };
     const dbl = (e: MouseEvent) => {
       const gl = g();
       if (!gl) return;
+      if (gl.view === 'flat') {
+        const q = rel(e);
+        gl.flatView.zoomAt(2, q.x, q.y);
+        gl.flatChanged();
+        return;
+      }
       gl.cam.zoom(0.5, rel(e));
       gl.kick();
     };
@@ -1013,6 +1116,7 @@ function useGlobeInput(): void {
 // ------------------------------------------------------------------ compass
 /** Shows north; a tap turns north up, a double tap also levels the view. */
 function Compass() {
+  if (S.layers.value.view === 'flat') return null;
   const h = S.viewHeading.value;
   const tilted = S.viewTilt.value > 0.02;
   const lastTap = useRef(0);

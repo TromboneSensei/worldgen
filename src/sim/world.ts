@@ -110,7 +110,7 @@ export interface World {
    * biomes on screen describe one moment. Not saved and not fingerprinted; null means the current
    * fields (a settled or freshly loaded world).
    */
-  shown: { elev: Float32Array; seaLevel: number } | null;
+  shown: { elev: Float32Array; seaLevel: number; pet?: Float32Array; gdd5?: Float32Array } | null;
   reached: Record<string, number>; // first-time milestones (key -> year)
   f: Fields;
   tect: Tectonics;

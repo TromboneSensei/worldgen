@@ -4,7 +4,11 @@
 import * as THREE from 'three';
 import { locate, subdivisionSteps, type Grid } from '../sim/grid.ts';
 import { GlobeCamera } from './camera.ts';
-import { ATMO_FS, ATMO_VS, CLOUD_FS, CLOUD_VS, MODE, OCCLUDER_FS, OCCLUDER_VS, RIVER_FS, RIVER_VS, STAR_FS, STAR_VS, TERRAIN_FS, TERRAIN_VS, type ModeName } from './shaders.ts';
+import { ATMO_FS, ATMO_VS, CLOUD_FS, CLOUD_VS, OCCLUDER_FS, OCCLUDER_VS, RIVER_FS, RIVER_VS, STAR_FS, STAR_VS, TERRAIN_FLAT_VS, TERRAIN_FS, TERRAIN_VS, type ModeName } from './shaders.ts';
+import { BASE_BY_ID } from './layers.ts';
+import { EMPTY_CONFIG, OverlayRenderer, type FlowView, type OverlayConfig } from './overlays.ts';
+import { FlatMapView } from './flatmap.ts';
+import { PROJECTION_KIND, PROJECTIONS, type ProjectionId } from './projection.ts';
 import { LodSelector, MAX_NODES, PATCH_N, patchGeometry } from './cdlod.ts';
 import { Lattice, MAX_STEPS, icosahedron } from './lattice.ts';
 import { TerrainSampler, terrainParams } from './terrain.ts';
@@ -28,6 +32,8 @@ export interface GlobeTier {
   lodPx: number;
   surfaceNormals: boolean;
   targetFps: number;
+  /** Particles per animated flow layer. */
+  particles?: number;
 }
 
 /** Colour of the placeholder planet (and of the occluder under the terrain). */
@@ -104,6 +110,16 @@ export class Globe {
   private fadeStart = -1;
   private dynres = new DynamicResolution(60);
   private rivers: THREE.LineSegments | null = null;
+  readonly overlays: OverlayRenderer;
+  readonly flatView = new FlatMapView();
+  private viewMode: 'globe' | 'flat' = 'globe';
+  private flatMesh: THREE.Mesh | null = null;
+  private flatMat: THREE.ShaderMaterial | null = null;
+  private flatKey = '';
+  private atmo!: THREE.Mesh;
+  private stars!: THREE.Points;
+  private riverOpacity = 0.9;
+  private flatLodPx = 4;
   private grid: Pick<Grid, 'pos' | 'nbrStart' | 'nbr' | 'hintRes' | 'hintCell'> | null = null;
   private meshInfo: MeshResult | null = null;
   private texA: THREE.DataTexture[] = [];
@@ -121,6 +137,14 @@ export class Globe {
   private cloudDetail = 48;
   private visible = true;
   lastFrame: FramePayload | null = null;
+  /** Canvas size in CSS pixels. */
+  canvasSize(): { x: number; y: number } {
+    return { x: this.canvas.clientWidth || window.innerWidth, y: this.canvas.clientHeight || window.innerHeight };
+  }
+  /** The flat map redraws when this changes (pan, zoom, projection). */
+  flatChanged(): void {
+    this.kick();
+  }
   spinEnabled = true;
   spinRate = (2 * Math.PI) / 120; // rad/s
   private spinHoldUntil = 0;
@@ -215,6 +239,14 @@ export class Globe {
       uCloudR: { value: 1.006 },
       uCityLights: { value: 1 },
       uLightsTest: { value: 0 },
+      uFlat: { value: 0 },
+      uFlatLight: { value: 1 },
+      uWin: { value: new THREE.Vector4(-1, -1, 2, 2) },
+      uLon0: { value: 0 },
+      uXmax: { value: 1 },
+      uMapPerRad: { value: 1 },
+      uProjKind: { value: 0 },
+      uEps: { value: 0.001 },
     };
     const ico = icosahedron();
     for (const [a, b, c] of ico.faces) {
@@ -258,7 +290,7 @@ export class Globe {
       glslVersion: THREE.GLSL3,
       vertexShader: RIVER_VS,
       fragmentShader: RIVER_FS,
-      uniforms: this.uniforms,
+      uniforms: { ...this.uniforms, uOpacity: { value: 0.9 } },
       transparent: true,
       depthWrite: false,
     });
@@ -292,8 +324,11 @@ export class Globe {
     atmo.scale.setScalar(this.uniforms.uAtmoR.value as number);
     atmo.renderOrder = 2;
     atmo.name = 'atmosphere';
+    this.atmo = atmo;
     this.scene.add(atmo);
-    this.scene.add(this.makeStars(1));
+    this.stars = this.makeStars(1);
+    this.scene.add(this.stars);
+    this.overlays = new OverlayRenderer(this.body, this.uniforms);
 
     document.addEventListener('visibilitychange', () => {
       this.visible = document.visibilityState === 'visible';
@@ -388,6 +423,8 @@ export class Globe {
     this.texB = [];
     this.texC = null;
     this.texX = null;
+    this.overlays.clear();
+    this.overlays.grid = this.grid as Grid;
     this.hideTerrain();
     this.kick();
   }
@@ -396,6 +433,8 @@ export class Globe {
   private hideTerrain(): void {
     this.ready = false;
     this.terrain.visible = false;
+    this.overlays.setVisible(false);
+    if (this.flatMesh) this.flatMesh.visible = false;
     this.fadeStart = -1;
     this.uniforms.uFade.value = 0;
     if (this.sampler) this.sampler.fade = 0;
@@ -498,6 +537,7 @@ export class Globe {
     this.uniforms.uSurfaceK.value = s.surfaceTempK;
     this.uniforms.uVegetated.value = s.vegetated ? 1 : 0;
     this.setRivers(fr.rivers, fr.riverQ);
+    this.overlays.setData(fr.layers, N, fr.extra);
     this.lastFrame = fr;
     let lo = Infinity, hi = -Infinity;
     for (let c = 0; c < N; c++) {
@@ -510,8 +550,7 @@ export class Globe {
     this.maxElev = this.ready ? Math.max(hi, this.maxElev) : hi;
     if (!this.ready) {
       this.ready = true;
-      this.syncClouds();
-      this.terrain.visible = true;
+      this.syncViewVisibility();
       this.fadeStart = -1; // starts on the next rendered frame
     }
     this.syncSampler();
@@ -560,19 +599,29 @@ export class Globe {
     lines.renderOrder = 1;
     lines.frustumCulled = false;
     lines.visible = this.riversVisible;
+    (lines.material as THREE.ShaderMaterial).uniforms.uOpacity.value = this.riverOpacity;
     this.rivers = lines;
     this.body.add(lines);
   }
 
   riversVisible = true;
-  setRiversVisible(v: boolean): void {
+  setRiversVisible(v: boolean, opacity = this.riverOpacity): void {
     this.riversVisible = v;
+    this.riverOpacity = opacity;
+    this.riverMat.uniforms.uOpacity.value = opacity;
     if (this.rivers) this.rivers.visible = v;
     this.kick();
   }
 
+  /** Installs the active overlays (layers.ts → controller): fills, lines, glyphs, flows and the shader overlays. */
+  setOverlays(cfg: OverlayConfig): void {
+    this.overlays.setConfig(cfg);
+    this.syncClouds();
+    this.kick();
+  }
+
   setMode(mode: ModeName): void {
-    this.uniforms.uMode.value = MODE[mode];
+    this.uniforms.uMode.value = BASE_BY_ID[mode].mode;
     this.syncClouds();
     this.kick();
   }
@@ -585,7 +634,7 @@ export class Globe {
   }
 
   private syncClouds(): void {
-    const on = this.cloudsWanted && this.uniforms.uMode.value === 0 && this.ready;
+    const on = this.cloudsWanted && this.uniforms.uMode.value === 0 && this.ready && this.viewMode === 'globe';
     this.clouds.visible = on;
     this.uniforms.uCloudsShown.value = on ? 1 : 0;
   }
@@ -631,6 +680,147 @@ export class Globe {
     this.kick();
   }
 
+  // ---------------------------------------------------------------- globe / flat map
+  get view(): 'globe' | 'flat' {
+    return this.viewMode;
+  }
+
+  /** Shows or hides the objects of the current view (globe or flat map). */
+  private syncViewVisibility(): void {
+    const flat = this.viewMode === 'flat';
+    const on = this.ready;
+    this.terrain.visible = on && !flat;
+    this.occluder.visible = !flat;
+    this.atmo.visible = !flat;
+    this.stars.visible = !flat;
+    if (this.flatMesh) this.flatMesh.visible = on && flat;
+    this.overlays.setVisible(on);
+    for (const m of this.markers) m.mesh.visible = !flat;
+    this.uniforms.uFlat.value = flat ? 1 : 0;
+    this.syncClouds();
+    this.updateOccluder();
+  }
+
+  /** Switches between the 3D globe and the flat map. With `dissolve`, the old view fades into the new. */
+  setViewMode(mode: 'globe' | 'flat', dissolve = true): void {
+    if (mode === this.viewMode) return;
+    const veil = dissolve && !this.reducedMotion && this.ready ? this.takeVeil() : null;
+    this.viewMode = mode;
+    if (mode === 'flat') this.ensureFlatMesh();
+    this.syncViewVisibility();
+    this.kick();
+    if (veil) this.fadeVeil(veil);
+  }
+
+  /** A copy of the canvas as it is now, laid over it (the cross-dissolve between views). */
+  private takeVeil(): HTMLCanvasElement | null {
+    const parent = this.canvas.parentElement;
+    if (!parent) return null;
+    this.renderer.render(this.scene, this.cam.camera);
+    const c = document.createElement('canvas');
+    c.width = this.canvas.width;
+    c.height = this.canvas.height;
+    c.getContext('2d')?.drawImage(this.canvas, 0, 0);
+    c.className = 'view-veil';
+    c.setAttribute('aria-hidden', 'true');
+    c.style.cssText = `position:absolute;left:${this.canvas.offsetLeft}px;top:${this.canvas.offsetTop}px;width:${this.canvas.clientWidth}px;height:${this.canvas.clientHeight}px;pointer-events:none;opacity:1;transition:opacity 380ms ease;z-index:1`;
+    parent.appendChild(c);
+    return c;
+  }
+
+  private fadeVeil(c: HTMLCanvasElement): void {
+    requestAnimationFrame(() => requestAnimationFrame(() => (c.style.opacity = '0')));
+    setTimeout(() => c.remove(), 520);
+  }
+
+  setProjection(id: ProjectionId): void {
+    this.flatView.setProjection(id);
+    this.uniforms.uProjKind.value = PROJECTION_KIND[id];
+    this.uniforms.uXmax.value = PROJECTIONS[id].xmax;
+    this.kick();
+  }
+
+  setFlatLight(on: boolean): void {
+    this.uniforms.uFlatLight.value = on ? 1 : 0;
+    this.kick();
+  }
+
+  /** The window grid the flat terrain is drawn on: about `flatLodPx` pixels per quad. */
+  private ensureFlatMesh(): void {
+    const w = this.canvas.clientWidth || window.innerWidth;
+    const h = this.canvas.clientHeight || window.innerHeight;
+    const dpr = this.renderer.getPixelRatio();
+    let nx = Math.max(8, Math.ceil((w * dpr) / this.flatLodPx));
+    let ny = Math.max(8, Math.ceil((h * dpr) / this.flatLodPx));
+    while ((nx + 1) * (ny + 1) > 300000) {
+      nx = Math.ceil(nx * 0.9);
+      ny = Math.ceil(ny * 0.9);
+    }
+    const key = `${nx}x${ny}`;
+    if (this.flatMesh && this.flatKey === key) return;
+    const verts = new Float32Array((nx + 1) * (ny + 1) * 2);
+    for (let j = 0; j <= ny; j++) {
+      for (let i = 0; i <= nx; i++) {
+        const o = (j * (nx + 1) + i) * 2;
+        verts[o] = i / nx;
+        verts[o + 1] = j / ny;
+      }
+    }
+    const idx = new Uint32Array(nx * ny * 6);
+    let k = 0;
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        const a = j * (nx + 1) + i, b = a + 1, c = a + nx + 1, d = c + 1;
+        idx[k++] = a; idx[k++] = b; idx[k++] = c;
+        idx[k++] = b; idx[k++] = d; idx[k++] = c;
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('lat', new THREE.BufferAttribute(verts, 2));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
+    if (!this.flatMat) {
+      this.flatMat = new THREE.ShaderMaterial({
+        glslVersion: THREE.GLSL3,
+        vertexShader: TERRAIN_FLAT_VS,
+        fragmentShader: TERRAIN_FS,
+        uniforms: this.uniforms,
+        depthTest: false,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+    }
+    if (this.flatMesh) {
+      this.flatMesh.geometry.dispose();
+      this.flatMesh.geometry = geo;
+    } else {
+      this.flatMesh = new THREE.Mesh(geo, this.flatMat);
+      this.flatMesh.frustumCulled = false;
+      this.flatMesh.renderOrder = 0.5;
+      this.flatMesh.name = 'flat-terrain';
+      this.body.add(this.flatMesh);
+    }
+    this.flatMesh.visible = this.viewMode === 'flat' && this.ready;
+    this.flatKey = key;
+    this.flatCells = nx;
+  }
+  private flatCells = 1;
+
+  /** Window, central meridian and vertex spacing for this frame's flat shader. */
+  private syncFlatUniforms(): void {
+    const fv = this.flatView;
+    const U = this.uniforms;
+    const w = this.canvas.clientWidth || window.innerWidth;
+    const h = this.canvas.clientHeight || window.innerHeight;
+    fv.setSize(w, h);
+    const win = fv.window();
+    (U.uWin.value as THREE.Vector4).set(win[0], win[1], win[2], win[3]);
+    U.uLon0.value = fv.lon0;
+    const perRad = PROJECTIONS[fv.projection].xmax / Math.PI;
+    U.uMapPerRad.value = perRad;
+    U.uEps.value = Math.max(1e-6, (fv.scale * (w / this.flatCells)) / perRad);
+  }
+
   setTier(t: GlobeTier): void {
     this.uniforms.uDetail.value = t.detail;
     // cloud shell resolution: each vertex runs the exact cell lookup, so phones get a coarser
@@ -644,6 +834,8 @@ export class Globe {
     this.uniforms.uCloudShadow.value = t.cloudShadows ? 1 : 0;
     this.uniforms.uFD.value = t.surfaceNormals ? 1 : 0;
     this.lodPx = t.lodPx;
+    this.flatLodPx = Math.max(3, t.lodPx);
+    this.overlays.particles = t.particles ?? 1800;
     this.dynres.reset(t.targetFps);
     this.resize();
   }
@@ -670,6 +862,10 @@ export class Globe {
     this.renderer.setSize(w, h, false);
     this.uniforms.uPixelRatio.value = dpr;
     this.cam.setSize(w, h);
+    this.overlays.setViewport(Math.round(w * dpr), Math.round(h * dpr));
+    this.overlays.lineWidthPx = Math.max(2, 1.5 * dpr);
+    this.flatView.setSize(w, h);
+    if (this.viewMode === 'flat') this.ensureFlatMesh();
     this.kick();
   }
 
@@ -702,7 +898,7 @@ export class Globe {
     this.lastT = t;
     if (!this.visible || this.suspended) return;
     // fade the terrain in over the placeholder planet
-    if (this.terrain.visible && (this.uniforms.uFade.value as number) < 1) {
+    if (this.ready && (this.uniforms.uFade.value as number) < 1) {
       if (this.fadeStart < 0) this.fadeStart = t;
       const f = this.reducedMotion ? 1 : Math.min(1, (t - this.fadeStart) / FADE_MS);
       this.uniforms.uFade.value = f * f * (3 - 2 * f);
@@ -711,7 +907,7 @@ export class Globe {
       this.dirty = true;
     }
     // the automatic spin never runs close to the ground or under a finger
-    const spinning = this.spinEnabled && !this.reducedMotion && t > this.spinHoldUntil && !this.cam.dragging && this.cam.alt > 1.0;
+    const spinning = this.viewMode === 'globe' && this.spinEnabled && !this.reducedMotion && t > this.spinHoldUntil && !this.cam.dragging && this.cam.alt > 1.0;
     if (spinning) {
       this.planet.rotation.y += this.spinRate * dt;
       this.dirty = true;
@@ -737,9 +933,14 @@ export class Globe {
       this.viewSent = { h: hd, t: tl };
       this.onView(hd, tl);
     }
-    const fade = alt >= 2 ? 0 : alt <= 1 ? 1 : (2 - alt) * (2 - alt) * (1 + 2 * (alt - 1));
+    let fade = alt >= 2 ? 0 : alt <= 1 ? 1 : (2 - alt) * (2 - alt) * (1 + 2 * (alt - 1));
+    if (this.viewMode === 'flat') {
+      const z = Math.min(1, Math.max(0, (this.flatView.zoom - 1.6) / 2.2));
+      fade = z * z * (3 - 2 * z);
+    }
     this.uniforms.uRiverFade.value = fade;
     if (this.rivers) this.rivers.visible = this.riversVisible && fade > 0.01;
+    if (this.overlays.animating && this.ready) this.dirty = true;
     if (!this.dirty && !moving) {
       this.recordStats(t, 0, false);
       return;
@@ -753,12 +954,14 @@ export class Globe {
     (this.uniforms.uSunLocal.value as THREE.Vector3).copy(this.uniforms.uSunDir.value as THREE.Vector3).applyQuaternion(qInv);
     const cr = 1 + Math.max(0.006, ((this.uniforms.uFade.value as number) * (this.uniforms.uExag.value as number) * 4000) / (this.uniforms.uRadiusM.value as number));
     this.uniforms.uCloudR.value = cr;
+    this.overlays.update(dt, this.flowView());
+    if (this.viewMode === 'flat') this.syncFlatUniforms();
     const t0 = performance.now();
     this.selectLod();
     this.renderer.render(this.scene, this.cam.camera);
     const renderMs = performance.now() - t0;
     this.afterRender?.(this.renderer);
-    this.dirty = spinning; // keep animating while spinning
+    this.dirty = spinning || (this.overlays.animating && this.ready); // keep animating while spinning or flowing
     this.recordStats(t, renderMs, true);
   }
 
@@ -790,6 +993,17 @@ export class Globe {
       s.fps = 1000 / s.frameMs;
       this.onStats?.({ ...s });
     }
+  }
+
+  private flowCam = new THREE.Vector3();
+  private flowView(): FlowView {
+    const fv = this.flatView;
+    const flat = this.viewMode === 'flat';
+    const r = Math.max(1.0001, this.cam.camera.position.length());
+    this.flowCam.copy(this.cam.camera.position);
+    this.body.worldToLocal(this.flowCam);
+    this.flowCam.normalize();
+    return { flat, camDir: this.flowCam, capAngle: Math.acos(1 / r), win: fv.window(), lon0: fv.lon0, projection: fv.projection };
   }
 
   private tmpM = new THREE.Matrix4();
@@ -855,6 +1069,18 @@ export class Globe {
   /** Cell under a canvas-relative CSS pixel, or null when the ray misses the planet. */
   pick(x: number, y: number): PickResult | null {
     if (!this.grid) return null;
+    if (this.viewMode === 'flat') {
+      const q = this.flatView.pick(x, y);
+      if (!q) return null;
+      const c = Math.cos(q.lat);
+      const local = new THREE.Vector3(c * Math.cos(q.lon), c * Math.sin(q.lon), Math.sin(q.lat));
+      const sm = this.sampler;
+      const cell = sm && this.ready && sm.texA
+        ? sm.pickCell(local.x, local.y, local.z, (this.uniforms.uOceansExist.value as number) > 0.5 && (this.uniforms.uOceans.value as number) > 0.5)
+        : locate(this.grid as Grid, local.x, local.y, local.z, this.lastPick);
+      this.lastPick = cell;
+      return { cell, local, world: local.clone() };
+    }
     const p = this.surfaceHit(x, y);
     if (!p) return null;
     const local = p.clone().normalize();
@@ -879,6 +1105,7 @@ export class Globe {
     const mesh = new THREE.Mesh(this.markerGeo, mat);
     mesh.renderOrder = 3;
     mesh.frustumCulled = false;
+    mesh.visible = this.viewMode === 'globe';
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), d);
     this.body.add(mesh);
     this.markers.push({ mesh, born: performance.now(), life: this.reducedMotion ? lifeMs / 2 : lifeMs, size, dir: d });

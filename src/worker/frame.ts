@@ -1,7 +1,9 @@
 // Packs a World into texture-ready arrays for the renderer (runs in the sim worker).
 // Not simulation code: nothing here feeds back into the world state.
 
-import { BIOME_NAMES } from '../sim/climate.ts';
+import { BIOME, BIOME_NAMES } from '../sim/climate.ts';
+import { climateZone, ZONE_NAMES } from '../render/palette.ts';
+import { headingOf, plateMotion, type LayerBuilder } from './layerdata.ts';
 import { RIVER_THRESHOLD } from '../sim/hydrology.ts';
 import type { World } from '../sim/world.ts';
 import { BOUNDARY } from '../sim/world.ts';
@@ -136,11 +138,51 @@ const BOUNDARY_NAMES: Record<number, string> = {
   [BOUNDARY.collision]: 'continental collision',
 };
 
-export function cellInfo(w: World, c: number): CellInfo {
+function biomeWhy(w: World, c: number, sea: boolean): string {
+  const f = w.f;
+  const T = f.tempMean[c], P = f.precip[c], A = f.tempAmp[c];
+  const b = f.biome[c];
+  if (sea) return b === BIOME.seaIce ? 'Sea water below its freezing point most of the year' : b === BIOME.reef ? 'Warm, shallow, clear water' : 'Open sea; the biome follows depth and temperature';
+  if (b === BIOME.iceSheet) return `Cold enough (${T.toFixed(0)} °C) for ice to last all year`;
+  if (b === BIOME.alpine) return 'High mountain terrain above the tree line';
+  if (b === BIOME.lake) return 'A lake';
+  if (b === BIOME.wetland) return 'Water-logged ground near rivers or lakes';
+  const pet = w.shown?.pet?.[c];
+  const dry = pet && pet > 0 ? `rain is ${Math.round((100 * P) / pet)} % of potential evaporation` : `${Math.round(P)} mm of rain`;
+  return `${T.toFixed(0)} °C mean (±${A.toFixed(0)} °C through the year); ${dry}`;
+}
+
+export function cellInfo(w: World, c: number, layers?: LayerBuilder): CellInfo {
   const g = w.grid;
   const f = w.f;
   const k = w.tect.cellPart[c];
+  const E = w.shown?.elev ?? f.elev;
+  const L = w.shown ? w.shown.seaLevel : w.seaLevel;
+  const sea = w.oceansExist && E[c] < L;
+  const pet = w.shown?.pet?.[c] ?? 0;
+  const gdd5 = w.shown?.gdd5?.[c] ?? 0;
+  const bs = f.biome[c];
+  const zone = sea ? 0 : climateZone(f.tempMean[c], f.tempAmp[c], f.precip[c], pet > 0 ? f.precip[c] / pet : 0, bs === BIOME.mediterranean, bs === BIOME.alpine, bs === BIOME.iceSheet || f.ice[c] > 0.5);
+  const pm = { speed: 0, tx: 0, ty: 0, tz: 0 };
+  const plateAlive = w.tect.alive[f.plate[c]] === 1;
+  if (plateAlive) plateMotion(w, f.plate[c], g.pos[c * 3], g.pos[c * 3 + 1], g.pos[c * 3 + 2], pm);
+  const [cu, cv] = layers ? layers.currentAt(c) : [0, 0];
   return {
+    petMm: pet,
+    gdd5,
+    aridity: pet > 0 ? f.precip[c] / pet : 0,
+    coldestC: f.tempMean[c] - f.tempAmp[c],
+    warmestC: f.tempMean[c] + f.tempAmp[c],
+    zone: ZONE_NAMES[zone],
+    cloud: f.cloud[c],
+    volcanism: f.volcanism[c],
+    orogeny: f.orogeny[c],
+    plateSpeedCmYr: pm.speed,
+    plateHeadingDeg: pm.speed > 0 ? headingOf(g, c, pm.tx, pm.ty, pm.tz) : 0,
+    currentSpeed: Math.hypot(cu, cv),
+    currentHeadingDeg: cu === 0 && cv === 0 ? 0 : ((Math.atan2(cu, cv) * 180) / Math.PI + 360) % 360,
+    isSea: sea,
+    biomeWhy: biomeWhy(w, c, sea),
     cell: c,
     latDeg: (g.lat[c] * 180) / Math.PI,
     lonDeg: (g.lon[c] * 180) / Math.PI,

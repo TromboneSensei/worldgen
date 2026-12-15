@@ -11,7 +11,8 @@ import { START_YEAR, Simulation } from '../sim/simulation.ts';
 import { geoDt } from '../sim/world.ts';
 import { cpuScore, runCpuKernel } from './bench.ts';
 import { buildFrame, cellInfo, frameTransferables } from './frame.ts';
-import type { FromSim, ToSim, WorldInfo } from './protocol.ts';
+import { LayerBuilder, layerTransferables } from './layerdata.ts';
+import type { FromSim, LayerRequest, ToSim, WorldInfo } from './protocol.ts';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
@@ -30,6 +31,10 @@ let lastStatusAt = -1e9;
 let tickMsAvg = 0;
 const rateSamples: { wall: number; year: number }[] = [];
 const queue: (() => Promise<void>)[] = [];
+const layerBuilder = new LayerBuilder();
+let layerReq: LayerRequest = { fills: [], lines: [], glyphs: [], flows: [] };
+let layersForce = true;
+const wantsLayers = (r: LayerRequest): boolean => r.fills.length + r.lines.length + r.glyphs.length + r.flows.length > 0;
 let wake: (() => void) | null = null;
 
 function post(msg: FromSim, transfer: Transferable[] = []): void {
@@ -113,7 +118,13 @@ function achievedRate(now: number): number {
 function sendFrame(now: number): void {
   if (!sim) return;
   const frame = buildFrame(sim.world, { tickMs: tickMsAvg, yearsPerSecond: achievedRate(now) });
-  post({ type: 'frame', frame }, frameTransferables(frame));
+  const transfer = frameTransferables(frame);
+  if (wantsLayers(layerReq)) {
+    frame.layers = layerBuilder.build(sim.world, layerReq, now, layersForce);
+    layersForce = false;
+    transfer.push(...layerTransferables(frame.layers));
+  }
+  post({ type: 'frame', frame }, transfer);
   dirty = false;
   lastFrameAt = now;
   flushEvents();
@@ -280,6 +291,14 @@ async function handle(msg: ToSim): Promise<void> {
         sendStatus(now);
       });
       return;
+    case 'layers':
+      // the overlays on screen changed: remember them and send a frame that carries their data
+      enqueue(async () => {
+        layerReq = msg.request;
+        layersForce = true;
+        if (sim) sendFrame(performance.now());
+      });
+      return;
     case 'advanceTo':
       enqueue(async () => {
         if (!sim) return;
@@ -320,7 +339,7 @@ async function handle(msg: ToSim): Promise<void> {
     case 'inspect':
       enqueue(async () => {
         if (!sim || msg.cell < 0 || msg.cell >= sim.world.grid.N) return;
-        post({ type: 'cell', reqId: msg.reqId, info: cellInfo(sim.world, msg.cell) });
+        post({ type: 'cell', reqId: msg.reqId, info: cellInfo(sim.world, msg.cell, layerBuilder) });
       });
       return;
     case 'fingerprint':

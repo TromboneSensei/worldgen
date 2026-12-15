@@ -66,6 +66,46 @@ export interface FramePayload {
   rivers: Uint32Array; // (from, to) cell pairs
   riverQ: Float32Array; // discharge (m^3/s) per river segment
   extra: Float32Array; // N4: cloud, mana, windE, windN (layers)
+  /** Layer data for the overlays asked for with `layers` (layerdata.ts); parts are absent when unchanged. */
+  layers?: LayerPayload;
+}
+
+/** Overlays the main thread wants data for (ids from render/layers.ts). */
+export interface LayerRequest {
+  fills: string[];
+  lines: string[];
+  glyphs: string[];
+  /** 'currents' needs the worker's solver; the wind is already in `extra`. */
+  flows: string[];
+}
+
+/** Segment pairs (two vertices per segment): planet-frame unit directions and straight RGBA. */
+export interface LineSet {
+  pos: Float32Array;
+  col: Float32Array;
+}
+/** One glyph per entry: position (unit direction), unit tangent, size in radians of arc, RGBA. */
+export interface GlyphSet {
+  pos: Float32Array;
+  tan: Float32Array;
+  size: Float32Array;
+  col: Float32Array;
+}
+export interface PlateInfo {
+  id: number;
+  colorIndex: number;
+  areaShare: number;
+  speedCmYr: number;
+  continental: boolean;
+}
+export interface LayerPayload {
+  /** Per-cell RGBA8, straight alpha, N*4 (padded to the texture height like texC). */
+  fills: Record<string, Uint8Array>;
+  lines: Record<string, LineSet>;
+  glyphs: Record<string, GlyphSet>;
+  /** Surface current (east, north; m/s) per cell, N*2, or null while the oceans are absent. */
+  currents?: Float32Array | null;
+  plates?: PlateInfo[];
 }
 
 export interface CellInfo {
@@ -89,6 +129,25 @@ export interface CellInfo {
   windN: number;
   mana: number;
   boundary: string;
+  // layer inspection (M3)
+  petMm: number;
+  gdd5: number;
+  /** Rain over potential evaporation (0 when unknown). */
+  aridity: number;
+  coldestC: number;
+  warmestC: number;
+  zone: string;
+  cloud: number;
+  volcanism: number;
+  orogeny: number;
+  plateSpeedCmYr: number;
+  /** Compass heading of plate motion, degrees clockwise from north. */
+  plateHeadingDeg: number;
+  currentSpeed: number;
+  currentHeadingDeg: number;
+  isSea: boolean;
+  /** Why the cell has this biome, in words. */
+  biomeWhy: string;
 }
 
 export type ToSim =
@@ -99,6 +158,7 @@ export type ToSim =
   | { type: 'pause'; seq?: number }
   | { type: 'setSpeed'; yearsPerSecond: number }
   | { type: 'step' }
+  | { type: 'layers'; request: LayerRequest }
   | { type: 'advanceTo'; year: number }
   | { type: 'save'; reqId: number }
   | { type: 'load'; bytes: ArrayBuffer }

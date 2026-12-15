@@ -3,9 +3,13 @@
 import { LATTICE_GLSL } from './lattice.ts';
 import { TERRAIN_GLSL } from './terrain.ts';
 import { EDGE0 } from './cdlod.ts';
+import { paletteGlsl } from './palette.ts';
+import { PROJECTION_GLSL } from './projection.ts';
+import type { BaseId } from './layers.ts';
 
-export const MODE = { natural: 0, elevation: 1, plates: 2, temperature: 3, precipitation: 4, biome: 5, crust: 6 } as const;
-export type ModeName = keyof typeof MODE;
+/** The base modes are named in layers.ts (BASES); the shader's `uMode` is their `mode` number. */
+export type ModeName = BaseId;
+const PALETTE = paletteGlsl();
 
 const COMMON = /* glsl */ `
 precision highp usampler2D;
@@ -107,14 +111,30 @@ float cloudDensity(vec3 d, float cover, vec2 wind, float t, int oct) {
 }
 `;
 
-export const TERRAIN_VS = /* glsl */ `
+function terrainVS(flat: boolean): string {
+  return /* glsl */ `
 ${COMMON}
 ${LATTICE_GLSL}
 ${TERRAIN_GLSL}
-// one CDLOD node per instance: corners in face (u, v), the face and the level (cdlod.ts)
+${PALETTE}
+${flat ? PROJECTION_GLSL : ''}
+${flat ? `
+in vec2 lat; // the window grid: 0..1 across the map
+uniform vec4 uWin; // map window: x0, y0, width, height (map units)
+uniform float uLon0;
+uniform float uEps; // angular size of one grid cell (radians)
+` : `// one CDLOD node per instance: corners in face (u, v), the face and the level (cdlod.ts)
 in vec2 lat;
 in vec4 instA;
 in vec4 instB;
+`}
+uniform sampler2D texOvS;
+uniform sampler2D texOvC;
+uniform float uOv;
+out vec4 vOvS;
+out vec4 vOvC;
+out vec2 vMap;
+out float vEdge;
 uniform usampler2D texTri;
 uniform sampler2D texC;
 uniform sampler2D texX;
@@ -141,32 +161,28 @@ out vec4 vShadow; // xyz: point under the cloud that shades this one; w: cloud c
 out vec2 vShadowWind;
 out float vLights;
 
-vec3 biomeColor(int b) {
-  // categorical palette (sRGB)
-  vec3 c = vec3(0.5);
-  if (b == 0) c = vec3(0.05, 0.12, 0.30); else if (b == 1) c = vec3(0.08, 0.22, 0.45);
-  else if (b == 2) c = vec3(0.16, 0.40, 0.58); else if (b == 3) c = vec3(0.20, 0.70, 0.70);
-  else if (b == 4) c = vec3(0.80, 0.88, 0.95); else if (b == 5) c = vec3(0.25, 0.50, 0.80);
-  else if (b == 6) c = vec3(0.95, 0.97, 1.00); else if (b == 7) c = vec3(0.60, 0.62, 0.52);
-  else if (b == 8) c = vec3(0.18, 0.36, 0.30); else if (b == 9) c = vec3(0.65, 0.62, 0.50);
-  else if (b == 10) c = vec3(0.70, 0.72, 0.38); else if (b == 11) c = vec3(0.24, 0.50, 0.20);
-  else if (b == 12) c = vec3(0.10, 0.42, 0.32); else if (b == 13) c = vec3(0.62, 0.60, 0.30);
-  else if (b == 14) c = vec3(0.90, 0.78, 0.50); else if (b == 15) c = vec3(0.78, 0.68, 0.30);
-  else if (b == 16) c = vec3(0.35, 0.55, 0.15); else if (b == 17) c = vec3(0.05, 0.35, 0.10);
-  else if (b == 18) c = vec3(0.55, 0.50, 0.55); else if (b == 19) c = vec3(0.30, 0.48, 0.42);
-  else if (b == 20) c = vec3(0.40, 0.37, 0.34); else if (b == 21) c = vec3(0.90, 0.30, 0.05);
-  return c;
-}
-
+${flat ? '' : `
 int gFace;
 vec2 gC0, gC1, gC2;
 vec3 nodeDir(vec2 ij) {
   vec2 uv = gC0 + (ij.x * (gC1 - gC0) + ij.y * (gC2 - gC0)) / uPatchN;
   vec3 A = uIcoA[gFace], B = uIcoB[gFace], C = uIcoC[gFace];
   return normalize(A + uv.x * (B - A) + uv.y * (C - A));
-}
+}`}
 
 void main() {
+${flat ? `
+  vec2 mxy = uWin.xy + lat * uWin.zw;
+  vec4 pq = projInverse(mxy, uLon0);
+  vec3 dir = pq.xyz;
+  vMap = mxy;
+  vEdge = 1.0 - pq.w;
+  float edgeL = 1.0;
+  float m = 0.0;
+  float eps = uEps;
+` : `
+  vMap = vec2(0.0);
+  vEdge = 0.0;
   gC0 = instA.xy;
   gC1 = instA.zw;
   gC2 = instB.xy;
@@ -187,6 +203,8 @@ void main() {
     ij = mix(lat, e, m);
   }
   vec3 dir = nodeDir(ij);
+  float eps = edgeL / uPatchN * (1.0 + m);
+`}
 
   vec3 wd = warpDir(dir);
   uvec3 cs; vec3 w;
@@ -203,16 +221,19 @@ void main() {
 
   // categorical value of the heaviest cell
   vec4 cn = w.x >= w.y && w.x >= w.z ? c0 : (w.y >= w.z ? c1 : c2);
-  if (uMode == 2) {
-    float plate = floor(cn.b * 255.0 + 0.5);
-    vCat = hsv2rgb(vec3(fract(plate * 0.618034 + 0.13), 0.55, 0.85));
-  } else if (uMode == 5) {
-    vCat = biomeColor(int(floor(cn.r * 255.0 + 0.5)));
-  } else if (uMode == 6) {
-    float fl = floor(cn.a * 255.0 + 0.5);
-    vCat = mod(fl, 2.0) > 0.5 ? vec3(0.78, 0.62, 0.40) : vec3(0.20, 0.32, 0.55);
+  if (uMode == 5) {
+    vCat = BIOME_COL[min(int(floor(cn.r * 255.0 + 0.5)), 21)];
   } else {
     vCat = vec3(0.0);
+  }
+  // fill overlays, composited on the main thread into two premultiplied textures: a smooth one
+  // (continuous values, blended between cells) and a crisp one (categories, heaviest cell)
+  vOvS = vec4(0.0);
+  vOvC = vec4(0.0);
+  if (uOv > 0.5) {
+    vOvS = w.x * texelFetch(texOvS, u0, 0) + w.y * texelFetch(texOvS, u1, 0) + w.z * texelFetch(texOvS, u2, 0);
+    ivec2 uh = w.x >= w.y && w.x >= w.z ? u0 : (w.y >= w.z ? u1 : u2);
+    vOvC = texelFetch(texOvC, uh, 0);
   }
 
   float h = relief(dir, A.x, B.w);
@@ -222,7 +243,6 @@ void main() {
   if (uFD == 1) {
     vec3 t1 = normalize(cross(dir, abs(dir.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
     vec3 t2 = cross(dir, t1);
-    float eps = edgeL / uPatchN * (1.0 + m);
     vec3 da = normalize(dir + t1 * eps), db = normalize(dir + t2 * eps);
     vec3 p0 = dir * shownR(h, xs);
     vec3 pa = da * shownR(terrainH(da), xs);
@@ -251,9 +271,16 @@ void main() {
   vRough = B.w;
   vec4 wp = modelMatrix * vec4(p, 1.0);
   vWorldPos = wp.xyz;
+${flat ? `
+  gl_Position = vec4(lat * 2.0 - 1.0, 0.0, 1.0);
+` : `
   gl_Position = projectionMatrix * viewMatrix * wp;
+`}
 }
 `;
+}
+export const TERRAIN_VS = terrainVS(false);
+export const TERRAIN_FLAT_VS = terrainVS(true);
 
 // The placeholder planet and the occluder behind the terrain: an opaque sphere just below the
 // lowest displayed surface, so stars never show through gaps, and the globe's stand-in until the
@@ -287,6 +314,19 @@ void main() {
 
 export const TERRAIN_FS = /* glsl */ `
 ${COMMON}
+${PALETTE}
+${PROJECTION_GLSL}
+in vec4 vOvS;
+in vec4 vOvC;
+in vec2 vMap;
+in float vEdge;
+uniform float uFlat; // 1 on the flat map
+uniform float uFlatLight; // flat map: fixed north-west light instead of the sun
+uniform float uLon0;
+uniform float uOv; // 1 when fill overlays are on
+uniform int uShaderOv; // bit 0: ice and snow, bit 1: contour lines
+uniform float uOvIce;
+uniform float uOvContour;
 in vec3 vDir;
 in vec3 vWorldPos;
 in float vH;
@@ -336,33 +376,6 @@ vec3 blackbody(float t) {
   return srgbToLinear(c);
 }
 
-vec3 rampElevation(float h, float sea) {
-  float d = h - sea;
-  if (d < 0.0) {
-    float t = clamp(-d / 6000.0, 0.0, 1.0);
-    return mix(vec3(0.33, 0.62, 0.85), vec3(0.03, 0.10, 0.32), t);
-  }
-  float t = clamp(d / 5000.0, 0.0, 1.0);
-  vec3 c = mix(vec3(0.20, 0.50, 0.25), vec3(0.85, 0.80, 0.45), smoothstep(0.0, 0.35, t));
-  c = mix(c, vec3(0.55, 0.36, 0.22), smoothstep(0.35, 0.7, t));
-  return mix(c, vec3(0.97, 0.97, 0.97), smoothstep(0.7, 1.0, t));
-}
-
-vec3 rampTemp(float t) {
-  float x = clamp((t + 40.0) / 75.0, 0.0, 1.0);
-  vec3 c = mix(vec3(0.25, 0.20, 0.65), vec3(0.20, 0.60, 0.90), smoothstep(0.0, 0.3, x));
-  c = mix(c, vec3(0.95, 0.95, 0.70), smoothstep(0.3, 0.6, x));
-  c = mix(c, vec3(0.95, 0.55, 0.15), smoothstep(0.6, 0.8, x));
-  return mix(c, vec3(0.75, 0.10, 0.10), smoothstep(0.8, 1.0, x));
-}
-
-vec3 rampPrecip(float p) {
-  float x = clamp(log(max(p, 1.0)) / log(4000.0), 0.0, 1.0);
-  vec3 c = mix(vec3(0.70, 0.55, 0.30), vec3(0.85, 0.85, 0.55), smoothstep(0.3, 0.6, x));
-  c = mix(c, vec3(0.30, 0.70, 0.40), smoothstep(0.6, 0.8, x));
-  return mix(c, vec3(0.15, 0.30, 0.75), smoothstep(0.8, 1.0, x));
-}
-
 vec3 naturalLand(float T, float P, float amp, float slope, float n, float hAbove) {
   vec3 rock = vec3(0.13, 0.11, 0.095);
   if (uVegetated < 0.5) {
@@ -386,7 +399,21 @@ vec3 naturalLand(float T, float P, float amp, float slope, float n, float hAbove
   return c;
 }
 
+// light for the map modes: fixed relative to the view (globe) or to the map (north-west), so the
+// relief reads the same everywhere and the night side is not black
+vec3 mapLight(vec3 dir, vec3 V) {
+  if (uFlat > 0.5) {
+    vec3 east = normalize(cross(vec3(0.0, 0.0, 1.0), dir) + vec3(1e-5, 0.0, 0.0));
+    vec3 north = cross(dir, east);
+    return normalize(0.78 * dir - 0.45 * east + 0.5 * north);
+  }
+  vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+  vec3 camUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  return normalize(V * 0.75 + camUp * 0.55 - camRight * 0.35);
+}
+
 void main() {
+  if (uFlat > 0.5 && vEdge > 0.001 && projInverse(vMap, uLon0).w < 0.5) discard;
   vec3 dir = normalize(vDir);
   float T = vClim.x;
   float P = vClim.y;
@@ -424,11 +451,21 @@ void main() {
   vec3 N = normalize(mat3(modelMatrix) * nrm);
   vec3 G = normalize(mat3(modelMatrix) * dir);
   vec3 V = normalize(cameraPosition - vWorldPos);
+  // on the flat map with flat lighting there is no day and night: one fixed light from the north-west
+  bool flatLit = uFlat > 0.5 && uFlatLight > 0.5;
   float ndl = dot(N, uSunDir);
   float wrap = clamp((ndl + 0.15) / 1.15, 0.0, 1.0);
   float geoDay = smoothstep(-0.12, 0.18, dot(G, uSunDir));
   float ndl2 = clamp((dot(N, uSun2Dir) + 0.15) / 1.15, 0.0, 1.0);
   float geoDay2 = smoothstep(-0.12, 0.18, dot(G, uSun2Dir));
+  if (flatLit) {
+    N = nrm;
+    G = dir;
+    wrap = clamp((dot(nrm, mapLight(dir, V)) + 0.15) / 1.15, 0.0, 1.0);
+    geoDay = 1.0;
+    ndl2 = 0.0;
+    geoDay2 = 0.0;
+  }
   vec3 light = uSunColor * wrap * geoDay + uSun2Color * ndl2 * geoDay2;
   // cloud shadows (desktop-mid and up)
   if (uCloudShadow > 0.5 && uCloudsShown > 0.5 && uMode == 0 && vShadow.w > 0.0) {
@@ -441,7 +478,7 @@ void main() {
   // sky-like light at uNightFill of the sun, shaded by slope (steep ground facing away from the
   // local vertical is darker), so relief still reads; it fades to a quarter on the day side.
   float dayMax = max(geoDay, geoDay2);
-  float nightK = uNightFill * (1.0 - 0.75 * dayMax);
+  float nightK = flatLit ? 0.0 : uNightFill * (1.0 - 0.75 * dayMax);
   vec3 fill = uSunColor * nightK * (0.55 + 0.45 * clamp(dot(N, G), 0.0, 1.0));
 
   vec3 col;
@@ -502,21 +539,59 @@ void main() {
       }
     }
   } else if (uMode == 1) {
-    col = srgbToLinear(rampElevation(vH, uSea));
+    col = srgbToLinear(water ? rampDepth(depth) : rampLand(max(hAbove, 0.0)));
+  } else if (uMode == 8) {
+    col = srgbToLinear(water ? rampDepth(depth) : vec3(0.60, 0.58, 0.54));
+  } else if (uMode == 7) {
+    col = srgbToLinear(water ? vec3(0.38, 0.45, 0.54) : vec3(0.66, 0.64, 0.60));
   } else if (uMode == 3) {
-    col = srgbToLinear(rampTemp(T));
+    col = srgbToLinear(rampTemp(Ts));
   } else if (uMode == 4) {
-    col = srgbToLinear(rampPrecip(P));
+    col = srgbToLinear(rampRain(P));
     if (water) col *= 0.55;
   } else {
     col = srgbToLinear(vCat);
-    if (water && uMode != 2 && uMode != 6) col *= 0.8;
+    if (water) col *= 0.8;
+  }
+
+  // ice and snow, and contour lines: shader overlays (every base but the natural one, which
+  // already shows the ice, takes the ice overlay)
+  if (uMode != 0 && (uShaderOv & 1) != 0) {
+    float seaIceA = mix(smoothstep(-1.0, -5.0, T) * smoothstep(0.2, 0.6, vIce.x), smoothstep(-1.5, -4.5, Ts + 0.8 * n), uSeasonAmt);
+    float snowPermA = max(smoothstep(1.0, -4.0, T + amp + 3.0 * n), smoothstep(0.35, 0.7, vIce.x + 0.1 * n));
+    float snowNowA = smoothstep(-1.0, -4.0, Ts + 2.5 * n) * uSeasonAmt;
+    float iceA = water ? seaIceA : max(snowPermA, snowNowA);
+    col = mix(col, srgbToLinear(vec3(0.86, 0.90, 0.96)), clamp(iceA, 0.0, 1.0) * uOvIce);
+  }
+  if (uOv > 0.5) {
+    if (vOvS.a > 0.003) col = mix(col, srgbToLinear(clamp(vOvS.rgb / vOvS.a, 0.0, 1.0)), clamp(vOvS.a, 0.0, 1.0));
+    if (vOvC.a > 0.003) col = mix(col, srgbToLinear(clamp(vOvC.rgb / vOvC.a, 0.0, 1.0)), clamp(vOvC.a, 0.0, 1.0));
+  }
+  if ((uShaderOv & 2) != 0) {
+    float hs = vH - uSea;
+    float fw = max(fwidth(hs), 1e-3);
+    float kStep = 500.0;
+    float dMinor = abs(hs / kStep - floor(hs / kStep + 0.5)) * kStep / fw;
+    float dMajor = abs(hs / (4.0 * kStep) - floor(hs / (4.0 * kStep) + 0.5)) * 4.0 * kStep / fw;
+    float lineMinor = (1.0 - smoothstep(0.5, 1.3, dMinor)) * 0.55;
+    float lineMajor = (1.0 - smoothstep(0.8, 1.9, dMajor)) * 0.95;
+    float dense = 1.0 - smoothstep(0.12 * kStep, 0.3 * kStep, fw);
+    float cl = max(lineMinor, lineMajor) * dense * uFade;
+    col = mix(col, srgbToLinear(vec3(0.20, 0.13, 0.08)), cl * uOvContour);
   }
 
   vec3 lit = col * (light + ambient + fill) + emissive;
-  if (uMode != 0) lit = col * (0.35 + 0.65 * (wrap * 0.8 + 0.2)) + emissive;
+  if (uMode != 0) {
+    // map modes: light fixed to the view or the map, so the whole disc reads; terrain bases
+    // (elevation, relief, depth) get stronger shading than the data ramps
+    vec3 Lm = mapLight(dir, V);
+    float dn = clamp(dot(flatLit ? nrm : N, Lm), -0.2, 1.0);
+    bool terrainBase = uMode == 1 || uMode == 7 || uMode == 8;
+    float sh = terrainBase ? 0.16 + 1.18 * dn : 0.40 + 0.62 * dn;
+    lit = col * clamp(sh, 0.12, 1.45) + emissive;
+  }
 
-  if (uMode == 0 && (water || lake > 0.5) && uSurfaceK <= 1300.0) {
+  if (uMode == 0 && uFlat < 0.5 && (water || lake > 0.5) && uSurfaceK <= 1300.0) {
     // specular sun glint on a gently rippled sea and sky reflection (Fresnel)
     vec4 ripple = noised(dir * 900.0 + vec3(uTime * 0.05, 0.0, uTime * 0.04));
     vec3 wn = normalize(G + 0.08 * (mat3(modelMatrix) * (ripple.yzw - dir * dot(ripple.yzw, dir))) * 0.05);
@@ -537,7 +612,7 @@ void main() {
   float camAlt = length(cameraPosition) - 1.0;
   float rayLen = length(cameraPosition - vWorldPos);
   float haze = mix(0.75 * (1.0 - exp(-rayLen / 1.4)), pow(rim, 3.0) * 0.75, smoothstep(0.25, 0.9, camAlt));
-  lit = mix(lit, uAtmoColor * (0.25 + 0.75 * max(dayMax, nightK)), haze * (uMode == 0 ? 1.0 : 0.3));
+  if (uFlat < 0.5) lit = mix(lit, uAtmoColor * (0.25 + 0.75 * max(dayMax, nightK)), haze * (uMode == 0 ? 1.0 : 0.3));
   // fade in from the placeholder planet
   if (uFade < 1.0) {
     float geoDayP = smoothstep(-0.12, 0.18, dot(G, uSunDir));
@@ -652,6 +727,11 @@ export const RIVER_VS = /* glsl */ `
 ${COMMON}
 ${LATTICE_GLSL}
 ${TERRAIN_GLSL}
+${PROJECTION_GLSL}
+uniform float uFlat;
+uniform vec4 uWin;
+uniform float uLon0;
+uniform float uXmax;
 in uint fromCell;
 in uint toCell;
 in float along;
@@ -671,6 +751,13 @@ void main() {
   vG = normalize(mat3(modelMatrix) * x);
   vFlow = flow;
   gl_Position = projectionMatrix * viewMatrix * wp;
+  if (uFlat > 0.5) {
+    vec2 xy = projForward(x, uLon0);
+    vec2 xa = projForward(normalize(texelFetch(texPos, ua, 0).xyz), uLon0), xb = projForward(normalize(texelFetch(texPos, ub, 0).xyz), uLon0);
+    bool bad = abs(xa.x - xb.x) > 0.5 * uXmax;
+    gl_Position = bad ? vec4(2.0, 2.0, 2.0, 1.0) : vec4((xy - uWin.xy) / uWin.zw * 2.0 - 1.0, -0.5, 1.0);
+    vG = vec3(0.0, 0.0, 1.0);
+  }
 }
 `;
 
@@ -751,5 +838,154 @@ void main() {
   vec3 x = lit * 1.35;
   vec3 tm = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
   fragColor = vec4(pow(clamp(tm, 0.0, 1.0), vec3(1.0 / 2.2)), a);
+}
+`;
+
+// ---- overlay lines and glyphs (DESIGN.md §5.5) ----------------------------------------------
+// Lines are instanced quads (WebGL has no line width): one instance per segment, two data-space
+// end directions, a colour. Each vertex lifts its own end onto the displayed surface (the river
+// method: draw where warpDir(x) = y) and takes the other end's screen position from the same
+// radius, so the quad is `uWidth` pixels wide and runs with the segment. On the flat map the same
+// attributes project through the map window; a segment whose ends fall on opposite sides of the
+// seam is dropped.
+const LINE_COMMON = /* glsl */ `
+${COMMON}
+${LATTICE_GLSL}
+${TERRAIN_GLSL}
+${PROJECTION_GLSL}
+uniform float uFlat;
+uniform vec4 uWin;
+uniform float uLon0;
+uniform float uXmax;
+uniform float uMapPerRad;
+// the point on the displayed surface drawn for data-space direction y
+vec3 liftToSurface(vec3 y, float lift) {
+  vec3 x = y;
+  for (int i = 0; i < 3; i++) x = normalize(x + (y - warpDir(x)));
+  return x * (shownR(terrainH(x), uExag) + lift);
+}
+vec2 flatClip(vec3 dir) {
+  vec2 xy = projForward(dir, uLon0);
+  return (xy - uWin.xy) / uWin.zw * 2.0 - 1.0;
+}
+`;
+
+export const LINE_VS = /* glsl */ `
+${LINE_COMMON}
+in vec2 corner; // x: 0 = this vertex sits at pa, 1 = at pb; y: side -1 / +1
+in vec3 pa;
+in vec3 pb;
+in vec4 pcol;
+uniform vec2 uViewport; // drawing buffer size, px
+uniform float uWidth; // line width, px
+uniform float uLift;
+out vec4 vColor;
+out float vSide;
+out vec3 vG;
+void main() {
+  vec3 self = corner.x < 0.5 ? pa : pb;
+  vec3 oth = corner.x < 0.5 ? pb : pa;
+  vec2 s0, s1;
+  float w0 = 1.0, depth = 0.0;
+  vec4 clip0 = vec4(0.0);
+  bool bad = false;
+  if (uFlat > 0.5) {
+    vec2 a = flatClip(self), b = flatClip(oth);
+    // seam: ends on opposite sides of the map
+    vec2 xa = projForward(self, uLon0), xb = projForward(oth, uLon0);
+    if (abs(xa.x - xb.x) > 0.5 * uXmax) bad = true;
+    s0 = a * uViewport * 0.5;
+    s1 = b * uViewport * 0.5;
+    clip0 = vec4(a, -0.5, 1.0);
+    vG = vec3(0.0, 0.0, 1.0);
+  } else {
+    vec3 P = liftToSurface(self, uLift);
+    vec3 Po = normalize(oth) * length(P);
+    clip0 = projectionMatrix * viewMatrix * modelMatrix * vec4(P, 1.0);
+    vec4 clip1 = projectionMatrix * viewMatrix * modelMatrix * vec4(Po, 1.0);
+    if (clip0.w <= 0.0 || clip1.w <= 0.0) bad = true;
+    w0 = clip0.w;
+    s0 = clip0.xy / max(clip0.w, 1e-6) * uViewport * 0.5;
+    s1 = clip1.xy / max(clip1.w, 1e-6) * uViewport * 0.5;
+    vG = normalize(mat3(modelMatrix) * normalize(self));
+  }
+  vec2 toOther = s1 - s0;
+  float tl = length(toOther);
+  vec2 dirS = tl > 1e-4 ? toOther / tl : vec2(1.0, 0.0);
+  vec2 nrm = vec2(-dirS.y, dirS.x);
+  float hw = 0.5 * uWidth;
+  vec2 s = s0 + nrm * corner.y * hw - dirS * hw;
+  vec2 ndc = s * 2.0 / uViewport;
+  vColor = pcol;
+  vSide = corner.y;
+  gl_Position = bad ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(ndc * w0, clip0.z, w0);
+}
+`;
+
+export const LINE_FS = /* glsl */ `
+in vec4 vColor;
+in float vSide;
+in vec3 vG;
+out vec4 fragColor;
+uniform float uOpacity;
+uniform float uDimNight; // globe: dim the line on the night side a little
+uniform vec3 uSunDir;
+uniform float uNightFill;
+void main() {
+  float a = vColor.a * uOpacity * (1.0 - smoothstep(0.55, 1.0, abs(vSide)));
+  if (a < 0.01) discard;
+  float day = mix(1.0, max(0.45, 1.4 * uNightFill) + (1.0 - max(0.45, 1.4 * uNightFill)) * smoothstep(-0.12, 0.2, dot(vG, uSunDir)), uDimNight);
+  fragColor = vec4(vColor.rgb * day, a);
+}
+`;
+
+export const GLYPH_VS = /* glsl */ `
+${LINE_COMMON}
+in vec2 shape; // outline vertex in glyph units: x along the tangent, y across
+in vec3 gPos;
+in vec3 gTan;
+in float gSize;
+in vec4 gCol;
+uniform float uScale; // 1, or larger for the halo
+uniform float uLift;
+uniform float uGlyphPx; // px per radian of arc at the globe's centre (zoom), used to keep glyphs readable
+out vec4 vColor;
+out vec3 vG;
+void main() {
+  vec3 dir = gPos;
+  vec3 t = normalize(gTan - dir * dot(gTan, dir));
+  vec3 b = cross(dir, t);
+  float sz = gSize * uScale;
+  bool bad = false;
+  if (uFlat > 0.5) {
+    vec2 c0 = projForward(dir, uLon0);
+    vec2 c1 = projForward(normalize(dir + t * 0.02), uLon0);
+    vec2 c2 = projForward(normalize(dir + b * 0.02), uLon0);
+    vec2 tm = (c1 - c0) / 0.02;
+    vec2 bm = (c2 - c0) / 0.02;
+    vec2 xy = c0 + (tm * shape.x + bm * shape.y) * sz;
+    gl_Position = vec4((xy - uWin.xy) / uWin.zw * 2.0 - 1.0, -0.6, 1.0);
+    vG = vec3(0.0, 0.0, 1.0);
+  } else {
+    vec3 P = liftToSurface(dir, uLift);
+    float r = length(P);
+    vec3 Q = P + (t * shape.x + b * shape.y) * sz * r;
+    vec4 wp = modelMatrix * vec4(Q, 1.0);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+    vG = normalize(mat3(modelMatrix) * dir);
+  }
+  vColor = gCol;
+}
+`;
+
+export const GLYPH_FS = /* glsl */ `
+in vec4 vColor;
+in vec3 vG;
+out vec4 fragColor;
+uniform float uOpacity;
+uniform vec3 uHalo; // < 0: the glyph's own colour
+void main() {
+  vec3 c = uHalo.x >= 0.0 ? uHalo : vColor.rgb;
+  fragColor = vec4(c, vColor.a * uOpacity * (uHalo.x >= 0.0 ? 0.6 : 1.0));
 }
 `;
