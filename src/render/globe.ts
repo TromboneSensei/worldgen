@@ -125,6 +125,7 @@ export class Globe {
   private texA: THREE.DataTexture[] = [];
   private texB: THREE.DataTexture[] = [];
   private texC: THREE.DataTexture | null = null;
+  private texL: THREE.DataTexture | null = null;
   private texX: THREE.DataTexture | null = null;
   private curIdx = 0;
   private blendStart = 0;
@@ -189,6 +190,7 @@ export class Globe {
       texB0: { value: null },
       texB1: { value: null },
       texC: { value: null },
+      texL: { value: null },
       texX: { value: null },
       uBlend: { value: 1 },
       texLat: { value: null },
@@ -215,7 +217,7 @@ export class Globe {
       uOceans: { value: 1 },
       uOceansExist: { value: 1 },
       uSurfaceK: { value: 288 },
-      uVegetated: { value: 1 },
+      uSoils: { value: 1 },
       uTime: { value: 0 },
       uDetail: { value: 1 },
       uMode: { value: 0 },
@@ -418,10 +420,12 @@ export class Globe {
     this.syncSampler();
     for (const t of [...this.texA, ...this.texB]) t.dispose();
     this.texC?.dispose();
+    this.texL?.dispose();
     this.texX?.dispose();
     this.texA = [];
     this.texB = [];
     this.texC = null;
+    this.texL = null;
     this.texX = null;
     this.overlays.clear();
     this.overlays.grid = this.grid as Grid;
@@ -504,6 +508,7 @@ export class Globe {
       this.texA = [dataTex(fr.texA, N, 'f32'), dataTex(fr.texA.slice(), N, 'f32')];
       this.texB = [dataTex(fr.texB, N, 'f32'), dataTex(fr.texB.slice(), N, 'f32')];
       this.texC = dataTex(fr.texC, N, 'u8');
+      this.texL = dataTex(fr.texL, N, 'u8');
       this.texX = dataTex(fr.extra, N, 'f32');
       this.curIdx = 1;
       this.uniforms.uBlend.value = 1;
@@ -516,6 +521,8 @@ export class Globe {
       this.texB[next].needsUpdate = true;
       (this.texC as THREE.DataTexture).image.data = fr.texC;
       (this.texC as THREE.DataTexture).needsUpdate = true;
+      (this.texL as THREE.DataTexture).image.data = fr.texL;
+      (this.texL as THREE.DataTexture).needsUpdate = true;
       (this.texX as THREE.DataTexture).image.data = fr.extra;
       (this.texX as THREE.DataTexture).needsUpdate = true;
       this.curIdx = next;
@@ -529,13 +536,14 @@ export class Globe {
     this.uniforms.texB0.value = this.texB[prev];
     this.uniforms.texB1.value = this.texB[this.curIdx];
     this.uniforms.texC.value = this.texC;
+    this.uniforms.texL.value = this.texL;
     this.uniforms.texX.value = this.texX;
     const s = fr.stats;
     // before oceans condense the sim's sea level is a −1e9 m sentinel: display relative to the datum
     this.uniforms.uSea.value = s.oceansExist ? s.seaLevel : 0;
     this.uniforms.uOceansExist.value = s.oceansExist ? 1 : 0;
     this.uniforms.uSurfaceK.value = s.surfaceTempK;
-    this.uniforms.uVegetated.value = s.vegetated ? 1 : 0;
+    this.uniforms.uSoils.value = s.landPlants ? 1 : 0;
     this.setRivers(fr.rivers, fr.riverQ);
     this.overlays.setData(fr.layers, N, fr.extra);
     this.lastFrame = fr;

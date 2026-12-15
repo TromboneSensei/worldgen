@@ -9,12 +9,17 @@ import type { ClimateHydroInput, ClimateHydroOutput, JobExecutor } from './jobs.
 import { planetName, type WorldSettings } from './settings.ts';
 import { rasterize, solveSeaLevel, tectonicStep, updateMana } from './tectonics.ts';
 import { FORMATION_TAU, T_EQ, addEvent, createWorld, era, geoDt, type World } from './world.ts';
+import { lifeTick } from './life/life.ts';
 
-/** Years at which the 'life' and 'people' starts begin (interim until sessions 4 and 5). */
-export const START_YEAR = { molten: 0, life: 700e6, people: 4.0e9 } as const;
-/** Interim plant cover until the life layer exists (session 4). */
-export const INTERIM_VEGETATION_DELAY = 500e6;
-/** Tectonic ticks per climate solve in formation and geologic time (DESIGN.md §3.0: every 2–5). */
+/**
+ * Years at which the 'life' and 'people' starts begin. 'life' is a floor: the 'First life' start
+ * fast-forwards until the first life appears (`START_LIFE_MAX` at most). 'people' is interim until
+ * session 5.
+ */
+export const START_YEAR = { molten: 0, life: 0, people: 4.0e9 } as const;
+/** The 'First life' start gives up waiting for life at this year (a world too hot or cold for it). */
+export const START_LIFE_MAX = 3e9;
+/** Tectonic ticks per climate solve in formation, geologic and biologic time (DESIGN.md §3.0: every 2–5). */
 export const CLIMATE_EVERY = 2;
 
 export class Simulation {
@@ -73,6 +78,7 @@ export class Simulation {
     }
 
     tectonicStep(w, dtMyr, w.oceansExist);
+    const firstSeq = w.eventSeq;
     w.tally = disasterTick(w, dt);
 
     const oceansWere = w.oceansExist;
@@ -88,15 +94,17 @@ export class Simulation {
         w.reached.firstLand = w.t;
         addEvent(w, 'first_land_emerges', { landFraction: Math.round(w.landFraction * 1000) / 1000 });
       }
-      if (!w.vegetated && w.t - w.oceansSince >= INTERIM_VEGETATION_DELAY) w.vegetated = true;
     } else {
       w.landFraction = 1;
     }
     updateMana(w);
+    // life runs inline after tectonics, disasters and sea level, on the climate applied this tick
+    lifeTick(w, dt, firstSeq);
 
     // Climate (lag-1 job) every CLIMATE_EVERY tectonic ticks in deep time, and whenever the oceans
     // appear; keyed to the tick count, so the schedule is part of the deterministic state.
-    const geo = era(w) === 'formation' || era(w) === 'geologic';
+    const e = era(w);
+    const geo = e === 'formation' || e === 'geologic' || e === 'biologic';
     if (!geo || w.geoTicks % CLIMATE_EVERY === 0 || w.oceansExist !== oceansWere) {
       stepCarbon(w);
       glaciationEvents(w);
@@ -155,7 +163,7 @@ export class Simulation {
 /** Years between climate solves now (the orbital filter's sampling step). */
 export function climateStepYears(w: World): number {
   const e = era(w);
-  return e === 'formation' || e === 'geologic' ? geoDt(w) * CLIMATE_EVERY : geoDt(w);
+  return e === 'historic' ? geoDt(w) : geoDt(w) * CLIMATE_EVERY;
 }
 
 /** Land ice share of land that starts (5 %, an Antarctica-sized sheet on an Earth) and ends (2.5 %) a glaciation in the event log. */
@@ -191,7 +199,8 @@ export function climateInput(w: World): ClimateHydroInput {
     seaLevel: w.seaLevel,
     oceansExist: w.oceansExist,
     surfaceTempK: w.surfaceTempK,
-    vegetated: w.vegetated,
+    cover: w.life && w.reached.firstLandPlants ? w.life.plantCover.slice() : null,
+    lifeExists: !!w.life,
     radiusKm: w.params.radiusKm,
     params: {
       tiltDeg: w.params.tiltDeg,

@@ -1,9 +1,9 @@
 // Dock layout model (DESIGN.md §6). Pure functions plus localStorage persistence.
 
 export type DockId = 'left' | 'right' | 'bottom';
-export type PanelId = 'world' | 'layers' | 'inspector' | 'detail' | 'tech' | 'saves' | 'events';
+export type PanelId = 'world' | 'layers' | 'inspector' | 'life' | 'detail' | 'tech' | 'saves' | 'events';
 
-export const PANEL_IDS: PanelId[] = ['world', 'layers', 'inspector', 'detail', 'tech', 'saves', 'events'];
+export const PANEL_IDS: PanelId[] = ['world', 'layers', 'inspector', 'life', 'detail', 'tech', 'saves', 'events'];
 
 export interface PanelSlot {
   id: PanelId;
@@ -23,6 +23,9 @@ export interface Layout {
   last?: Partial<Record<PanelId, { dock: DockId; index: number }>>;
 }
 
+/** Panels added after layout v1 was first saved (session 4: Life). */
+const LATER_PANELS: PanelId[] = ['life'];
+
 export const LAYOUT_KEY = 'worldgen.layout.v1';
 export const MIN_DOCK = 260;
 export const MAX_DOCK_FRACTION = 0.46;
@@ -32,7 +35,7 @@ export function defaultLayout(): Layout {
     v: 1,
     docks: {
       left: { size: 320, panels: [{ id: 'world', collapsed: false }, { id: 'layers', collapsed: false }] },
-      right: { size: 320, panels: [{ id: 'inspector', collapsed: false }, { id: 'events', collapsed: true }] },
+      right: { size: 320, panels: [{ id: 'inspector', collapsed: false }, { id: 'life', collapsed: true }, { id: 'events', collapsed: true }] },
       bottom: { size: 280, panels: [] },
     },
     hidden: ['detail', 'tech', 'saves'],
@@ -136,7 +139,16 @@ export function validateLayout(raw: unknown): Layout {
       out.docks[dock].panels.push({ id: p.id, collapsed: !!p.collapsed });
     }
   }
-  for (const id of PANEL_IDS) if (!seen.has(id)) out.hidden.push(id);
+  // a panel added after the layout was saved takes its default place (a missing older one is hidden)
+  const oldHidden = Array.isArray(r.hidden) ? r.hidden : [];
+  for (const id of PANEL_IDS) {
+    if (seen.has(id)) continue;
+    const home = (['left', 'right', 'bottom'] as DockId[]).find((k) => d.docks[k].panels.some((p) => p.id === id));
+    if (LATER_PANELS.includes(id) && !oldHidden.includes(id) && home) {
+      const at = d.docks[home].panels.find((p) => p.id === id)!;
+      out.docks[home].panels.push({ ...at });
+    } else out.hidden.push(id);
+  }
   const last = (r as { last?: unknown }).last;
   if (last && typeof last === 'object') {
     out.last = {};

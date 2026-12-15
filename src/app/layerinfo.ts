@@ -97,10 +97,31 @@ function overlayRows(id: string, c: CellInfo): [string, string][] {
       return [['Cloud cover', `${Math.round(c.cloud * 100)} %`]];
     case 'wind':
       return [['Wind', windFrom(c.windE, c.windN)]];
+    case 'richness':
+      return c.life ? [['Species here', `${c.life.regionSpecies} ${c.isSea ? 'in the sea' : 'on land and in fresh water'}`], ['In the whole region', `${c.life.richness}`]] : [['Species here', 'no life yet']];
+    case 'vegetation':
+      if (c.isSea) return [['Plant cover', 'sea']];
+      return c.life
+        ? [['Plant cover', `${Math.round(c.life.cover * 100)} %`], ['Dominant producer', c.life.producer ? c.life.producer.name : 'none']]
+        : [['Plant cover', 'no life yet']];
+    case 'foodChain':
+      return c.life ? [['Top of the food chain', c.life.topConsumer ? `${c.life.topConsumer.name} (${c.life.topConsumer.role.toLowerCase()})` : 'producers only']] : [['Top of the food chain', 'no life yet']];
+    case 'speciesRange':
+    case 'speciesEdge':
+      if (!c.life || c.life.selectedDensity < 0) return [['Selected species', 'none: pick one in the Life panel']];
+      return [['Selected species here', c.life.selectedDensity > 0 ? densityText(c.life.selectedDensity) : 'absent']];
     case 'currents':
       return c.isSea ? [['Current', c.currentSpeed > 0.01 ? `${c.currentSpeed.toFixed(2)} m/s toward ${compass(c.currentHeadingDeg)}` : 'slack water']] : [['Current', 'land']];
   }
   return [];
+}
+
+/** Individuals per km², in words. */
+export function densityText(d: number): string {
+  if (d >= 1e6) return `${(d / 1e6).toPrecision(2)} million per km²`;
+  if (d >= 100) return `${f0(d)} per km²`;
+  if (d >= 1) return `${d.toPrecision(2)} per km²`;
+  return `1 per ${f0(1 / d)} km²`;
 }
 
 /** Sections for the active base and overlays, no row repeated. */

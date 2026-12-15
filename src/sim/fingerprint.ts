@@ -88,6 +88,26 @@ export function fingerprint(w: World): string {
   h.array(w.f.elev);
   h.f64(w.seaLevel);
   h.f64(w.co2);
-  // 4-6. populations, polities and tech sets join here from sessions 4-6.
+  // 4. populations: species region populations sorted by (species, region), plus the species
+  //    table's evolving traits and O₂ (life, session 4)
+  const L = w.life;
+  if (L) {
+    h.word(L.sp.n);
+    h.word(L.nE);
+    for (let i = 0; i < L.nE; i++) {
+      h.word(L.eSp[i]);
+      h.word(L.eReg[i]);
+      h.f64(L.eN[i]);
+    }
+    for (let s = 1; s < L.sp.n; s++) {
+      h.f64(L.sp.died[s]);
+      h.f64(L.sp.Topt[s]);
+      h.f64(L.sp.logM[s]);
+      h.f64(L.sp.intel[s]);
+    }
+    h.f64(L.o2);
+    h.array(L.plantCover);
+  }
+  // 5-6. polities and tech sets join here from sessions 5-6.
   return h.digest();
 }

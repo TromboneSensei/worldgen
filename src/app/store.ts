@@ -7,7 +7,7 @@ import { PRESET_SLIDERS, defaultSettings, seedFromEntropy, type WorldSettings } 
 import type { GlobeStats } from '../render/globe.ts';
 import { BUILTIN_PRESETS, DEFAULT_LAYERS, loadLayerState, loadUserPresets, normalizeLayers, type BaseId, type LayerState, type Preset } from '../render/layers.ts';
 import type { PlateInfo } from '../worker/protocol.ts';
-import type { CellInfo, FrameStats, WorldInfo } from '../worker/protocol.ts';
+import type { CellInfo, FrameStats, SpeciesDetail, SpeciesRow, WorldInfo } from '../worker/protocol.ts';
 import { DEFAULT_SPEED_INDEX } from '../worker/protocol.ts';
 import { eraLabel, formatRate, formatYear } from './format.ts';
 import { loadLayout, type Layout, type PanelId } from './layout.ts';
@@ -24,6 +24,10 @@ export const progress = signal<{ label: string; fraction: number } | null>(null)
 export const events = signal<WorldEvent[]>([]);
 export const selectedCell = signal(-1);
 export const cellInfo = signal<CellInfo | null>(null);
+/** The species selected in the browser (its range layers follow it), or −1. */
+export const selectedSpecies = signal(-1);
+export const speciesRows = signal<SpeciesRow[]>([]);
+export const speciesDetail = signal<SpeciesDetail | null>(null);
 export const hover = signal<{ x: number; y: number; cell: number } | null>(null);
 /** The layer state: one base map plus overlays with opacity, and the view (globe or flat map). */
 export const layers = signal<LayerState>(

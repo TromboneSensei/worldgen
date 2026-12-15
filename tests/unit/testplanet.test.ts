@@ -81,11 +81,11 @@ describe('test planet (162 cells)', () => {
     const { params } = climateInput(w);
     const cl = computeClimate(w.grid, {
       elev: w.f.elev, seaLevel: w.seaLevel, oceansExist: w.oceansExist, surfaceTempK: w.surfaceTempK,
-      orogeny: w.f.orogeny, vegetated: w.vegetated, params,
+      orogeny: w.f.orogeny, cover: climateInput(w).cover, params,
     });
     const hy = computeHydrology(w.grid, {
       elev: w.f.elev, seaLevel: w.seaLevel, oceansExist: w.oceansExist, precip: w.f.precip,
-      pet: cl.pet, radiusKm: w.params.radiusKm, vegetated: w.vegetated,
+      pet: cl.pet, radiusKm: w.params.radiusKm, cover: climateInput(w).cover,
     });
     const b = hy.budget;
     expect(b.input).toBeGreaterThan(0);

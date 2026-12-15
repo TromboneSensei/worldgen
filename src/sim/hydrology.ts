@@ -15,8 +15,8 @@ export interface HydroInput {
   /** Potential evapotranspiration, mm/yr (climate output). */
   pet: Float32Array;
   radiusKm: number;
-  /** Land plants exist (sets land ET, as in the climate's recycling). */
-  vegetated: boolean;
+  /** Land plant cover per cell (sets land ET, as in the climate's recycling); null = bare. */
+  cover: Float32Array | null;
 }
 
 /** Open water evaporates this much more than the land PET formula (tune). */
@@ -129,7 +129,7 @@ export function computeHydrology(g: Grid, inp: HydroInput): HydroOutput {
       acc[c] = P * m3;
       evap[c] = LAKE_EVAP * pet * m3;
     } else {
-      const runoff = P - landET(P, pet, inp.vegetated);
+      const runoff = P - landET(P, pet, inp.cover ? inp.cover[c] : 0);
       if (runoff > 0) acc[c] = runoff * m3;
     }
   }

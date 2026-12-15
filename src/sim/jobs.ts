@@ -15,7 +15,10 @@ export interface ClimateHydroInput {
   seaLevel: number;
   oceansExist: boolean;
   surfaceTempK: number;
-  vegetated: boolean;
+  /** Land plant cover per cell from the life system (null before land plants). */
+  cover: Float32Array | null;
+  /** Any life exists (reefs). */
+  lifeExists: boolean;
   radiusKm: number;
   params: ClimateParams;
 }
@@ -51,7 +54,7 @@ export function runJob(input: JobInput): JobOutput {
         oceansExist: input.oceansExist,
         surfaceTempK: input.surfaceTempK,
         orogeny: input.orogeny,
-        vegetated: input.vegetated,
+        cover: input.cover,
         params: input.params,
       });
       const hy = computeHydrology(g, {
@@ -61,15 +64,15 @@ export function runJob(input: JobInput): JobOutput {
         precip: cl.precip,
         pet: cl.pet,
         radiusKm: input.radiusKm,
-        vegetated: input.vegetated,
+        cover: input.cover,
       });
       const biome = computeBiomes(g, {
         elev: input.elev,
         seaLevel: input.seaLevel,
         oceansExist: input.oceansExist,
         surfaceTempK: input.surfaceTempK,
-        vegetated: input.vegetated,
-        lifeExists: input.vegetated,
+        cover: input.cover,
+        lifeExists: input.lifeExists,
         orogeny: input.orogeny,
         tempMean: cl.tempMean,
         tempAmp: cl.tempAmp,

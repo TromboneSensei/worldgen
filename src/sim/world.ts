@@ -7,6 +7,7 @@ import { DEG, clamp, dsqrt } from './dmath.ts';
 import { Rng, fbm3, streamKey, type WorldSeed } from './rng.ts';
 import { SIZE_FREQ, planetParams, seedToWords, type PlanetParams, type WorldSettings } from './settings.ts';
 import type { EventType, WorldEvent, EntityRef, PlaceRef } from './events.ts';
+import type { LifeState } from './life/state.ts';
 
 export type TypedArray = Float32Array | Float64Array | Int32Array | Int16Array | Uint8Array | Uint16Array | Uint32Array;
 
@@ -85,7 +86,6 @@ export interface World {
   crustSolid: boolean;
   oceansExist: boolean;
   oceansSince: number; // year oceans formed, or -1
-  vegetated: boolean; // interim plant cover flag until the life layer exists (S4)
   seaLevel: number; // m relative to datum
   waterInventory: number; // sr·m
   contTarget: number; // sr
@@ -112,6 +112,8 @@ export interface World {
    */
   shown: { elev: Float32Array; seaLevel: number; pet?: Float32Array; gdd5?: Float32Array } | null;
   reached: Record<string, number>; // first-time milestones (key -> year)
+  /** The life system (DESIGN.md §3.6), null until the first life appears. */
+  life: LifeState | null;
   f: Fields;
   tect: Tectonics;
   rngTect: Rng;
@@ -136,13 +138,18 @@ export function addEvent(w: World, type: EventType, data: Record<string, number 
 }
 
 export function era(w: World): Era {
+  if (w.life) return 'biologic';
   return w.crustSolid ? 'geologic' : 'formation';
 }
 
-/** Tectonic tick length in years for the current era (DESIGN.md §3.0). */
+/**
+ * Tectonic tick length in years for the current era (DESIGN.md §3.0). The biologic era keeps the
+ * 2.5 Myr tick: life runs once per tectonic tick and is written in rates, so it does not depend on
+ * the tick length (see §3.6 "Time step"). The historic era (session 5) switches to 1 Myr.
+ */
 export function geoDt(w: World): number {
   const e = era(w);
-  return e === 'formation' || e === 'geologic' ? 2.5e6 : 1e6;
+  return e === 'historic' ? 1e6 : 2.5e6;
 }
 
 function allocTectonics(N: number, Pcap: number, cap: number): Tectonics {
@@ -354,7 +361,6 @@ export function createWorld(settings: WorldSettings): World {
     crustSolid: false,
     oceansExist: false,
     oceansSince: -1,
-    vegetated: false,
     seaLevel: -1e9,
     waterInventory: 0,
     contTarget,
@@ -369,6 +375,7 @@ export function createWorld(settings: WorldSettings): World {
     climatePending: false,
     shown: null,
     reached: {},
+    life: null,
     f,
     tect,
     rngTect: rng,

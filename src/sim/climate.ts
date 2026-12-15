@@ -21,8 +21,8 @@ export interface ClimateInput {
   oceansExist: boolean;
   surfaceTempK: number;
   orogeny: Float32Array;
-  /** Land plants exist (the interim rule in simulation.ts until session 4): sets how much rain land returns. */
-  vegetated: boolean;
+  /** Land plant cover per cell (0..1, owned by the life system); null = bare everywhere. Sets how much rain land returns. */
+  cover: Float32Array | null;
   params: ClimateParams;
   /** Also measure where land rain came from (tuning scripts and tests only; costs one more transport). */
   diagnostics?: boolean;
@@ -62,6 +62,8 @@ export const RAIN_OROGRAPHIC = 0.2;
 export const TRANSPORT_SWEEPS = 10;
 /** Evaporation from bare ground relative to the Budyko curve, before land plants exist (tune). */
 export const BARE_SOIL_ET = 0.35;
+/** Plant cover below which land is classified barren (biomes). */
+export const BARREN_COVER = 0.1;
 
 /**
  * Potential evapotranspiration (§3.4), Hargreaves–Samani: PET = 0.0023·Ra·(T + 17.8)·√DTR mm/day,
@@ -107,14 +109,16 @@ export function monthlyClimate(T: number, A: number, q12: Float64Array, b: numbe
 /**
  * Actual evapotranspiration (mm/yr) on land from rain P and PET by the Budyko curve,
  * ET/P = √(φ·tanh(1/φ)·(1 − e^−φ)) with dryness φ = PET/P: wet places return about PET, dry
- * places nearly all their rain. The curve is fitted to vegetated catchments, so it stands for the
- * cover the climate supports; bare ground before land plants returns BARE_SOIL_ET of it.
+ * places nearly all their rain. The curve is fitted to vegetated catchments, so it stands for full
+ * plant cover; bare ground returns BARE_SOIL_ET of it, and partial cover (0..1, from the life
+ * system) interpolates between the two.
  */
-export function landET(P: number, pet: number, vegetated: boolean): number {
+export function landET(P: number, pet: number, cover: number): number {
   if (P <= 0 || pet <= 0) return 0;
   const phi = pet / P;
   const ratio = dsqrt(phi * dtanh(1 / phi) * (1 - dexp(-phi)));
-  return P * ratio * (vegetated ? 1 : BARE_SOIL_ET);
+  const k = cover <= 0 ? BARE_SOIL_ET : cover >= 1 ? 1 : BARE_SOIL_ET + (1 - BARE_SOIL_ET) * cover;
+  return P * ratio * k;
 }
 
 export const BANDS = 180;
@@ -428,7 +432,7 @@ export function computeClimate(g: Grid, inp: ClimateInput): ClimateOutput {
       for (let c = 0; c < N; c++) {
         if (isOcean[c]) continue;
         const P = rain[c] * q[c] * scale;
-        landSrc[c] = landET(P, pet[c], inp.vegetated) / scale;
+        landSrc[c] = landET(P, pet[c], inp.cover ? inp.cover[c] : 0) / scale;
         src[c] = E[c] + landSrc[c];
       }
     }
@@ -480,7 +484,8 @@ export interface BiomeInput {
   seaLevel: number;
   oceansExist: boolean;
   surfaceTempK: number;
-  vegetated: boolean;
+  /** Land plant cover per cell (life system); land below BARREN_COVER is barren rock. Null = all bare. */
+  cover: Float32Array | null;
   lifeExists: boolean;
   orogeny: Float32Array;
   tempMean: Float32Array;
@@ -549,7 +554,7 @@ export function computeBiomes(g: Grid, b: BiomeInput): Uint8Array {
       out[c] = BIOME.iceSheet;
       continue;
     }
-    if (!b.vegetated) {
+    if (!b.cover || b.cover[c] < BARREN_COVER) {
       out[c] = BIOME.barren;
       continue;
     }

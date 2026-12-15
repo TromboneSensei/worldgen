@@ -4,7 +4,7 @@
 // the renderer's core: a fill layer supplies a worker-side colorizer, a line or glyph layer a
 // geometry builder, and every layer a legend and its inspector rows.
 
-import { BIOME_COLORS, PLATE_COLORS, RAMP_DEPTH, RAMP_LAND, RAMP_RAIN, RAMP_TEMP, ZONE_COLORS, ZONE_NAMES, type Ramp, type RGB } from './palette.ts';
+import { BIOME_COLORS, PLATE_COLORS, RAMP_DENSITY, RAMP_DEPTH, RAMP_LAND, RAMP_RAIN, RAMP_RICHNESS, RAMP_TEMP, TROPH_COLORS, ZONE_COLORS, ZONE_NAMES, type Ramp, type RGB } from './palette.ts';
 import { PROJECTION_ORDER, type ProjectionId } from './projection.ts';
 
 export type BaseId = 'natural' | 'elevation' | 'relief' | 'depth' | 'temperature' | 'precipitation' | 'biome' | 'zones' | 'plates';
@@ -57,7 +57,7 @@ export const zoneSwatches: Legend = { type: 'swatches', items: ZONE_NAMES.map((n
 export const plateSwatches: Legend = { type: 'swatches', items: PLATE_COLORS.map((color, i) => ({ color, name: `Colour ${i + 1}`, id: i })), note: 'Neighbouring plates never share a colour. The list below names each plate and its speed.' };
 
 export const BASES: readonly BaseDef[] = [
-  { id: 'natural', name: 'Natural', mode: 0, hint: 'The planet as a camera would see it', legend: { type: 'text', text: 'True-colour: land by biome and season, oceans by depth, ice, clouds.' } },
+  { id: 'natural', name: 'Natural', mode: 0, hint: 'The planet as a camera would see it', legend: { type: 'text', text: 'True-colour: bare rock until plants make soil; vegetation as dense as the plants that live there, in the colour of their pigment; oceans by depth, faintly tinted by their algae; ice, snow and clouds.' } },
   { id: 'elevation', name: 'Elevation', mode: 1, hint: 'Hypsometric tints, land and sea floor', legend: elevLegend },
   { id: 'relief', name: 'Relief', mode: 7, hint: 'Grey hill-shading', legend: { type: 'text', text: 'Shaded relief: light from the north-west, no colour. A neutral ground for overlays.' } },
   { id: 'depth', name: 'Ocean depth', mode: 8, hint: 'Shelves, slopes, abyss and trenches', legend: depthLegend },
@@ -91,6 +91,13 @@ export const OVERLAYS: readonly OverlayDef[] = [
   { id: 'isotherms', name: 'Isotherms', group: 'Climate', kind: 'line', defaultOpacity: 1, hint: 'Lines of equal yearly temperature: 0, 10 and 18 °C', legend: { type: 'glyphs', items: [
     { shape: 'line', color: [0.55, 0.8, 1.0], name: '0 °C' }, { shape: 'line', color: [0.95, 0.85, 0.4], name: '10 °C' }, { shape: 'line', color: [0.95, 0.5, 0.2], name: '18 °C' }] } },
   { id: 'wind', name: 'Wind flow', group: 'Climate', kind: 'flow', defaultOpacity: 0.85, hint: 'Animated surface winds', legend: { type: 'glyphs', items: [{ shape: 'line', color: [0.85, 0.95, 1.0], name: 'Wind streams (faster = brighter)' }] } },
+  { id: 'richness', name: 'Species richness', group: 'Life', kind: 'fill', defaultOpacity: 0.75, hint: 'How many species live in each place', legend: { type: 'ramp', ramp: RAMP_RICHNESS, ticks: [1, 3, 10, 30, 80], label: 'Living species in the place (sea, land and fresh water)', format: fmtInt } },
+  { id: 'vegetation', name: 'Vegetation', group: 'Life', kind: 'fill', defaultOpacity: 0.85, hint: 'Plant cover in the colour of the dominant plants', legend: { type: 'text', text: 'Land plants: the stronger the colour, the denser the cover. The colour is the pigment of the plants that dominate there (green on Earth; other worlds evolve other colours).' } },
+  { id: 'foodChain', name: 'Food chains', group: 'Life', kind: 'fill', crisp: true, defaultOpacity: 0.6, hint: 'The highest link of the food chain in each place', legend: { type: 'swatches', items: [
+    { color: TROPH_COLORS[0], name: 'Producers only (and decomposers)' }, { color: TROPH_COLORS[2], name: 'Up to grazers' }, { color: TROPH_COLORS[3], name: 'Up to omnivores' },
+    { color: TROPH_COLORS[4], name: 'Up to hunters' }, { color: TROPH_COLORS[5], name: 'Apex predators' }] } },
+  { id: 'speciesRange', name: 'Species range', group: 'Life', kind: 'fill', defaultOpacity: 0.8, hint: 'Where the selected species lives, and how densely', legend: { type: 'ramp', ramp: RAMP_DENSITY, ticks: [0, 0.33, 0.67, 1], label: 'Density of the selected species (relative to its densest place, 1000-fold span)', format: (v) => (v === 0 ? 'sparse' : v === 1 ? 'densest' : '') } },
+  { id: 'speciesEdge', name: 'Range outline', group: 'Life', kind: 'line', defaultOpacity: 1, hint: 'The edge of the selected species’ range', legend: { type: 'glyphs', items: [{ shape: 'line', color: [1, 0.95, 0.6], name: 'Range edge of the selected species' }] } },
   { id: 'currents', name: 'Ocean currents', group: 'Climate', kind: 'flow', defaultOpacity: 0.9, hint: 'Animated surface currents: wind-driven gyres', legend: { type: 'glyphs', items: [{ shape: 'line', color: [0.4, 0.85, 1.0], name: 'Surface current (up to ~2 m/s in boundary currents)' }] } },
 ];
 export const OVERLAY_BY_ID: Record<string, OverlayDef> = Object.fromEntries(OVERLAYS.map((o) => [o.id, o]));
@@ -203,6 +210,8 @@ export const BUILTIN_PRESETS: readonly Preset[] = [
   { id: 'climate', name: 'Climate story', builtin: true, state: P('relief', [['zonesFill', 0.65], ['isotherms'], ['wind']]) },
   { id: 'water', name: 'Water and ice', builtin: true, state: P('depth', [['rivers'], ['lakes'], ['ice', 0.8], ['currents']]) },
   { id: 'weather', name: 'Weather', builtin: true, state: P('relief', [['tempFill', 0.5], ['clouds', 0.8], ['wind']]) },
+  { id: 'life', name: 'Life', builtin: true, state: P('relief', [['rivers'], ['richness', 0.75]]) },
+  { id: 'species', name: 'Species range', builtin: true, state: P('natural', [['rivers'], ['speciesRange', 0.8], ['speciesEdge']]) },
 ];
 
 export function presetState(p: Preset): LayerState {
@@ -265,8 +274,10 @@ export function withUserPreset(list: Preset[], name: string, state: LayerState):
 }
 
 /** The data the worker must send for a set of active layers. */
-export function layerRequest(a: ActiveLayers): { fills: string[]; lines: string[]; glyphs: string[]; flows: string[] } {
+export function layerRequest(a: ActiveLayers, species = -1): { fills: string[]; lines: string[]; glyphs: string[]; flows: string[]; species: number } {
+  const usesSpecies = a.fills.some((f) => f.def.id === 'speciesRange') || a.lines.some((l) => l.def.id === 'speciesEdge');
   return {
+    species: usesSpecies ? species : -1,
     fills: a.fills.map((f) => f.def.id),
     lines: a.lines.map((f) => f.def.id).filter((id) => id !== 'rivers'),
     glyphs: a.glyphs.map((f) => f.def.id),

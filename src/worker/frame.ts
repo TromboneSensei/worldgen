@@ -6,6 +6,7 @@ import { climateZone, ZONE_NAMES } from '../render/palette.ts';
 import { headingOf, plateMotion, type LayerBuilder } from './layerdata.ts';
 import { RIVER_THRESHOLD } from '../sim/hydrology.ts';
 import type { World } from '../sim/world.ts';
+import { cellLife, lifeSummary } from './lifeinfo.ts';
 import { BOUNDARY } from '../sim/world.ts';
 import { era, geoDt } from '../sim/world.ts';
 import { fingerprint } from '../sim/fingerprint.ts';
@@ -23,6 +24,7 @@ export function buildFrame(w: World, perf: { tickMs: number; yearsPerSecond: num
   const texA = new Float32Array(size);
   const texB = new Float32Array(size);
   const texC = new Uint8Array(size);
+  const texL = new Uint8Array(size);
   const extra = new Float32Array(size);
   const R = w.params.radiusKm * 1000;
   const P = g.pos;
@@ -110,7 +112,7 @@ export function buildFrame(w: World, perf: { tickMs: number; yearsPerSecond: num
     surfaceTempK: w.surfaceTempK,
     crustSolid: w.crustSolid,
     oceansExist: w.oceansExist,
-    vegetated: w.vegetated,
+    landPlants: hasCover(w),
     landFraction: w.landFraction,
     plates: alive,
     meanTempC: tSum / aSum,
@@ -119,15 +121,17 @@ export function buildFrame(w: World, perf: { tickMs: number; yearsPerSecond: num
     glaciated: w.glaciated,
     tally: { ...w.tally },
     tickYears: geoDt(w),
+    life: lifeSummary(w),
     fingerprint: fingerprint(w),
     tickMs: perf.tickMs,
     yearsPerSecond: perf.yearsPerSecond,
   };
-  return { stats, texA, texB, texC, extra, rivers: new Uint32Array(from), riverQ: new Float32Array(q) };
+  if (w.life) lifeTexture(w, texL);
+  return { stats, texA, texB, texC, texL, extra, rivers: new Uint32Array(from), riverQ: new Float32Array(q) };
 }
 
 export function frameTransferables(fr: FramePayload): ArrayBuffer[] {
-  return [fr.texA.buffer, fr.texB.buffer, fr.texC.buffer, fr.extra.buffer, fr.rivers.buffer, fr.riverQ.buffer] as ArrayBuffer[];
+  return [fr.texA.buffer, fr.texB.buffer, fr.texC.buffer, fr.texL.buffer, fr.extra.buffer, fr.rivers.buffer, fr.riverQ.buffer] as ArrayBuffer[];
 }
 
 const BOUNDARY_NAMES: Record<number, string> = {
@@ -152,7 +156,7 @@ function biomeWhy(w: World, c: number, sea: boolean): string {
   return `${T.toFixed(0)} °C mean (±${A.toFixed(0)} °C through the year); ${dry}`;
 }
 
-export function cellInfo(w: World, c: number, layers?: LayerBuilder): CellInfo {
+export function cellInfo(w: World, c: number, layers?: LayerBuilder, selectedSpecies = -1): CellInfo {
   const g = w.grid;
   const f = w.f;
   const k = w.tect.cellPart[c];
@@ -183,6 +187,7 @@ export function cellInfo(w: World, c: number, layers?: LayerBuilder): CellInfo {
     currentHeadingDeg: cu === 0 && cv === 0 ? 0 : ((Math.atan2(cu, cv) * 180) / Math.PI + 360) % 360,
     isSea: sea,
     biomeWhy: biomeWhy(w, c, sea),
+    life: cellLife(w, c, selectedSpecies),
     cell: c,
     latDeg: (g.lat[c] * 180) / Math.PI,
     lonDeg: (g.lon[c] * 180) / Math.PI,
@@ -212,4 +217,33 @@ export function cellInfo(w: World, c: number, layers?: LayerBuilder): CellInfo {
  */
 export function cityLights(_w: World, _c: number): number {
   return 0;
+}
+
+/**
+ * The life texture: per cell the dominant producer's pigment (sRGB) and, on land, the plant cover;
+ * at sea alpha marks a marine producer, so shallow water takes a faint tint of its colour.
+ */
+function lifeTexture(w: World, out: Uint8Array): void {
+  const L = w.life;
+  if (!L) return;
+  const N = w.grid.N;
+  const pig = L.pigment;
+  const cover = L.plantCover;
+  for (let c = 0; c < N; c++) {
+    const o = c * 4;
+    const r = pig[c * 3], g = pig[c * 3 + 1], b = pig[c * 3 + 2];
+    out[o] = r;
+    out[o + 1] = g;
+    out[o + 2] = b;
+    out[o + 3] = cover[c] > 0 ? Math.round(Math.min(1, cover[c]) * 255) : r + g + b > 0 ? 255 : 0;
+  }
+}
+
+/** Land plants grow somewhere now (soils form under them; without them the land is raw rock). */
+function hasCover(w: World): boolean {
+  const L = w.life;
+  if (!L) return false;
+  const c = L.plantCover;
+  for (let i = 0; i < c.length; i++) if (c[i] > 0) return true;
+  return false;
 }

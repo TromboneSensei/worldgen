@@ -35,6 +35,21 @@ export const RAMP_RAIN: Ramp = {
   log: true,
   stops: [[12, 0.70, 0.55, 0.30], [146, 0.85, 0.85, 0.55], [762, 0.30, 0.70, 0.40], [4000, 0.15, 0.30, 0.75]],
 };
+/** Species richness: living species in a place (log scale; viridis-like, readable for colour-blind eyes). */
+export const RAMP_RICHNESS: Ramp = {
+  unit: 'species',
+  log: true,
+  stops: [[1, 0.27, 0.0, 0.33], [4, 0.23, 0.32, 0.55], [12, 0.13, 0.57, 0.55], [30, 0.37, 0.79, 0.38], [80, 0.99, 0.91, 0.14]],
+};
+/** A species' density relative to its densest place (0..1 of a 1000-fold log span; inferno-like). */
+export const RAMP_DENSITY: Ramp = {
+  unit: '',
+  stops: [[0, 0.30, 0.05, 0.45], [0.35, 0.72, 0.12, 0.42], [0.7, 0.98, 0.45, 0.12], [1, 1.0, 0.86, 0.2]],
+};
+/** The highest link of the food chain in a place: producers only, then grazers, foragers, hunters, apex predators. */
+export const TROPH_COLORS: readonly RGB[] = [
+  [0.45, 0.72, 0.35], [0.45, 0.72, 0.35], [0.95, 0.85, 0.35], [0.98, 0.6, 0.25], [0.88, 0.28, 0.22], [0.55, 0.2, 0.6],
+];
 /** Land-ice thickness proxy and cloud cover use plain white ramps in the colorizers. */
 
 /** Value of a ramp at v (log ramps take v in their natural unit). Clamped at both ends. */

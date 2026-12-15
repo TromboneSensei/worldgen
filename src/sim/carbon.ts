@@ -45,15 +45,17 @@ export function weathering(w: World, co2: number): number {
   const g = w.grid;
   const f = w.f;
   const L = w.seaLevel;
+  const cover = w.life ? w.life.plantCover : null;
   let s = 0;
   for (let c = 0; c < g.N; c++) {
     if (f.elev[c] < L) continue;
     const T = clamp(f.tempMean[c], -30, 40);
     const rain = clamp(f.precip[c], 0, 4000) / 1000;
-    s += g.area[c] * rain * dexp(WEATHER_TEMP * (T - 15)) * (1 + 2 * f.orogeny[c]) * (1 - clamp(f.ice[c], 0, 1));
+    // plants speed weathering (roots, soil acids): bare rock weathers at WEATHER_BARE of a covered cell
+    const veg = cover ? WEATHER_BARE + (1 - WEATHER_BARE) * clamp(cover[c], 0, 1) : WEATHER_BARE;
+    s += veg * g.area[c] * rain * dexp(WEATHER_TEMP * (T - 15)) * (1 + 2 * f.orogeny[c]) * (1 - clamp(f.ice[c], 0, 1));
   }
-  const veg = w.vegetated ? 1 : WEATHER_BARE;
-  return (WEATHER_K * veg * s * pow(co2 / CO2_REF, WEATHER_BETA)) / (4 * PI);
+  return (WEATHER_K * s * pow(co2 / CO2_REF, WEATHER_BETA)) / (4 * PI);
 }
 
 /** Moves CO₂ toward the level at which weathering balances outgassing (one climate step). */

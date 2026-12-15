@@ -326,3 +326,19 @@ kbd {
 .plate-list { display: grid; gap: 2px; }
 .this-layer + .this-layer { margin-top: 6px; }
 canvas.dragging.flat { cursor: grabbing; }
+
+/* Life panel (session 4) */
+.species-row { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; height: 100%; padding: 0 6px; cursor: pointer; border-radius: 6px; }
+.species-row:hover, .species-row:focus-visible { background: rgba(255, 255, 255, 0.05); }
+.species-row.on { background: rgba(120, 170, 255, 0.16); }
+.species-row.extinct i { color: var(--muted); }
+.species-link.extinct { color: var(--muted); }
+.trend { font-size: 11px; min-width: 12px; text-align: center; }
+.trend.t1 { color: #7fd38a; }
+.trend.t-1 { color: #e88a6a; }
+.trend.t0 { color: var(--faint); }
+.sparkline { display: block; }
+.ancestry { line-height: 1.7; }
+.domestic, .life-list { margin: 0; padding-left: 18px; }
+.life-list li { margin: 2px 0; }
+.children { columns: 2; column-gap: 12px; }

@@ -7,11 +7,12 @@ import type { WorldEvent } from '../sim/events.ts';
 import { InlineExecutor, PoolExecutor, type JobExecutor, type JobPort } from '../sim/jobs.ts';
 import { deserializeWorld, serializeWorld } from '../sim/serialize.ts';
 import { worldCode, type WorldSettings } from '../sim/settings.ts';
-import { START_YEAR, Simulation } from '../sim/simulation.ts';
+import { START_LIFE_MAX, START_YEAR, Simulation } from '../sim/simulation.ts';
 import { geoDt } from '../sim/world.ts';
 import { cpuScore, runCpuKernel } from './bench.ts';
 import { buildFrame, cellInfo, frameTransferables } from './frame.ts';
 import { LayerBuilder, layerTransferables } from './layerdata.ts';
+import { speciesDetail, speciesRows } from './lifeinfo.ts';
 import type { FromSim, LayerRequest, ToSim, WorldInfo } from './protocol.ts';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
@@ -162,12 +163,12 @@ async function timedTick(s: Simulation): Promise<void> {
   dirty = true;
 }
 
-/** Runs ticks up to `year`, reporting progress and frames; aborts on a new world. */
-async function fastForward(s: Simulation, year: number, label: string): Promise<boolean> {
+/** Runs ticks up to `year` (or until `done`), reporting progress and frames; aborts on a new world. */
+async function fastForward(s: Simulation, year: number, label: string, done?: () => boolean): Promise<boolean> {
   const gen = generation;
   const start = s.world.t;
   let lastProgress = 0;
-  while (s.nextTickYear() <= year) {
+  while (s.nextTickYear() <= year && !(done && done())) {
     await timedTick(s);
     await yieldNow();
     if (gen !== generation) return false;
@@ -194,10 +195,11 @@ async function newWorld(settings: WorldSettings): Promise<void> {
   tickMsAvg = 0;
   post({ type: 'world', info: worldInfo(s) });
   sendFrame(performance.now());
-  const target = START_YEAR[settings.start];
+  const target = settings.start === 'life' ? START_LIFE_MAX : START_YEAR[settings.start];
   if (target > 0) {
     const label = settings.start === 'life' ? 'Fast-forwarding to first life' : 'Fast-forwarding to first people';
-    const ok = await fastForward(s, target, label);
+    // 'First life' runs until the first life appears (DESIGN.md §3.6 "Origin")
+    const ok = await fastForward(s, target, label, settings.start === 'life' ? () => s.world.life !== null : undefined);
     if (!ok) return;
     sendFrame(performance.now());
   } else {
@@ -339,7 +341,19 @@ async function handle(msg: ToSim): Promise<void> {
     case 'inspect':
       enqueue(async () => {
         if (!sim || msg.cell < 0 || msg.cell >= sim.world.grid.N) return;
-        post({ type: 'cell', reqId: msg.reqId, info: cellInfo(sim.world, msg.cell, layerBuilder) });
+        post({ type: 'cell', reqId: msg.reqId, info: cellInfo(sim.world, msg.cell, layerBuilder, layerReq.species ?? -1) });
+      });
+      return;
+    case 'species':
+      enqueue(async () => {
+        if (!sim) return;
+        post({ type: 'species', reqId: msg.reqId, year: sim.world.t, rows: speciesRows(sim.world) });
+      });
+      return;
+    case 'speciesDetail':
+      enqueue(async () => {
+        if (!sim) return;
+        post({ type: 'speciesDetail', reqId: msg.reqId, detail: speciesDetail(sim.world, msg.id) });
       });
       return;
     case 'fingerprint':

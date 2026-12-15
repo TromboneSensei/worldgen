@@ -113,7 +113,7 @@ function sampleBiome(i: number): RGB {
   return BIOME_COLORS[i] ?? [0.5, 0.5, 0.5];
 }
 
-const GROUPS: LayerGroup[] = ['Physical', 'Climate'];
+const GROUPS: LayerGroup[] = ['Physical', 'Climate', 'Life'];
 
 function baseSwatch(id: BaseId): string {
   switch (id) {

@@ -4,7 +4,7 @@ import { effect } from '@preact/signals';
 import { SIZE_FREQ, parseWorldCode, worldCode, type WorldSettings } from '../sim/settings.ts';
 import { FORMAT_VERSION } from '../sim/serialize.ts';
 import { Globe } from '../render/globe.ts';
-import { activeLayers, layerCaps, layerRequest, saveLayerState, type LayerState } from '../render/layers.ts';
+import { activeLayers, layerCaps, layerRequest, saveLayerState, toggleOverlay, type LayerState } from '../render/layers.ts';
 import type { ActiveEntry } from '../render/overlays.ts';
 import type { FramePayload, FromSim, MeshRequest, MeshResult, ToSim } from '../worker/protocol.ts';
 import { SPEEDS } from '../worker/protocol.ts';
@@ -93,7 +93,7 @@ export class Controller {
     };
     await this.globe.start();
 
-    effect(() => this.applyLayers(S.layers.value));
+    effect(() => this.applyLayers(S.layers.value, S.selectedSpecies.value));
     effect(() => this.globe.setExaggeration(S.exaggeration.value));
     effect(() => this.globe.setOceansShown(S.oceansShown.value));
     effect(() => this.globe.setCloudsVisible(S.cloudsShown.value));
@@ -110,7 +110,7 @@ export class Controller {
 
   private layerKey = '';
   /** Pushes the layer state to the renderer and asks the worker for the overlays' data. */
-  private applyLayers(L: LayerState): void {
+  private applyLayers(L: LayerState, species: number): void {
     const act = activeLayers(L, layerCaps(S.tier.value?.id ?? 'desktop-mid'));
     S.layerHidden.value = act.hidden;
     saveLayerState(localStorage, L);
@@ -130,7 +130,7 @@ export class Controller {
     g.setProjection(L.projection);
     g.setFlatLight(L.flatLight);
     g.setViewMode(L.view);
-    const req = layerRequest(act);
+    const req = layerRequest(act, species);
     const key = JSON.stringify(req);
     if (key !== this.layerKey) {
       this.layerKey = key;
@@ -204,6 +204,9 @@ export class Controller {
       case 'world': {
         S.worldInfo.value = msg.info;
         S.events.value = [];
+        S.selectedSpecies.value = -1;
+        S.speciesRows.value = [];
+        S.speciesDetail.value = null;
         this.alerts.reset();
         S.selectedCell.value = -1;
         S.cellInfo.value = null;
@@ -244,6 +247,10 @@ export class Controller {
           requestAnimationFrame(() => requestAnimationFrame(() => (S.bootMs.value = { ...S.bootMs.value, firstFrame: performance.now() - this.t0 })));
         }
         if (S.selectedCell.value >= 0 && now - this.inspectAt > 400) this.inspect(S.selectedCell.value);
+        if (S.selectedSpecies.value > 0 && now - this.detailAt > 1200) {
+          this.detailAt = now;
+          this.requestSpeciesDetail();
+        }
         return;
       }
       case 'status':
@@ -268,6 +275,12 @@ export class Controller {
         }
         return;
       }
+      case 'species':
+        S.speciesRows.value = msg.rows;
+        return;
+      case 'speciesDetail':
+        if (msg.detail && msg.detail.id === S.selectedSpecies.value) S.speciesDetail.value = msg.detail;
+        return;
       case 'saved':
       case 'cell':
       case 'fingerprint': {
@@ -362,6 +375,34 @@ export class Controller {
     S.speedIndex.value = Math.max(0, Math.min(SPEEDS.length - 1, i));
     this.post({ type: 'setSpeed', yearsPerSecond: SPEEDS[S.speedIndex.value] });
   }
+
+  /** Asks the worker for the species list (arrives in S.speciesRows). */
+  requestSpecies(): void {
+    this.post({ type: 'species', reqId: this.reqId++ });
+  }
+
+  /** Asks for the selected species' record (arrives in S.speciesDetail). */
+  requestSpeciesDetail(): void {
+    if (S.selectedSpecies.value > 0) this.post({ type: 'speciesDetail', reqId: this.reqId++, id: S.selectedSpecies.value });
+  }
+
+  /**
+   * Selects a species: its range and outline layers come on, its record loads, and with `fly` the
+   * view moves to its densest region once the record arrives.
+   */
+  selectSpecies(id: number, fly = true): void {
+    S.selectedSpecies.value = id;
+    S.speciesDetail.value = null;
+    if (id <= 0) return;
+    let L = S.layers.value;
+    for (const o of ['speciesRange', 'speciesEdge']) if (!L.overlays.some((x) => x.id === o)) L = toggleOverlay(L, o);
+    if (L !== S.layers.value) S.layers.value = L;
+    this.flyOnDetail = fly;
+    this.requestSpeciesDetail();
+  }
+  /** Fly to the next species record that arrives (set by selectSpecies). */
+  flyOnDetail = false;
+  private detailAt = 0;
 
   private inspectAt = 0;
   inspect(cell: number): void {

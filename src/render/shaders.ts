@@ -137,6 +137,7 @@ out vec2 vMap;
 out float vEdge;
 uniform usampler2D texTri;
 uniform sampler2D texC;
+uniform sampler2D texL;
 uniform sampler2D texX;
 uniform vec3 uCamLocal;
 uniform float uLodK;
@@ -160,6 +161,7 @@ out float vWet;
 out vec4 vShadow; // xyz: point under the cloud that shades this one; w: cloud cover there
 out vec2 vShadowWind;
 out float vLights;
+out vec4 vLife; // dominant producer pigment (sRGB) and plant cover
 
 ${flat ? '' : `
 int gFace;
@@ -218,6 +220,7 @@ ${flat ? `
   vWet = w.x * step(2.0, mod(flags0, 4.0)) + w.y * step(2.0, mod(flags1, 4.0)) + w.z * step(2.0, mod(flags2, 4.0));
   // city lights (session 6): flags bits 3-7, 0..31
   vLights = (w.x * floor(flags0 / 8.0) + w.y * floor(flags1 / 8.0) + w.z * floor(flags2 / 8.0)) / 31.0;
+  vLife = w.x * texelFetch(texL, u0, 0) + w.y * texelFetch(texL, u1, 0) + w.z * texelFetch(texL, u2, 0);
 
   // categorical value of the heaviest cell
   vec4 cn = w.x >= w.y && w.x >= w.z ? c0 : (w.y >= w.z ? c1 : c2);
@@ -339,6 +342,7 @@ in float vWet;
 in vec4 vShadow;
 in vec2 vShadowWind;
 in float vLights;
+in vec4 vLife;
 out vec4 fragColor;
 uniform float uPhase; // fraction of the year since the northern spring equinox
 uniform float uSeasonAmt; // 1: show that moment of the year; 0: the annual mean
@@ -353,7 +357,7 @@ uniform float uOceans;
 uniform float uOceansExist;
 uniform float uExag;
 uniform float uSurfaceK;
-uniform float uVegetated;
+uniform float uSoils; // 1 once land plants have made soils
 uniform float uTime;
 uniform float uDetail; // detail octaves scale (0..1)
 uniform int uMode;
@@ -376,24 +380,33 @@ vec3 blackbody(float t) {
   return srgbToLinear(c);
 }
 
-vec3 naturalLand(float T, float P, float amp, float slope, float n, float hAbove) {
+float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+// a pigment's hue and saturation at the brightness of the colour it replaces
+vec3 tintTo(vec3 base, vec3 pigLin) {
+  return clamp(pigLin * (luma(base) / max(luma(pigLin), 0.01)), 0.0, 1.0);
+}
+
+// Natural land colour (session 4): bare ground (raw basalt and regolith on a world without land
+// plants, weathered soil and sand after) under the plant cover the life model computes per cell,
+// tinted by the pigment of the dominant producers. Structure (grass vs closed canopy) follows how
+// wet the place is; colour and density come from the species that actually live there.
+vec3 naturalLand(float T, float P, float amp, float slope, float n, float hAbove, vec4 life) {
   vec3 rock = vec3(0.13, 0.11, 0.095);
-  if (uVegetated < 0.5) {
-    // barren world: basalt and regolith, lighter on dry highlands
-    vec3 basalt = vec3(0.06, 0.055, 0.05);
-    vec3 regolith = vec3(0.20, 0.15, 0.11);
-    vec3 c = mix(basalt, regolith, clamp(0.45 + 0.35 * n + hAbove / 8000.0, 0.0, 1.0));
-    return c;
-  }
+  vec3 basalt = vec3(0.06, 0.055, 0.05);
+  vec3 regolith = vec3(0.20, 0.15, 0.11);
+  vec3 barren = mix(basalt, regolith, clamp(0.45 + 0.35 * n + hAbove / 8000.0, 0.0, 1.0));
   float wet = smoothstep(100.0, 1500.0, P * (1.0 + 0.012 * clamp(15.0 - T, -10.0, 25.0)));
   float warm = smoothstep(-6.0, 26.0, T);
   vec3 dry = mix(vec3(0.24, 0.21, 0.15), vec3(0.55, 0.38, 0.19), warm);
+  vec3 bare = mix(barren, dry, uSoils);
   vec3 grass = mix(vec3(0.15, 0.17, 0.08), vec3(0.30, 0.25, 0.07), warm);
   vec3 forest = mix(vec3(0.025, 0.06, 0.035), vec3(0.018, 0.07, 0.015), warm);
-  vec3 c = mix(dry, grass, smoothstep(0.05, 0.38, wet + 0.06 * n));
-  c = mix(c, forest, smoothstep(0.38, 0.75, wet + 0.08 * n));
-  // tundra
-  c = mix(vec3(0.17, 0.16, 0.12), c, smoothstep(-9.0, 1.0, T + 2.0 * n));
+  vec3 veg = mix(grass, forest, smoothstep(0.38, 0.75, wet + 0.08 * n));
+  // tundra: low, brownish growth in the cold
+  veg = mix(vec3(0.17, 0.16, 0.12), veg, smoothstep(-9.0, 1.0, T + 2.0 * n));
+  veg = mix(veg, tintTo(veg, srgbToLinear(life.rgb)), 0.8);
+  vec3 c = mix(bare, veg, smoothstep(0.03, 0.75, life.a + 0.08 * n));
   // bare rock on steep or very high terrain
   c = mix(c, rock, smoothstep(0.55, 0.9, slope + 0.15 * n) );
   return c;
@@ -501,12 +514,14 @@ void main() {
       // in season: sea ice grows where the month's water is below about −2 °C
       float seaIceNow = smoothstep(-1.5, -4.5, Ts + 0.8 * n);
       float seaIce = mix(seaIceMean, seaIceNow, uSeasonAmt);
+      // shallow, sunlit water takes a faint cast of its dominant marine producer
+      if (vLife.a > 0.0) col = mix(col, tintTo(col, srgbToLinear(vLife.rgb)), 0.35 * vLife.a * (1.0 - k));
       col = mix(col, vec3(0.62, 0.68, 0.74), seaIce);
     } else {
-      col = naturalLand(T, P, amp, slope, n, hAbove);
-      if (uVegetated > 0.5) {
+      col = naturalLand(T, P, amp, slope, n, hAbove, vLife);
+      if (vLife.a > 0.05) {
         // deciduous forest turns in autumn and stands bare in winter (temperate, wet enough)
-        float decid = smoothstep(3.0, 7.0, T) * (1.0 - smoothstep(16.0, 20.0, T)) * smoothstep(500.0, 750.0, P) * uSeasonAmt;
+        float decid = smoothstep(3.0, 7.0, T) * (1.0 - smoothstep(16.0, 20.0, T)) * smoothstep(500.0, 750.0, P) * uSeasonAmt * smoothstep(0.1, 0.6, vLife.a);
         float autumn = smoothstep(0.25, 0.9, sin(th)) * decid;
         float bare = smoothstep(0.25, 0.85, -cos(th)) * decid;
         col = mix(col, vec3(0.22, 0.10, 0.03), autumn * 0.6);

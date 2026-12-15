@@ -36,3 +36,4 @@ export const IconTarget = (p: P) => <Svg {...p}><g><circle cx="12" cy="12" r="7"
 export const IconDownload = (p: P) => <Svg {...p}><g><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></g></Svg>;
 export const IconUpload = (p: P) => <Svg {...p}><g><path d="M12 20V9M7 14l5-5 5 5M5 4h14" /></g></Svg>;
 export const IconTrash = (p: P) => <Svg {...p}><g><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" /></g></Svg>;
+export const IconLeaf = (p: P) => <Svg {...p}><g><path d="M5 19c0-8 5-14 15-15-1 10-7 15-15 15z" /><path d="M5 19l8-8" /></g></Svg>;

@@ -424,7 +424,7 @@ function NavBar() {
     { id: 'world', label: 'World' },
     { id: 'layers', label: 'Layers' },
     { id: 'inspector', label: 'Inspect' },
-    { id: 'tech', label: 'Tech' },
+    { id: 'life', label: 'Life' },
     { id: 'more', label: 'More' },
   ];
   const [more, setMore] = useState(false);
@@ -499,7 +499,7 @@ function Sheet() {
     el.addEventListener('pointercancel', up);
   };
   const P = PANELS[sh.panel];
-  const others: PanelId[] = sh.panel === 'detail' || sh.panel === 'events' || sh.panel === 'saves' ? ['detail', 'events', 'saves'] : [];
+  const others: PanelId[] = sh.panel === 'detail' || sh.panel === 'events' || sh.panel === 'saves' ? ['detail', 'events', 'saves', 'tech'] : [];
   return (
     <div class="sheet-wrap" style={{ bottom: `${bars}px` }}>
     <div ref={ref} class={`sheet ${dragY !== null ? 'dragging' : ''}`} style={{ transform: `translateY(${y}px)`, height: `${0.94 * H}px` }} role="dialog" aria-label={P.title}>
@@ -642,6 +642,7 @@ function useKeyboard(): void {
       else if (k === 't' || k === 'T') togglePanelUi('tech');
       else if (k === 'd' || k === 'D') togglePanelUi('detail');
       else if (k === 'v' || k === 'V') togglePanelUi('events');
+      else if (k === 'b' || k === 'B') togglePanelUi('life');
       else if (k === 'f' || k === 'F') document.getElementById('globe')?.focus();
       else if (k === 'o' || k === 'O') S.oceansShown.value = !S.oceansShown.value;
       else if (k === 'e') S.exaggeration.value = Math.min(50, S.exaggeration.value + (S.exaggeration.value < 10 ? 1 : 5));

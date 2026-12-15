@@ -10,12 +10,15 @@ import { Rng } from './rng.ts';
 import { SIZE_FREQ, planetParams, seedToWords, type WorldSettings } from './settings.ts';
 import { FIELD_TYPES, type Fields, type Tectonics, type TypedArray, type World } from './world.ts';
 import type { WorldEvent } from './events.ts';
+import { HIST, SPECIES_COLS, type SpeciesTable } from './life/species.ts';
+import type { LifeSeries, LifeState } from './life/state.ts';
 
 /**
  * Save format version. Bumped whenever a saved world would no longer load or continue the same
- * way. 2: session 2 continent model (cratons, collisions, graded erosion).
+ * way. 2: session 2 continent model (cratons, collisions, graded erosion). 3: session 4 life
+ * (species and occupancy tables; plant cover replaces the interim vegetation flag).
  */
-export const FORMAT_VERSION = 2;
+export const FORMAT_VERSION = 3;
 
 type ArrType = 'f32' | 'f64' | 'i32' | 'i16' | 'u8';
 
@@ -41,7 +44,6 @@ interface Meta {
   crustSolid: boolean;
   oceansExist: boolean;
   oceansSince: number;
-  vegetated: boolean;
   seaLevel: number;
   waterInventory: number;
   contTarget: number;
@@ -59,6 +61,23 @@ interface Meta {
   events: WorldEvent[];
   eventSeq: number;
   tect: { Pcap: number; cap: number; hi: number; freeCount: number };
+  life: LifeMeta | null;
+}
+
+interface LifeMeta {
+  n: number;
+  nE: number;
+  names: string[];
+  glosses: string[];
+  o2: number;
+  prodC: number;
+  boost: number;
+  lastMassExt: number;
+  lastRadiation: number;
+  ticks: number;
+  recent: number[][];
+  recentCauses: { seq: number; year: number }[];
+  series: LifeSeries;
 }
 
 function ctorFor(t: ArrType) {
@@ -87,7 +106,6 @@ export function serializeWorld(w: World): ArrayBuffer {
     crustSolid: w.crustSolid,
     oceansExist: w.oceansExist,
     oceansSince: w.oceansSince,
-    vegetated: w.vegetated,
     seaLevel: w.seaLevel,
     waterInventory: w.waterInventory,
     contTarget: w.contTarget,
@@ -104,6 +122,23 @@ export function serializeWorld(w: World): ArrayBuffer {
     events: w.events,
     eventSeq: w.eventSeq,
     tect: { Pcap: T.Pcap, cap: T.cap, hi: T.hi, freeCount: T.freeCount },
+    life: w.life
+      ? {
+          n: w.life.sp.n,
+          nE: w.life.nE,
+          names: w.life.sp.names,
+          glosses: w.life.sp.glosses,
+          o2: w.life.o2,
+          prodC: w.life.prodC,
+          boost: w.life.boost,
+          lastMassExt: w.life.lastMassExt,
+          lastRadiation: w.life.lastRadiation,
+          ticks: w.life.ticks,
+          recent: w.life.recent,
+          recentCauses: w.life.recentCauses,
+          series: w.life.series,
+        }
+      : null,
   };
   const arrays: { name: string; type: ArrType; data: TypedArray }[] = [];
   for (const [name, ty] of Object.entries(FIELD_TYPES)) {
@@ -111,6 +146,19 @@ export function serializeWorld(w: World): ArrayBuffer {
   }
   for (const [name, ty] of Object.entries(TECT_ARRAYS)) {
     arrays.push({ name: 't.' + name, type: ty, data: (T as unknown as Record<string, TypedArray>)[name] });
+  }
+  if (w.life) {
+    const L = w.life;
+    const sp = L.sp as unknown as Record<string, TypedArray>;
+    for (const [name, ty] of Object.entries(SPECIES_COLS)) {
+      arrays.push({ name: 's.' + name, type: ty, data: sp[name].subarray(0, L.sp.n * (name === 'hist' ? HIST : 1)) });
+    }
+    arrays.push({ name: 'l.eSp', type: 'i32', data: L.eSp.subarray(0, L.nE) });
+    arrays.push({ name: 'l.eReg', type: 'i32', data: L.eReg.subarray(0, L.nE) });
+    arrays.push({ name: 'l.eN', type: 'f64', data: L.eN.subarray(0, L.nE) });
+    arrays.push({ name: 'l.eIso', type: 'f64', data: L.eIso.subarray(0, L.nE) });
+    arrays.push({ name: 'l.plantCover', type: 'f32', data: L.plantCover });
+    arrays.push({ name: 'l.pigment', type: 'u8', data: L.pigment });
   }
   const entries: ArrayEntry[] = [];
   let off = 0;
@@ -164,10 +212,12 @@ export function deserializeWorld(buf: ArrayBuffer): World {
   const grid = getGrid(SIZE_FREQ[m.settings.size]);
   const fields: Partial<Fields> = {};
   const tect: Partial<Tectonics> = { ...m.tect };
+  const lifeArr: Record<string, TypedArray> = {};
   for (const e of header.arrays) {
     const arr = read(e);
     if (e.name.startsWith('f.')) (fields as Record<string, TypedArray>)[e.name.slice(2)] = arr;
-    else (tect as Record<string, TypedArray | number>)[e.name.slice(2)] = arr;
+    else if (e.name.startsWith('t.')) (tect as Record<string, TypedArray | number>)[e.name.slice(2)] = arr;
+    else lifeArr[e.name] = arr;
   }
   for (const k of Object.keys(FIELD_TYPES)) {
     if (!(k in fields)) throw new Error(`Save file is missing field ${k}.`);
@@ -189,7 +239,6 @@ export function deserializeWorld(buf: ArrayBuffer): World {
     crustSolid: m.crustSolid,
     oceansExist: m.oceansExist,
     oceansSince: m.oceansSince,
-    vegetated: m.vegetated,
     seaLevel: m.seaLevel,
     waterInventory: m.waterInventory,
     contTarget: m.contTarget,
@@ -204,10 +253,48 @@ export function deserializeWorld(buf: ArrayBuffer): World {
     climatePending: m.climatePending,
     shown: null,
     reached: m.reached,
+    life: m.life ? loadLife(m.life, lifeArr) : null,
     f: fields as Fields,
     tect: tect as Tectonics,
     rngTect,
     events: m.events,
     eventSeq: m.eventSeq,
+  };
+}
+
+function loadLife(m: LifeMeta, a: Record<string, TypedArray>): LifeState {
+  const cap = Math.max(64, m.n);
+  const sp: Record<string, unknown> = { n: m.n, cap, names: m.names, glosses: m.glosses };
+  for (const [name, ty] of Object.entries(SPECIES_COLS)) {
+    const C = ctorFor(ty);
+    const col = new C(cap * (name === 'hist' ? HIST : 1));
+    const src = a['s.' + name];
+    if (!src) throw new Error(`Save file is missing species column ${name}.`);
+    col.set(src as never);
+    sp[name] = col;
+  }
+  const grow = <T extends Int32Array | Float64Array>(src: TypedArray, C: { new (n: number): T }): T => {
+    const out = new C(Math.max(256, m.nE));
+    out.set(src as never);
+    return out;
+  };
+  return {
+    sp: sp as SpeciesTable,
+    nE: m.nE,
+    eSp: grow(a['l.eSp'], Int32Array),
+    eReg: grow(a['l.eReg'], Int32Array),
+    eN: grow(a['l.eN'], Float64Array),
+    eIso: grow(a['l.eIso'], Float64Array),
+    o2: m.o2,
+    prodC: m.prodC,
+    boost: m.boost,
+    lastMassExt: m.lastMassExt,
+    lastRadiation: m.lastRadiation,
+    ticks: m.ticks,
+    recent: m.recent,
+    recentCauses: m.recentCauses,
+    plantCover: a['l.plantCover'] as Float32Array,
+    pigment: a['l.pigment'] as Uint8Array,
+    series: m.series,
   };
 }

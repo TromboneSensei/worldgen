@@ -34,7 +34,7 @@ for (const seed of seeds) {
     const cl = w.oceansExist
       ? computeClimate(w.grid, {
           elev: w.f.elev, seaLevel: w.seaLevel, oceansExist: w.oceansExist, surfaceTempK: w.surfaceTempK,
-          orogeny: w.f.orogeny, vegetated: w.vegetated, params: climateInput(w).params, diagnostics: true,
+          orogeny: w.f.orogeny, cover: climateInput(w).cover, params: climateInput(w).params, diagnostics: true,
         }).diag
       : undefined;
     const isSuper = s.largestCrustShare >= 0.75;

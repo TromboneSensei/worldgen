@@ -39,7 +39,8 @@ export interface FrameStats {
   surfaceTempK: number;
   crustSolid: boolean;
   oceansExist: boolean;
-  vegetated: boolean;
+  /** Land plants exist (soils have formed: bare ground is soil, not raw rock). */
+  landPlants: boolean;
   landFraction: number;
   plates: number;
   meanTempC: number;
@@ -52,6 +53,8 @@ export interface FrameStats {
   /** Disasters below the logging size in the last tick, and the tick's length (years). */
   tally: { quakes: number; eruptions: number; impacts: number; droughts: number };
   tickYears: number;
+  /** Life now: living species, species ever, oxygen (share of Earth's), living species per kingdom. */
+  life: { alive: number; ever: number; o2: number; kingdoms: number[] } | null;
   fingerprint: string;
   tickMs: number; // mean wall time per tick over the last second (driver measurement)
   yearsPerSecond: number; // achieved rate
@@ -63,6 +66,8 @@ export interface FramePayload {
   texA: Float32Array; // elev, tempMean, precip, tempAmp
   texB: Float32Array; // gradient (tangent, unit-sphere xyz, m/m), roughness
   texC: Uint8Array; // biome, ice*255, plate, flags (bit0 continental, bit1 lake, bit2 river)
+  /** Life: dominant producer pigment (sRGB) and cover·255 (land: plant cover; sea: 255 where a marine producer lives). */
+  texL: Uint8Array;
   rivers: Uint32Array; // (from, to) cell pairs
   riverQ: Float32Array; // discharge (m^3/s) per river segment
   extra: Float32Array; // N4: cloud, mana, windE, windN (layers)
@@ -77,7 +82,95 @@ export interface LayerRequest {
   glyphs: string[];
   /** 'currents' needs the worker's solver; the wind is already in `extra`. */
   flows: string[];
+  /** The selected species (for its range layers), or −1. */
+  species?: number;
 }
+
+/** A species named in a list or a link. */
+export interface SpeciesLink {
+  id: number;
+  name: string;
+  alive: boolean;
+}
+/** One row of the species browser. */
+export interface SpeciesRow {
+  id: number;
+  name: string;
+  kingdom: number;
+  realm: number;
+  troph: number;
+  /** log10 body mass (kg). */
+  logM: number;
+  pop: number;
+  popPeak: number;
+  born: number;
+  /** Year of extinction, or −1 while alive. */
+  died: number;
+  intel: number;
+  regions: number;
+  /** Population trend over the last ~25 Myr: +1, 0, −1. */
+  trend: number;
+}
+/** Everything the species panel shows. */
+export interface SpeciesDetail {
+  id: number;
+  name: string;
+  /** The binomial's meaning in English. */
+  gloss: string;
+  genus: SpeciesLink;
+  clade: SpeciesLink;
+  kingdom: number;
+  kingdomName: string;
+  realm: number;
+  realmName: string;
+  troph: number;
+  trophName: string;
+  logM: number;
+  pop: number;
+  popPeak: number;
+  trend: number;
+  /** log10(population)×10 per tick, oldest first (0 = absent). */
+  history: number[];
+  tickYears: number;
+  regions: number;
+  /** Share of the planet's surface its range covers. */
+  rangeShare: number;
+  /** A cell in its densest region, to fly to (−1 once extinct). */
+  focusCell: number;
+  born: number;
+  originText: string;
+  /** Event seq behind its origin (a rift, …), or −1. */
+  originRef: number;
+  died: number;
+  endText: string;
+  endRef: number;
+  parent: SpeciesLink | null;
+  /** Root (first life) first, parent last. */
+  ancestry: SpeciesLink[];
+  children: SpeciesLink[];
+  traits: [string, string][];
+  /** What it could be to a people: crop, herd, mount, catch… */
+  domestic: string[];
+  sapient: boolean;
+  /** Pigment (linear 0..1 RGB as sRGB bytes / 255). */
+  color: [number, number, number];
+}
+/** Life at an inspected place. */
+export interface CellLife {
+  /** Living species in the place's region, every habitat. */
+  richness: number;
+  /** Of those, in this cell's habitat (sea or land and fresh water). */
+  regionSpecies: number;
+  cover: number;
+  producer: SpeciesLink | null;
+  topConsumer: (SpeciesLink & { role: string }) | null;
+  /** The commonest species here by biomass. */
+  species: (SpeciesLink & { role: string })[];
+  /** Density of the selected species here (per km²), or −1 with none selected. */
+  selectedDensity: number;
+  o2: number;
+}
+
 
 /** Segment pairs (two vertices per segment): planet-frame unit directions and straight RGBA. */
 export interface LineSet {
@@ -148,6 +241,8 @@ export interface CellInfo {
   isSea: boolean;
   /** Why the cell has this biome, in words. */
   biomeWhy: string;
+  /** Life here (null before the first life). */
+  life: CellLife | null;
 }
 
 export type ToSim =
@@ -163,7 +258,9 @@ export type ToSim =
   | { type: 'save'; reqId: number }
   | { type: 'load'; bytes: ArrayBuffer }
   | { type: 'inspect'; reqId: number; cell: number }
-  | { type: 'fingerprint'; reqId: number };
+  | { type: 'fingerprint'; reqId: number }
+  | { type: 'species'; reqId: number }
+  | { type: 'speciesDetail'; reqId: number; id: number };
 
 export type FromSim =
   | { type: 'ready'; helpers: number }
@@ -177,6 +274,8 @@ export type FromSim =
   | { type: 'saved'; reqId: number; bytes: ArrayBuffer; year: number; fingerprint: string; name: string; seedCode: string }
   | { type: 'cell'; reqId: number; info: CellInfo }
   | { type: 'fingerprint'; reqId: number; year: number; fingerprint: string }
+  | { type: 'species'; reqId: number; year: number; rows: SpeciesRow[] }
+  | { type: 'speciesDetail'; reqId: number; detail: SpeciesDetail | null }
   | { type: 'error'; message: string };
 
 export interface MeshRequest {

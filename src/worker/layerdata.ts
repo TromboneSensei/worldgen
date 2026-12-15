@@ -7,8 +7,11 @@ import { solveCurrents } from '../sim/currents.ts';
 import { getGrid, locate, type Grid } from '../sim/grid.ts';
 import { BOUNDARY, type World } from '../sim/world.ts';
 import {
-  BIOME_COLORS, BOUNDARY_COLORS, CRUST_COLORS, PLATE_COLORS, RAMP_RAIN, RAMP_TEMP, ZONE_COLORS, ZONE_NAMES, climateZone, colorPlates, sampleRamp, type RGB,
+  BIOME_COLORS, BOUNDARY_COLORS, CRUST_COLORS, PLATE_COLORS, RAMP_DENSITY, RAMP_RAIN, RAMP_RICHNESS, RAMP_TEMP, TROPH_COLORS, ZONE_COLORS, ZONE_NAMES, climateZone, colorPlates, sampleRamp, type RGB,
 } from '../render/palette.ts';
+import { getRegionGrid, NHAB } from '../sim/life/regions.ts';
+import { REALM, REALM_HAB } from '../sim/life/species.ts';
+import { regionTopTroph, speciesDensity } from './lifeinfo.ts';
 import { TEX_WIDTH, texHeight, type GlyphSet, type LayerPayload, type LayerRequest, type LineSet, type PlateInfo } from './protocol.ts';
 
 // ------------------------------------------------------------------ dual edges (cached per grid)
@@ -94,6 +97,8 @@ export class LayerBuilder {
   private currentsAt = -1e9;
   private currentsTick = -1;
   private owner: World | null = null;
+  /** The selected species for the range layers (−1: none). */
+  private species = -1;
 
   /** Clears everything tied to one world (a new world, or a loaded save). */
   reset(): void {
@@ -116,6 +121,7 @@ export class LayerBuilder {
       this.owner = w;
     }
     const out: LayerPayload = { fills: {}, lines: {}, glyphs: {} };
+    this.species = req.species ?? -1;
     for (const id of req.fills) {
       const a = this.fill(w, id);
       if (a) out.fills[id] = a;
@@ -196,6 +202,12 @@ export class LayerBuilder {
       case 'lakes':
         for (let c = 0; c < N; c++) if (f.lake[c] > 0.5 && !sea(c)) put(c, [0.2, 0.5, 0.9]);
         return a;
+      case 'richness':
+      case 'vegetation':
+      case 'foodChain':
+      case 'speciesRange':
+        this.lifeFill(w, id, a, put, sea);
+        return a;
       case 'seismic': {
         const h = this.seismic(w);
         for (let c = 0; c < N; c++) if (h[c] > 0.04) put(c, sampleRamp({ unit: '', stops: [[0, 0.95, 0.75, 0.3], [1, 0.8, 0.1, 0.1]] }, h[c]), clamp01(h[c] * 1.4));
@@ -203,6 +215,89 @@ export class LayerBuilder {
       }
     }
     return null;
+  }
+
+  /**
+   * Life fills (session 4). Richness and the food chain count a place's species in the cell's own
+   * habitat (the sea's in the sea; land and fresh water on land); vegetation is the plant cover in
+   * its pigment; a species' range is its density relative to its densest region.
+   */
+  private lifeFill(w: World, id: string, a: Uint8Array, put: (c: number, rgb: RGB, alpha?: number) => void, sea: (c: number) => boolean): void {
+    const L = w.life;
+    if (!L) return;
+    const g = w.grid, N = g.N;
+    const rg = getRegionGrid(g.f);
+    if (id === 'vegetation') {
+      for (let c = 0; c < N; c++) {
+        const cv = L.plantCover[c];
+        if (cv < 0.02 || sea(c)) continue;
+        put(c, [L.pigment[c * 3] / 255, L.pigment[c * 3 + 1] / 255, L.pigment[c * 3 + 2] / 255], Math.pow(cv, 0.7));
+      }
+      return;
+    }
+    if (id === 'richness') {
+      const n = new Int32Array(rg.R * 2);
+      for (let i = 0; i < L.nE; i++) n[L.eReg[i] * 2 + (REALM_HAB[L.sp.realm[L.eSp[i]]] === 0 ? 0 : 1)]++;
+      for (let c = 0; c < N; c++) {
+        const k = n[rg.cellRegion[c] * 2 + (sea(c) ? 0 : 1)];
+        if (k > 0) put(c, sampleRamp(RAMP_RICHNESS, k));
+      }
+      return;
+    }
+    if (id === 'foodChain') {
+      const top = regionTopTroph(L, rg.R);
+      for (let c = 0; c < N; c++) {
+        const r = rg.cellRegion[c];
+        const t = sea(c) ? top[r * NHAB] : Math.max(top[r * NHAB + 2], top[r * NHAB + 1]);
+        if (t >= 0) put(c, TROPH_COLORS[t]);
+      }
+      return;
+    }
+    // speciesRange
+    const s = this.species;
+    const d = speciesDensity(w, s);
+    if (!d) return;
+    let max = 0;
+    for (let r = 0; r < rg.R; r++) if (d[r] > max) max = d[r];
+    if (!(max > 0)) return;
+    const marine = L.sp.realm[s] === REALM.marine;
+    for (let c = 0; c < N; c++) {
+      const v = d[rg.cellRegion[c]];
+      if (!(v > 0) || sea(c) !== marine) continue;
+      const x = clamp01(1 + Math.log10(v / max) / 3);
+      put(c, sampleRamp(RAMP_DENSITY, x), 0.45 + 0.55 * x);
+    }
+  }
+
+  /** Whether each cell is in the selected species' range (its habitat in a region it lives in). */
+  private inRange(w: World): Uint8Array | null {
+    const L = w.life;
+    const s = this.species;
+    const d = speciesDensity(w, s);
+    if (!L || !d) return null;
+    const g = w.grid;
+    const rg = getRegionGrid(g.f);
+    const E = w.shown?.elev ?? w.f.elev;
+    const Lv = w.shown ? w.shown.seaLevel : w.seaLevel;
+    const marine = L.sp.realm[s] === REALM.marine;
+    const m = new Uint8Array(g.N);
+    for (let c = 0; c < g.N; c++) m[c] = d[rg.cellRegion[c]] > 0 && (w.oceansExist && E[c] < Lv) === marine ? 1 : 0;
+    return m;
+  }
+
+  private speciesEdge(w: World): LineSet {
+    const m = this.inRange(w);
+    if (!m) return { pos: new Float32Array(0), col: new Float32Array(0) };
+    const d = dualOf(w.grid);
+    const pos: number[] = [];
+    const col: number[] = [];
+    for (let k = 0; k < d.ea.length; k++) {
+      if (m[d.ea[k]] === m[d.eb[k]]) continue;
+      const p = d.t1[k] * 3, q = d.t2[k] * 3;
+      pos.push(d.tv[p], d.tv[p + 1], d.tv[p + 2], d.tv[q], d.tv[q + 1], d.tv[q + 2]);
+      col.push(1, 0.95, 0.6, 1, 1, 0.95, 0.6, 1);
+    }
+    return { pos: new Float32Array(pos), col: new Float32Array(col) };
   }
 
   /** Relative earthquake hazard 0..1: plate-boundary type, mountain-building, smoothed over the neighbours. */
@@ -272,6 +367,7 @@ export class LayerBuilder {
   // ---------------------------------------------------------------- lines
   private line(w: World, id: string): LineSet | null {
     if (id === 'boundaries') return this.boundaries(w);
+    if (id === 'speciesEdge') return this.speciesEdge(w);
     if (id === 'isotherms') return this.isotherms(w);
     return null;
   }

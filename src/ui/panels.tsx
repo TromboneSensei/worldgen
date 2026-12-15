@@ -16,10 +16,11 @@ import {
 import { BRANCHES, ERAS, TECHS } from '../sim/tech/techs.ts';
 import { validateTechWeb } from '../sim/tech/techLogic.ts';
 import {
-  IconCopy, IconDice, IconDownload, IconGauge, IconGlobe, IconInfo, IconLayers, IconList, IconSave, IconSpark, IconTarget, IconTech, IconTrash, IconUpload,
+  IconCopy, IconDice, IconDownload, IconGauge, IconGlobe, IconInfo, IconLayers, IconLeaf, IconList, IconSave, IconSpark, IconTarget, IconTech, IconTrash, IconUpload,
 } from './icons.tsx';
 import type { WorldEvent } from '../sim/events.ts';
 import { VirtualList } from './VirtualList.tsx';
+import { LifePanel, SpeciesLinkButton, showSpecies } from './life.tsx';
 
 export interface PanelDef {
   id: PanelId;
@@ -238,23 +239,38 @@ function InspectorPanel() {
         <dt>Setting</dt><dd>{c.boundary}</dd>
         {(S.worldInfo.value?.magic ?? 0) > 0 && <><dt>Mana</dt><dd>{(c.mana * 100).toFixed(0)}%</dd></>}
       </dl>
+      {c.life && (
+        <>
+          <div class="section-title">Life here</div>
+          <dl class="kv" data-testid="life-here">
+            <dt>Species</dt><dd>{c.life.regionSpecies} {water ? 'in this sea' : 'on this land'} · {c.life.richness} in the region</dd>
+            {!water && <><dt>Plant cover</dt><dd>{Math.round(c.life.cover * 100)} %</dd></>}
+          </dl>
+          {c.life.species.length > 0 && (
+            <ul class="life-list">
+              {c.life.species.map((s) => <li><SpeciesLinkButton s={s} /> <span class="muted">{s.role}</span></li>)}
+            </ul>
+          )}
+        </>
+      )}
       <div class="hint" style={{ marginTop: '8px' }}>Cell #{c.cell}. Values update as time runs.</div>
     </div>
   );
 }
 
-export function flyToCell(cell: number): void {
+/** Turns the view to a cell; zooms in to `maxAlt` at most (0.6 by default: a close look). */
+export function flyToCell(cell: number, maxAlt = 0.6): void {
   const g = controller.globe;
   const d = g.cellDirection(cell);
   if (!d) return;
   if (g.view === 'flat') {
     g.flatView.centerOn(Math.atan2(d.y, d.x), Math.asin(Math.max(-1, Math.min(1, d.z / d.length()))));
-    g.flatView.zoomAt(2, g.canvasSize().x / 2, g.canvasSize().y / 2);
+    if (maxAlt <= 0.6) g.flatView.zoomAt(2, g.canvasSize().x / 2, g.canvasSize().y / 2);
     g.flatChanged();
     return;
   }
   g.holdSpin(20000);
-  g.cam.flyTo(g.toWorld(d), Math.min(g.cam.view(true).alt, 0.6));
+  g.cam.flyTo(g.toWorld(d), Math.min(g.cam.view(true).alt, maxAlt));
 }
 
 function fmtLat(d: number): string {
@@ -294,6 +310,7 @@ function PlanetNow() {
         <dt>Land</dt><dd>{(f.landFraction * 100).toFixed(0)} % of the surface</dd>
         {f.oceansExist && <><dt>CO₂</dt><dd>{Math.round(f.co2).toLocaleString('en-US')} ppm</dd></>}
         {f.oceansExist && <><dt>Land ice</dt><dd>{(f.landIce * 100).toFixed(1)} %{f.glaciated ? ' · ice age' : ''}</dd></>}
+        {f.life && <><dt>Life</dt><dd>{f.life.alive.toLocaleString('en-US')} living species · O₂ {Math.round(f.life.o2 * 100)} % of Earth’s</dd></>}
         {f.tally && <><dt>Last {formatSpan(f.tickYears)}</dt><dd>{fmtCount(f.tally.quakes)} quakes ≥ M6 · {fmtCount(f.tally.eruptions)} eruptions ≥ VEI 4 · {fmtCount(f.tally.impacts)} impacts ≥ 1 km</dd></>}
       </dl>
     </>
@@ -504,8 +521,18 @@ function eventDetail(e: WorldEvent): string {
     case 'tsunami': return d.cause ? ` · from the ${d.cause}` : '';
     case 'glaciation_began': return ` · ${Math.round(Number(d.iceShare) * 100)} % of land iced, CO₂ ${d.co2} ppm`;
     case 'glaciation_ended': return ` · CO₂ ${d.co2} ppm`;
+    case 'first_life': case 'first_land_life': case 'first_animals': case 'first_land_animals': case 'first_flight': case 'sapience':
+      return d.name ? ` · ${d.name}` : '';
+    case 'mass_extinction': return ` · ${d.percent} % of species lost, ${d.survivors} survive`;
+    case 'adaptive_radiation': return ` · ${d.births} new species, mostly ${d.clade}`;
     default: return '';
   }
+}
+
+/** The species an event is about (its first species actor), or −1. */
+function speciesOf(e: WorldEvent): number {
+  const a = e.actors.find((x) => x.kind === 'species');
+  return a ? a.id : -1;
 }
 
 // ---------------------------------------------------------------- Events
@@ -526,7 +553,11 @@ function EventsPanel() {
           render={(e) => (
             <>
               <span class="muted mono" style={{ minWidth: '74px', fontSize: '12px' }}>{formatYear(e.year)}</span>
-              {e.places.length > 0 ? (
+              {speciesOf(e) > 0 ? (
+                <button class="linkish" onClick={() => showSpecies(speciesOf(e))} title="Show the species">
+                  {titleCase(e.type)}{eventDetail(e)}
+                </button>
+              ) : e.places.length > 0 ? (
                 <button class="linkish" onClick={() => flyToCell(e.places[0].cell)} title="Fly to where it happened">
                   {titleCase(e.type)}{eventDetail(e)}
                 </button>
@@ -545,6 +576,7 @@ export const PANELS: Record<PanelId, PanelDef> = {
   world: { id: 'world', title: 'World', key: 'W', home: 'left', icon: IconGlobe, component: WorldPanel },
   layers: { id: 'layers', title: 'Layers', key: 'L', home: 'left', icon: IconLayers, component: LayersPanel },
   inspector: { id: 'inspector', title: 'Inspector', key: 'I', home: 'right', icon: IconInfo, component: InspectorPanel },
+  life: { id: 'life', title: 'Life', key: 'B', home: 'right', icon: IconLeaf, component: LifePanel },
   detail: { id: 'detail', title: 'Detail & performance', key: 'D', home: 'right', icon: IconGauge, component: DetailPanel },
   tech: { id: 'tech', title: 'Tech web', key: 'T', home: 'right', icon: IconTech, component: TechPanel, page: true },
   saves: { id: 'saves', title: 'Saved worlds', key: 'S', home: 'right', icon: IconSave, component: SavesPanel, page: true },

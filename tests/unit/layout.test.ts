@@ -50,3 +50,13 @@ describe('dock layout model', () => {
     expect(clampDock(2000, 1920)).toBe(Math.round(1920 * 0.46));
   });
 });
+
+describe('panels added later', () => {
+  it('a layout saved before the Life panel existed gets it in its default dock', () => {
+    const old = { v: 1, docks: { left: { size: 320, panels: [{ id: 'world' }] }, right: { size: 320, panels: [{ id: 'inspector' }] }, bottom: { size: 280, panels: [] } }, hidden: ['detail'] };
+    const l = validateLayout(old);
+    expect(l.docks.right.panels.map((p) => p.id)).toContain('life');
+    const hiddenOnPurpose = validateLayout({ ...old, hidden: ['detail', 'life'] });
+    expect(hiddenOnPurpose.hidden).toContain('life');
+  });
+});
