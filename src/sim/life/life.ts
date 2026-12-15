@@ -44,11 +44,22 @@ export function softLimit(R: number): number {
   return 10 * dpow(R, 0.4);
 }
 
+/**
+ * Optional phase probe for profiling scripts (scripts/lifebench.ts): `mark(name)` is called as each
+ * phase of a life tick ends. The simulation never reads a clock; the probe's owner does.
+ */
+export const lifeProbe: { mark: ((phase: string) => void) | null } = { mark: null };
+function mark(phase: string): void {
+  if (lifeProbe.mark) lifeProbe.mark(phase);
+}
+
 /** Runs one life tick of length dt years. `firstSeq` is the event seq at the start of the tick. */
 export function lifeTick(w: World, dt: number, firstSeq: number): void {
   if (!w.oceansExist) return;
+  mark('begin');
   const rg = getRegionGrid(w.grid.f);
   const rc = regionClimate(w, rg);
+  mark('regionClimate');
   if (!w.life) {
     if (!w.dead) tryOrigin(w, rg, rc, dt);
     if (w.life) finish(w, rg, rc, makeCtx(w, w.life, rg, rc, dt), 0);
@@ -74,6 +85,7 @@ export function lifeTick(w: World, dt: number, firstSeq: number): void {
   sortEntries(L, rg.R);
   let eStart = speciesStarts(L);
   const aliveStart = cx.S;
+  mark('ctx+sort');
 
   if (w.dead) {
     // the world died: life never returns
@@ -88,28 +100,38 @@ export function lifeTick(w: World, dt: number, firstSeq: number): void {
   const eF = new Float64Array(L.nE);
   climateCheck(cx, eF);
   compactWith(L, eF);
+  mark('disasters+climateCheck');
   // 2. energy flow and populations
   const en = allocateEnergy(L, rg, rc, eF);
+  mark('allocateEnergy');
   updatePopulations(L, en, dt, (i) => {
     cx.lossCause[L.eSp[i]] = END.energy;
     cx.lossRef[L.eSp[i]] = -1;
   });
   compactEntries(L);
   updateOxygen(w, L, en.capturedByHab, cx.dtMyr);
+  mark('populations');
   // 3. adaptation, then dispersal
   eStart = speciesStarts(L);
   adapt(cx, eStart);
+  mark('adapt');
   disperse(L, rg, rc, cx.key, cx.tick, cx.dtMyr, eStart);
+  mark('disperse');
   sortEntries(L, rg.R);
+  mark('sort');
   // 4. speciation
   eStart = speciesStarts(L);
   allopatric(cx, eStart);
+  mark('allopatric');
   sortEntries(L, rg.R);
   eStart = speciesStarts(L);
+  mark('sort');
   ecological(cx, en, eStart);
+  mark('ecological');
   transitions(cx, eStart);
   intelligenceDrift(cx, eStart);
   backgroundExtinction(cx, eStart);
+  mark('transitions+extinction');
   // the lethal rule holds at every tick's end: when adaptation pulls T_opt toward the range mean,
   // the range's extreme edges can fall outside 2.5 tolerances and those populations die there
   for (let i = 0; i < L.nE; i++) {
@@ -121,7 +143,9 @@ export function lifeTick(w: World, dt: number, firstSeq: number): void {
   }
   compactEntries(L);
   sortEntries(L, rg.R);
+  mark('lethalSweep');
   finish(w, rg, rc, cx, aliveStart);
+  mark('plantCover');
 }
 
 function makeCtx(w: World, L: LifeState, rg: RegionGrid, rc: RegionClimate, dt: number): LifeCtx {
@@ -305,6 +329,7 @@ function finish(w: World, rg: RegionGrid, rc: RegionClimate, cx: LifeCtx, aliveS
   L.ticks++;
   lifeEvents(w, L, cx, aliveStart, alive, deaths);
   pushSeries(L, w.t, alive, cx.births, deaths);
+  mark('totals+events');
   plantCoverAndPigment(w, L, rg, rc);
 }
 
@@ -370,11 +395,23 @@ export function plantCoverAndPigment(w: World, L: LifeState, rg: RegionGrid, rc:
   const topB = new Float64Array(R * 4);
   const sea = new Int32Array(R).fill(-1);
   const seaB = new Float64Array(R);
+  // per producer present, once: body mass (for biomass) and its pigment as RGB (the same values
+  // the per-entry and per-cell calls would give)
+  const mass = new Float64Array(sp.n);
+  const rgbS = new Float64Array(sp.n * 3);
+  const tmp = [0, 0, 0];
   for (let i = 0; i < L.nE; i++) {
     const s = L.eSp[i];
     if (sp.troph[s] !== TROPH.producer) continue;
+    if (mass[s] === 0) {
+      mass[s] = dexp(sp.logM[s] * 2.302585092994046);
+      hsvToRgb(sp.hue[s], sp.sat[s], sp.val[s], tmp);
+      rgbS[s * 3] = tmp[0];
+      rgbS[s * 3 + 1] = tmp[1];
+      rgbS[s * 3 + 2] = tmp[2];
+    }
     const r = L.eReg[i];
-    const bm = L.eN[i] * dexp(sp.logM[s] * 2.302585092994046);
+    const bm = L.eN[i] * mass[s];
     if (sp.realm[s] === REALM.land) {
       let k = 4;
       while (k > 0 && (top[r * 4 + k - 1] < 0 || topB[r * 4 + k - 1] < bm)) k--;
@@ -391,13 +428,14 @@ export function plantCoverAndPigment(w: World, L: LifeState, rg: RegionGrid, rc:
       sea[r] = s;
     }
   }
-  const rgb = [0, 0, 0];
   for (let c = 0; c < g.N; c++) {
     const r = rg.cellRegion[c];
     if (f.elev[c] < Lv) {
       const s = sea[r];
       if (s >= 0) {
-        hsvToRgb(sp.hue[s], sp.sat[s], sp.val[s], pig, c * 3);
+        pig[c * 3] = rgbS[s * 3];
+        pig[c * 3 + 1] = rgbS[s * 3 + 1];
+        pig[c * 3 + 2] = rgbS[s * 3 + 2];
       }
       continue;
     }
@@ -411,10 +449,9 @@ export function plantCoverAndPigment(w: World, L: LifeState, rg: RegionGrid, rc:
       const fit = dexp(-climateDist(sp, s, T, logP));
       miss *= 1 - fit;
       const wgt = fit * (k === 0 ? 2 : 1);
-      hsvToRgb(sp.hue[s], sp.sat[s], sp.val[s], rgb);
-      wr += wgt * rgb[0];
-      wg += wgt * rgb[1];
-      wb += wgt * rgb[2];
+      wr += wgt * rgbS[s * 3];
+      wg += wgt * rgbS[s * 3 + 1];
+      wb += wgt * rgbS[s * 3 + 2];
       wt += wgt;
     }
     cover[c] = 1 - miss;

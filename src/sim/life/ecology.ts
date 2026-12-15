@@ -5,7 +5,7 @@ import { dexp, dlog } from '../dmath.ts';
 import { hashFloat } from '../rng.ts';
 import { NHAB, type RegionClimate, type RegionGrid } from './regions.ts';
 import { KINGDOM, REALM, REALM_HAB, TROPH, type SpeciesTable } from './species.ts';
-import { pushEntry, regionIndex, type LifeState } from './state.ts';
+import { pushEntry, type LifeState } from './state.ts';
 
 export const LN10 = 2.302585092994046;
 
@@ -72,12 +72,16 @@ export function fitness(sp: SpeciesTable, s: number, rc: RegionClimate, r: numbe
   return dexp(-climateDist(sp, s, rc.T[h], rc.logP[h])) * magicFactor(sp, s, rc.mana[r]);
 }
 
+/** ln(1/DISPERSE_F): fitEnough's threshold for a species without magic (magic factor exactly 1). */
+const LOG_DISPERSE_1 = dlog(1 / DISPERSE_F);
+
 /** True when f > DISPERSE_F, decided without an exponential. */
 export function fitEnough(sp: SpeciesTable, s: number, rc: RegionClimate, r: number): boolean {
   const h = r * NHAB + REALM_HAB[sp.realm[s]];
   if (!(rc.area[h] > 0)) return false;
-  const mf = magicFactor(sp, s, rc.mana[r]);
-  return climateDist(sp, s, rc.T[h], rc.logP[h]) < dlog(mf / DISPERSE_F);
+  const mg = sp.magic[s];
+  const lim = mg === 0 ? LOG_DISPERSE_1 : dlog(magicFactor(sp, s, rc.mana[r]) / DISPERSE_F);
+  return climateDist(sp, s, rc.T[h], rc.logP[h]) < lim;
 }
 
 /** Per-tick energy results, kept for speciation and display. */
@@ -109,31 +113,34 @@ export function allocateEnergy(L: LifeState, rg: RegionGrid, rc: RegionClimate, 
   const capturedByHab = new Float64Array(NHAB);
   const eE = new Float64Array(L.nE);
   const eStar = new Float64Array(L.nE);
-  const { start, idx } = regionIndex(L, R);
   // Kleiber denominator c·M^0.75 per species
   const kle = new Float64Array(sp.n);
-  for (let s = 1; s < sp.n; s++) kle[s] = METABOLIC_C[sp.kingdom[s]] * pow10(0.75 * sp.logM[s]);
-  for (let r = 0; r < R; r++) {
-    // weights and coverage of every pool in this region
-    for (let k = start[r]; k < start[r + 1]; k++) {
-      const i = idx[k];
-      const s = L.eSp[i];
-      const f = eF[i];
-      const fc = f < 1 ? f : 1;
-      const base = (r * NHAB + REALM_HAB[sp.realm[s]]) * POOLS;
-      const wgt = f * f * f; // f^GAMMA
-      const tr = sp.troph[s];
-      if (tr === TROPH.omnivore) {
-        poolW[base + 2] += 0.5 * wgt;
-        poolW[base + 3] += 0.5 * wgt;
-        miss[base + 2] *= 1 - 0.5 * fc;
-        miss[base + 3] *= 1 - 0.5 * fc;
-      } else {
-        const p = POOL_OF[tr];
-        poolW[base + p] += wgt;
-        miss[base + p] *= 1 - fc;
-      }
+  // (only species with entries are read; every one of them is still living at this point)
+  for (let s = 1; s < sp.n; s++) if (sp.died[s] < 0) kle[s] = METABOLIC_C[sp.kingdom[s]] * pow10(0.75 * sp.logM[s]);
+  // Three straight passes. A pool only ever sums the entries of its own region, and it meets them
+  // in entry order whether the walk goes region by region or down the entry list, so the sums and
+  // products are the same as a region-by-region walk's, bit for bit.
+  // 1. weights and coverage of every pool
+  for (let i = 0; i < L.nE; i++) {
+    const s = L.eSp[i];
+    const f = eF[i];
+    const fc = f < 1 ? f : 1;
+    const base = (L.eReg[i] * NHAB + REALM_HAB[sp.realm[s]]) * POOLS;
+    const wgt = f * f * f; // f^GAMMA
+    const tr = sp.troph[s];
+    if (tr === TROPH.omnivore) {
+      poolW[base + 2] += 0.5 * wgt;
+      poolW[base + 3] += 0.5 * wgt;
+      miss[base + 2] *= 1 - 0.5 * fc;
+      miss[base + 3] *= 1 - 0.5 * fc;
+    } else {
+      const p = POOL_OF[tr];
+      poolW[base + p] += wgt;
+      miss[base + p] *= 1 - fc;
     }
+  }
+  // 2. the energy entering each pool, region by region
+  for (let r = 0; r < R; r++) {
     for (let h = 0; h < NHAB; h++) {
       const base = (r * NHAB + h) * POOLS;
       const e1 = rc.npp[r * NHAB + h];
@@ -148,23 +155,29 @@ export function allocateEnergy(L: LifeState, rg: RegionGrid, rc: RegionClimate, 
       poolE[base + 4] = TROPHIC_EFF * cap3;
       for (let p = 0; p < POOLS; p++) poolCov[base + p] = 1 - miss[base + p];
     }
-    // each species' share
-    for (let k = start[r]; k < start[r + 1]; k++) {
-      const i = idx[k];
-      const s = L.eSp[i];
-      const f = eF[i];
-      const wgt = f * f * f;
-      const base = (r * NHAB + REALM_HAB[sp.realm[s]]) * POOLS;
-      const tr = sp.troph[s];
-      let E = 0;
-      const share = (p: number, wt: number) => (poolW[base + p] > 0 ? (poolE[base + p] * poolCov[base + p] * wt) / poolW[base + p] : 0);
-      if (tr === TROPH.omnivore) E = share(2, 0.5 * wgt) + share(3, 0.5 * wgt);
-      else E = share(POOL_OF[tr], wgt);
-      // magic species draw on mana as an energy supplement
-      E += rc.mana[r] * sp.magic[s] * 0.3 * E;
-      eE[i] = E;
-      eStar[i] = E / kle[s];
+  }
+  // 3. each species' share
+  for (let i = 0; i < L.nE; i++) {
+    const s = L.eSp[i];
+    const r = L.eReg[i];
+    const f = eF[i];
+    const wgt = f * f * f;
+    const base = (r * NHAB + REALM_HAB[sp.realm[s]]) * POOLS;
+    const tr = sp.troph[s];
+    let E = 0;
+    if (tr === TROPH.omnivore) {
+      const w2 = 0.5 * wgt;
+      const a2 = poolW[base + 2] > 0 ? (poolE[base + 2] * poolCov[base + 2] * w2) / poolW[base + 2] : 0;
+      const a3 = poolW[base + 3] > 0 ? (poolE[base + 3] * poolCov[base + 3] * w2) / poolW[base + 3] : 0;
+      E = a2 + a3;
+    } else {
+      const p = base + POOL_OF[tr];
+      E = poolW[p] > 0 ? (poolE[p] * poolCov[p] * wgt) / poolW[p] : 0;
     }
+    // magic species draw on mana as an energy supplement
+    E += rc.mana[r] * sp.magic[s] * 0.3 * E;
+    eE[i] = E;
+    eStar[i] = E / kle[s];
   }
   return { poolE, poolCov, capturedByHab, eE, eStar };
 }
@@ -176,6 +189,7 @@ export function updatePopulations(L: LifeState, en: EnergyField, dt: number, onL
   const kS = new Float64Array(sp.n);
   const mvpS = new Float64Array(sp.n);
   for (let s = 1; s < sp.n; s++) {
+    if (sp.died[s] >= 0) continue; // no entries
     const x = dt / (50 * pow10(0.25 * sp.logM[s]));
     kS[s] = x > 40 ? 1 : 1 - dexp(-x);
     mvpS[s] = mvp(sp.logM[s]);
@@ -205,7 +219,7 @@ export function disperse(L: LifeState, rg: RegionGrid, rc: RegionClimate, key: n
   const seen = new Int32Array(R).fill(-1);
   const prob = new Float64Array(R);
   const queue = new Int32Array(R);
-  const cand: number[] = [];
+  const cand = new Int32Array(R);
   const S = sp.n;
   for (let s = 1; s < S; s++) {
     const a = eStart[s], b = eStart[s + 1];
@@ -226,8 +240,7 @@ export function disperse(L: LifeState, rg: RegionGrid, rc: RegionClimate, key: n
     for (let pass = 0; pass < hops && sources.length; pass++) {
       // multi-source BFS through non-habitat regions (gaps), collecting habitable targets
       const stamp = s * 8 + pass;
-      let qh = 0, qt = 0;
-      cand.length = 0;
+      let qh = 0, qt = 0, nc = 0;
       for (const r of sources) {
         seen[r] = stamp;
         dist[r] = 0;
@@ -243,15 +256,17 @@ export function disperse(L: LifeState, rg: RegionGrid, rc: RegionClimate, key: n
           dist[n] = dr + 1;
           if (rc.area[n * NHAB + h] > 0) {
             prob[n] = pHop * (dr === 0 ? 1 : powi(gapP, dr));
-            cand.push(n);
+            cand[nc++] = n;
           } else if (dr < gapMax) {
             queue[qt++] = n;
           }
         }
       }
       const next: number[] = [];
-      cand.sort((x, y) => x - y);
-      for (const n of cand) {
+      // distinct region ids, so a numeric typed-array sort gives the order a comparator sort did
+      const cs = cand.subarray(0, nc).sort();
+      for (let k = 0; k < nc; k++) {
+        const n = cs[k];
         if (!fitEnough(sp, s, rc, n)) continue;
         if (hashFloat(key, s, n, tick * 8 + pass) >= prob[n]) continue;
         occ[n] = s;

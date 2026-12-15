@@ -109,47 +109,70 @@ export function compactEntries(L: LifeState): void {
   L.nE = j;
 }
 
-/** Sorts entries by (species, region): two stable counting passes. */
+/** Per life state: the entry arrays a sort writes into (the previous ones, swapped back each sort). */
+const spare = new WeakMap<LifeState, { sp: Int32Array; rg: Int32Array; nn: Float64Array; iso: Float64Array }>();
+
+/**
+ * Sorts entries by (species, region), stably: the order of a stable sort by that key. Entries
+ * already in order return at once; a sorted run with a short unsorted tail (the colonists dispersal
+ * appends) is merged; anything else takes two stable counting passes.
+ */
 export function sortEntries(L: LifeState, R: number): void {
   const n = L.nE;
   const S = L.sp.n;
-  // already in order (the common case after compaction or an untouched step): a stable sort
-  // would return the same arrays, so skip the work
-  let sorted = true;
-  for (let i = 1; i < n; i++) {
-    const a = L.eSp[i - 1], b = L.eSp[i];
-    if (a > b || (a === b && L.eReg[i - 1] > L.eReg[i])) {
-      sorted = false;
-      break;
+  const eSp = L.eSp, eReg = L.eReg;
+  // length of the sorted prefix
+  let p = 1;
+  while (p < n) {
+    const a = eSp[p - 1], b = eSp[p];
+    if (a > b || (a === b && eReg[p - 1] > eReg[p])) break;
+    p++;
+  }
+  if (p >= n) return;
+  const cap = eSp.length;
+  let out = spare.get(L);
+  if (!out || out.sp.length !== cap) out = { sp: new Int32Array(cap), rg: new Int32Array(cap), nn: new Float64Array(cap), iso: new Float64Array(cap) };
+  const order = new Int32Array(n);
+  if ((n - p) * 8 <= n) {
+    // short tail: sort it by (species, region, index), then merge, the prefix first on equal keys
+    const tail: number[] = [];
+    for (let i = p; i < n; i++) tail.push(i);
+    tail.sort((x, y) => eSp[x] - eSp[y] || eReg[x] - eReg[y] || x - y);
+    let i = 0, j = 0, k = 0;
+    while (i < p && j < tail.length) {
+      const t = tail[j];
+      if (eSp[t] < eSp[i] || (eSp[t] === eSp[i] && eReg[t] < eReg[i])) {
+        order[k++] = t;
+        j++;
+      } else order[k++] = i++;
+    }
+    while (i < p) order[k++] = i++;
+    while (j < tail.length) order[k++] = tail[j++];
+  } else {
+    const tmp = new Int32Array(n);
+    // pass 1: by region
+    const cr = new Int32Array(R + 1);
+    for (let i = 0; i < n; i++) cr[eReg[i] + 1]++;
+    for (let r = 0; r < R; r++) cr[r + 1] += cr[r];
+    for (let i = 0; i < n; i++) tmp[cr[eReg[i]]++] = i;
+    // pass 2: by species, stable
+    const cs = new Int32Array(S + 1);
+    for (let i = 0; i < n; i++) cs[eSp[i] + 1]++;
+    for (let s = 0; s < S; s++) cs[s + 1] += cs[s];
+    for (let k = 0; k < n; k++) {
+      const i = tmp[k];
+      order[cs[eSp[i]]++] = i;
     }
   }
-  if (sorted) return;
-  const tmp = new Int32Array(n);
-  const order = new Int32Array(n);
-  // pass 1: by region
-  const cr = new Int32Array(R + 1);
-  for (let i = 0; i < n; i++) cr[L.eReg[i] + 1]++;
-  for (let r = 0; r < R; r++) cr[r + 1] += cr[r];
-  for (let i = 0; i < n; i++) tmp[cr[L.eReg[i]]++] = i;
-  // pass 2: by species, stable
-  const cs = new Int32Array(S + 1);
-  for (let i = 0; i < n; i++) cs[L.eSp[i] + 1]++;
-  for (let s = 0; s < S; s++) cs[s + 1] += cs[s];
-  for (let k = 0; k < n; k++) {
-    const i = tmp[k];
-    order[cs[L.eSp[i]]++] = i;
-  }
-  const sp = new Int32Array(L.eSp.length);
-  const rg = new Int32Array(L.eSp.length);
-  const nn = new Float64Array(L.eSp.length);
-  const iso = new Float64Array(L.eSp.length);
+  const sp = out.sp, rg = out.rg, nn = out.nn, iso = out.iso;
   for (let k = 0; k < n; k++) {
     const i = order[k];
-    sp[k] = L.eSp[i];
-    rg[k] = L.eReg[i];
+    sp[k] = eSp[i];
+    rg[k] = eReg[i];
     nn[k] = L.eN[i];
     iso[k] = L.eIso[i];
   }
+  spare.set(L, { sp: eSp, rg: eReg, nn: L.eN, iso: L.eIso });
   L.eSp = sp;
   L.eReg = rg;
   L.eN = nn;
@@ -163,17 +186,6 @@ export function speciesStarts(L: LifeState): Int32Array {
   for (let i = 0; i < L.nE; i++) st[L.eSp[i] + 1]++;
   for (let s = 0; s < S; s++) st[s + 1] += st[s];
   return st;
-}
-
-/** Entries grouped by region (CSR over entry indices; species ascending within a region when sorted). */
-export function regionIndex(L: LifeState, R: number): { start: Int32Array; idx: Int32Array } {
-  const start = new Int32Array(R + 1);
-  for (let i = 0; i < L.nE; i++) start[L.eReg[i] + 1]++;
-  for (let r = 0; r < R; r++) start[r + 1] += start[r];
-  const fill = start.slice(0, R);
-  const idx = new Int32Array(L.nE);
-  for (let i = 0; i < L.nE; i++) idx[fill[L.eReg[i]]++] = i;
-  return { start, idx };
 }
 
 /** Appends a point to the history series, halving the resolution when it is full. */

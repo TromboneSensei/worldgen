@@ -5,7 +5,7 @@ import { clamp, dexp, dlog, dlog10 } from '../dmath.ts';
 import { Rng, hash32, hashFloat } from '../rng.ts';
 import { addEvent, type World } from '../world.ts';
 import { NHAB, type RegionClimate, type RegionGrid } from './regions.ts';
-import { POOLS, POOL_UP, founderN, isLethal, type EnergyField } from './ecology.ts';
+import { POOLS, POOL_OF, POOL_UP, founderN, isLethal, type EnergyField } from './ecology.ts';
 import { epithet, genusName, type Phonology } from './names.ts';
 import {
   END, KINGDOM, ODD_PLANS, ORIGIN, PLANS, REALM, REALM_HAB, TROPH, addSpecies, copyTraits, type SpeciesTable,
@@ -453,6 +453,8 @@ export function allopatric(cx: LifeCtx, eStart: Int32Array): void {
   const reach = new Int32Array(R).fill(-1);
   const owner = new Int32Array(R);
   const queue = new Int32Array(R);
+  const comp = new Int32Array(R);
+  const hub = new Int32Array(R).fill(-1);
   // a species whose range is exactly last tick's and was one component then is one component now
   const prev = L.prevRange;
   const single = new Uint8Array(sp.n);
@@ -472,17 +474,21 @@ export function allopatric(cx: LifeCtx, eStart: Int32Array): void {
     }
     const n = b - a;
     for (let i = a; i < b; i++) local[L.eReg[i]] = i - a;
-    for (let j = 0; j < n; j++) uf[j] = j;
-    // gene flow joins regions that touch or share a neighbour (a one-region gap)
-    for (let i = a; i < b; i++) {
-      const r = L.eReg[i];
-      for (let q = rg.ring2Start[r]; q < rg.ring2Start[r + 1]; q++) {
-        const m = rg.ring2[q];
-        if (m > r && local[m] >= 0) union(i - a, local[m]);
+    // gene flow joins regions that touch or share a neighbour (a one-region gap); comp[j] is the
+    // component of entry a + j, named by its first entry (only the partition matters below)
+    if (sp.realm[s] === REALM.air) {
+      for (let j = 0; j < n; j++) uf[j] = j;
+      for (let i = a; i < b; i++) {
+        const r = L.eReg[i];
+        for (let q = rg.ring2Start[r]; q < rg.ring2Start[r + 1]; q++) {
+          const m = rg.ring2[q];
+          if (m > r && local[m] >= 0) union(i - a, local[m]);
+        }
       }
-    }
-    // fliers carry their genes across wider gaps: populations up to FLIGHT_GAP regions apart stay one
-    if (sp.realm[s] === REALM.air) flightGeneFlow(rg, L, a, b, union, reach, owner, queue);
+      // fliers carry their genes across wider gaps: populations up to FLIGHT_GAP regions apart stay one
+      flightGeneFlow(rg, L, a, b, union, reach, owner, queue);
+      for (let j = 0; j < n; j++) comp[j] = find(j);
+    } else gapComponents(rg, L, a, b, s, local, comp, hub, queue);
     let total = 0;
     for (let j = 0; j < n; j++) {
       compPop[j] = 0;
@@ -491,7 +497,7 @@ export function allopatric(cx: LifeCtx, eStart: Int32Array): void {
     }
     let roots = 0;
     for (let i = a; i < b; i++) {
-      const rt = find(i - a);
+      const rt = comp[i - a];
       if (compLabel[rt] === R) roots++;
       compPop[rt] += L.eN[i];
       if (L.eReg[i] < compLabel[rt]) compLabel[rt] = L.eReg[i];
@@ -513,7 +519,7 @@ export function allopatric(cx: LifeCtx, eStart: Int32Array): void {
     // isolation clocks; the oldest qualifying cut-off component may become a daughter
     let pick = -1;
     for (let i = a; i < b; i++) {
-      const rt = find(i - a);
+      const rt = comp[i - a];
       L.eIso[i] = rt === main ? -1 : compIso[rt];
     }
     for (let j = 0; j < n; j++) {
@@ -527,7 +533,7 @@ export function allopatric(cx: LifeCtx, eStart: Int32Array): void {
     const members: number[] = [];
     const mainMembers: number[] = [];
     for (let i = a; i < b; i++) {
-      const rt = find(i - a);
+      const rt = comp[i - a];
       if (rt === pick) members.push(i);
       else if (rt === main) mainMembers.push(i);
     }
@@ -578,6 +584,50 @@ export function allopatric(cx: LifeCtx, eStart: Int32Array): void {
   }
   // remember this tick's ranges (before daughters take their components) for the skip above
   L.prevRange = { start: eStart.slice(), reg: L.eReg.slice(0, L.nE), single };
+}
+
+/**
+ * Components of one species' range under "within two steps" (touching, or sharing a neighbour),
+ * breadth first: an occupied region reaches its occupied neighbours directly and the occupied
+ * neighbours of each empty neighbour (a one-region gap), each empty region opened once per species.
+ * The same partition as joining every pair of occupied regions in each other's ring2, for about a
+ * third of the neighbour visits. `local[r]` is r's entry offset in [a, b) or −1; `hub` is stamped
+ * with the species id; writes comp[j] = the first entry offset of j's component.
+ */
+function gapComponents(rg: RegionGrid, L: LifeState, a: number, b: number, s: number, local: Int32Array, comp: Int32Array, hub: Int32Array, queue: Int32Array): void {
+  const n = b - a;
+  for (let j = 0; j < n; j++) comp[j] = -1;
+  const ns = rg.nbrStart, nb = rg.nbr;
+  for (let j0 = 0; j0 < n; j0++) {
+    if (comp[j0] >= 0) continue;
+    comp[j0] = j0;
+    let qh = 0, qt = 0;
+    queue[qt++] = L.eReg[a + j0];
+    while (qh < qt) {
+      const r = queue[qh++];
+      for (let q = ns[r]; q < ns[r + 1]; q++) {
+        const x = nb[q];
+        const lx = local[x];
+        if (lx >= 0) {
+          if (comp[lx] < 0) {
+            comp[lx] = j0;
+            queue[qt++] = x;
+          }
+          continue;
+        }
+        if (hub[x] === s) continue;
+        hub[x] = s;
+        for (let q2 = ns[x]; q2 < ns[x + 1]; q2++) {
+          const y = nb[q2];
+          const ly = local[y];
+          if (ly >= 0 && comp[ly] < 0) {
+            comp[ly] = j0;
+            queue[qt++] = y;
+          }
+        }
+      }
+    }
+  }
 }
 
 /** Widest sea or barren gap (regions) a flier's populations bridge by gene flow. */
@@ -635,37 +685,42 @@ export function ecological(cx: LifeCtx, en: EnergyField, eStart: Int32Array): vo
     const g = guildOf(sp, s);
     const br = brake(cx, g) * (1 + (L.boost - 1) * Math.max(0, 1 - crowding(cx, g)));
     const tr = sp.troph[s];
-    const pSame = tr === TROPH.omnivore ? 2 : [0, 1, 2, 2, 3, 4][tr];
+    const pSame = tr === TROPH.omnivore ? 2 : POOL_OF[tr];
     let pUp = POOL_UP[tr];
     // land consumers come from the water (transitions); plants never become consumers
     if (tr === TROPH.producer && (h === 2 || sp.kingdom[s] !== KINGDOM.microbe)) pUp = -1;
     if (tr === TROPH.carnivore && sp.kingdom[s] !== KINGDOM.animal) pUp = -1;
     let Esame = 0, Usame = 0, Eup = 0, Uup = 0;
     let bestSame = -1, bestSameU = 0, bestUp = -1, bestUpU = 0;
-    const visit = (r: number, inRange: boolean) => {
+    // each occupied region (own pool and the pool above), then each empty neighbour its habitat
+    // reaches (own pool only), in the same order as always
+    const poolE = en.poolE, poolCov = en.poolCov;
+    for (let i = a; i < b; i++) mark[L.eReg[i]] = s;
+    for (let i = a; i < b; i++) {
+      const r = L.eReg[i];
       const base = (r * NHAB + h) * POOLS;
-      const e = en.poolE[base + pSame];
-      const u = e * (1 - en.poolCov[base + pSame]);
+      const e = poolE[base + pSame];
+      const u = e * (1 - poolCov[base + pSame]);
       Esame += e;
       Usame += u;
       if (u > bestSameU) { bestSameU = u; bestSame = r; }
-      if (inRange && pUp >= 0) {
-        const e2 = en.poolE[base + pUp];
-        const u2 = e2 * (1 - en.poolCov[base + pUp]);
+      if (pUp >= 0) {
+        const e2 = poolE[base + pUp];
+        const u2 = e2 * (1 - poolCov[base + pUp]);
         Eup += e2;
         Uup += u2;
         if (u2 > bestUpU) { bestUpU = u2; bestUp = r; }
       }
-    };
-    for (let i = a; i < b; i++) mark[L.eReg[i]] = s;
-    for (let i = a; i < b; i++) {
-      const r = L.eReg[i];
-      visit(r, true);
       for (let q = rg.nbrStart[r]; q < rg.nbrStart[r + 1]; q++) {
         const n = rg.nbr[q];
         if (mark[n] === s || !(rc.area[n * NHAB + h] > 0)) continue;
         mark[n] = s;
-        visit(n, false);
+        const bn = (n * NHAB + h) * POOLS;
+        const en2 = poolE[bn + pSame];
+        const un = en2 * (1 - poolCov[bn + pSame]);
+        Esame += en2;
+        Usame += un;
+        if (un > bestSameU) { bestSameU = un; bestSame = n; }
       }
     }
     const uS = Esame > 0 ? Usame / Esame : 0;

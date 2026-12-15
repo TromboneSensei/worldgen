@@ -30,6 +30,10 @@ function pow2(k: number): number {
   return pow2(k + 64) * 5.421010862427522e-20;
 }
 
+/** 2^k for k = −1022..1023 (index k + 1022), each exact: dexp's scaling without a DataView round trip. */
+const POW2 = new Float64Array(2046);
+for (let k = -1022; k <= 1023; k++) POW2[k + 1022] = pow2(k);
+
 function scalbn(y: number, k: number): number {
   if (k > 1023) return y * pow2(1023) * pow2(k - 1023);
   if (k < -1022) return y * pow2(-1022) * pow2(k + 1022);
@@ -137,6 +141,8 @@ export function dexp(x: number): number {
   const t = r * r;
   const c = r - t * (P1 + t * (P2 + t * (P3 + t * (P4 + t * P5))));
   const y = 1 - (lo - (r * c) / (2 - c) - hi);
+  // the same exact power of two scalbn would build, read from a table
+  if (k >= -1022 && k <= 1023) return y * POW2[k + 1022];
   return scalbn(y, k);
 }
 

@@ -140,6 +140,23 @@ export function riverShare(discharge: number): number {
   return clamp(discharge / 20000, 0, 0.03);
 }
 
+/** Per cell of a grid: |latitude| in degrees and the high-latitude mixing factor of marineNutrient. */
+const latCache = new WeakMap<Grid, { absLat: Float64Array; mix: Float64Array }>();
+function latFactors(g: Grid): { absLat: Float64Array; mix: Float64Array } {
+  let lf = latCache.get(g);
+  if (lf) return lf;
+  const absLat = new Float64Array(g.N);
+  const mix = new Float64Array(g.N);
+  for (let c = 0; c < g.N; c++) {
+    const lat = g.lat[c] / DEG;
+    absLat[c] = lat < 0 ? -lat : lat;
+    mix[c] = 1 + 0.5 * smoothstep(35, 55, absLat[c]);
+  }
+  lf = { absLat, mix };
+  latCache.set(g, lf);
+  return lf;
+}
+
 /** Region climate from the current cell fields. Allocation-free when `out` is given. */
 export function regionClimate(w: World, rg: RegionGrid, out?: RegionClimate): RegionClimate {
   const R = rg.R;
@@ -158,6 +175,7 @@ export function regionClimate(w: World, rg: RegionGrid, out?: RegionClimate): Re
   const Rm = w.params.radiusKm * 1000;
   const m2 = Rm * Rm;
   const pc = new Int32Array(64);
+  const { absLat, mix } = latFactors(g);
   for (let r = 0; r < R; r++) {
     let aM = 0, aF = 0, aL = 0, aAll = 0;
     let tM = 0, tF = 0, tL = 0, pL = 0;
@@ -173,13 +191,28 @@ export function regionClimate(w: World, rg: RegionGrid, out?: RegionClimate): Re
       if (f.elev[c] < L) {
         // sea cell
         const depth = L - f.elev[c];
-        let coastal = false;
-        for (let k = g.nbrStart[c]; k < g.nbrStart[c + 1]; k++) if (f.elev[g.nbr[k]] >= L) coastal = true;
-        const lat = g.lat[c] / DEG;
         const ice = clamp(f.ice[c], 0, 1);
         aM += a;
         tM += a * T;
-        nM += a * MARINE_NPP * miamiT(T) * marineNutrient(depth, coastal, lat < 0 ? -lat : lat) * (1 - 0.8 * ice);
+        // marineNutrient(depth, coastal, |lat|), with its latitude factor read from the cache and
+        // the coast test only where it decides the answer
+        const al = absLat[c];
+        let k = 1;
+        if (depth < 200) k = 2.5;
+        else {
+          let coastal = false;
+          for (let q = g.nbrStart[c]; q < g.nbrStart[c + 1]; q++) {
+            if (f.elev[g.nbr[q]] >= L) {
+              coastal = true;
+              break;
+            }
+          }
+          if (coastal) k = 1.6;
+          else if (al > 12 && al < 38) k = 0.6;
+        }
+        if (al < 6) k *= 1.4;
+        k *= mix[c];
+        nM += a * MARINE_NPP * miamiT(T) * k * (1 - 0.8 * ice);
         continue;
       }
       const P = f.precip[c] > 0 ? f.precip[c] : 0;
@@ -189,17 +222,22 @@ export function regionClimate(w: World, rg: RegionGrid, out?: RegionClimate): Re
         nF += a * FRESH_NPP * miamiT(T);
         continue;
       }
-      // land cell, with its river corridor as freshwater
+      // land cell, with its river corridor as freshwater (the temperature term of miami() once)
       const rs = riverShare(f.discharge[c]);
+      const iceFree = f.ice[c] < 0.5;
+      const ft = rs > 0 || iceFree ? miamiT(T) : 0;
       if (rs > 0) {
         aF += a * rs;
         tF += a * rs * T;
-        nF += a * rs * FRESH_NPP * miamiT(T);
+        nF += a * rs * FRESH_NPP * ft;
       }
       aL += a;
       tL += a * T;
       pL += a * P;
-      if (f.ice[c] < 0.5) nL += a * miami(T, P);
+      if (iceFree) {
+        const fp = 3000 * (1 - dexp(-0.000664 * P));
+        nL += a * (ft < fp ? ft : fp);
+      }
     }
     const i = r * NHAB;
     rc.area[i] = aM >= HAB_MIN_FRAC * aAll ? aM : 0;

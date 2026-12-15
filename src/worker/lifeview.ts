@@ -68,20 +68,37 @@ export function lifeMarks(w: World): GlyphSet {
   const E = w.shown?.elev ?? f.elev;
   const Lv = w.oceansExist ? (w.shown ? w.shown.seaLevel : w.seaLevel) : -Infinity;
   const area = regionAreas(w, rg);
-  const pos: number[] = [], tan: number[] = [], size: number[] = [], col: number[] = [];
+  // glyph arrays, grown by doubling (written in place rather than pushed and copied)
+  let cap = 4096, m = 0;
+  let pos = new Float32Array(cap * 3), tan = new Float32Array(cap * 3), size = new Float32Array(cap), col = new Float32Array(cap * 4);
   const sp0 = g.spacing;
 
-  const put = (c: number, j: number, k: number, sz: number, rgb: [number, number, number], a: number, spread: number) => {
+  const put = (c: number, j: number, k: number, sz: number, r0: number, g0: number, b0: number, a: number, spread: number) => {
+    if (m === cap) {
+      cap *= 2;
+      const p2 = new Float32Array(cap * 3); p2.set(pos); pos = p2;
+      const t2 = new Float32Array(cap * 3); t2.set(tan); tan = t2;
+      const s2 = new Float32Array(cap); s2.set(size); size = s2;
+      const c2 = new Float32Array(cap * 4); c2.set(col); col = c2;
+    }
     // jitter inside the cell so hubs read as scattered populations, not a lattice
     const u = (h01(c, j, k) - 0.5) * spread * sp0, v = (h01(c, j, k + 7) - 0.5) * spread * sp0;
     const x = g.pos[c * 3] + u * g.east[c * 3] + v * g.north[c * 3];
     const y = g.pos[c * 3 + 1] + u * g.east[c * 3 + 1] + v * g.north[c * 3 + 1];
     const z = g.pos[c * 3 + 2] + u * g.east[c * 3 + 2] + v * g.north[c * 3 + 2];
     const n = Math.hypot(x, y, z);
-    pos.push(x / n, y / n, z / n);
-    tan.push(g.north[c * 3], g.north[c * 3 + 1], g.north[c * 3 + 2]);
-    size.push(sz);
-    col.push(rgb[0], rgb[1], rgb[2], a);
+    pos[m * 3] = x / n;
+    pos[m * 3 + 1] = y / n;
+    pos[m * 3 + 2] = z / n;
+    tan[m * 3] = g.north[c * 3];
+    tan[m * 3 + 1] = g.north[c * 3 + 1];
+    tan[m * 3 + 2] = g.north[c * 3 + 2];
+    size[m] = sz;
+    col[m * 4] = r0;
+    col[m * 4 + 1] = g0;
+    col[m * 4 + 2] = b0;
+    col[m * 4 + 3] = a;
+    m++;
   };
 
   // the most numerous species of each kind in each region (and its density, per km²)
@@ -90,24 +107,38 @@ export function lifeMarks(w: World): GlyphSet {
   // the largest land producer by biomass per region (woody plants make forests)
   const tree = new Int32Array(R).fill(-1);
   const treeB = new Float64Array(R);
+  // per species, once: its kind of dot (−1: none), its biomass weight and its body mass
+  const grp = new Int8Array(sp.n).fill(-2);
+  const wgtS = new Float64Array(sp.n);
+  const massS = new Float64Array(sp.n);
   for (let i = 0; i < L.nE; i++) {
     const s = L.eSp[i], r = L.eReg[i];
-    const k = sp.kingdom[s], sap = sp.sapient[s] >= 0;
-    const a = area[r * 3 + REALM_HAB[sp.realm[s]]];
-    const d = a > 0 ? L.eN[i] / (a / 1e6) : 0;
-    for (let gi = 0; gi < GROUPS.length; gi++) {
-      if (!GROUPS[gi](k, sap)) continue;
-      const o = r * GROUPS.length + gi;
+    if (grp[s] === -2) {
+      const k = sp.kingdom[s], sap = sp.sapient[s] >= 0;
+      grp[s] = -1;
+      for (let gi = 0; gi < GROUPS.length; gi++) {
+        if (GROUPS[gi](k, sap)) {
+          grp[s] = gi;
+          break;
+        }
+      }
       // weigh by biomass so a few large animals beat a cloud of tiny ones
-      const score = d * Math.exp(Math.max(0, sp.logM[s]) * LN10 * 0.25);
+      wgtS[s] = Math.exp(Math.max(0, sp.logM[s]) * LN10 * 0.25);
+      massS[s] = Math.exp(sp.logM[s] * LN10);
+    }
+    const gi = grp[s];
+    if (gi >= 0) {
+      const a = area[r * 3 + REALM_HAB[sp.realm[s]]];
+      const d = a > 0 ? L.eN[i] / (a / 1e6) : 0;
+      const o = r * GROUPS.length + gi;
+      const score = d * wgtS[s];
       if (score > bestD[o]) {
         bestD[o] = score;
         best[o] = s;
       }
-      break;
     }
     if (sp.troph[s] === TROPH.producer && sp.realm[s] === REALM.land && sp.kingdom[s] === KINGDOM.plant) {
-      const bm = L.eN[i] * Math.exp(sp.logM[s] * LN10);
+      const bm = L.eN[i] * massS[s];
       if (bm > treeB[r]) {
         treeB[r] = bm;
         tree[r] = s;
@@ -115,6 +146,7 @@ export function lifeMarks(w: World): GlyphSet {
     }
   }
   // hubs: one to five dots per region and kind, more where denser
+  const colors = new Map<number, [number, number, number]>();
   for (let gi = 0; gi < GROUPS.length; gi++) {
     for (let r = 0; r < R; r++) {
       const s = best[r * GROUPS.length + gi];
@@ -122,7 +154,8 @@ export function lifeMarks(w: World): GlyphSet {
       const sea = REALM_HAB[sp.realm[s]] === 0;
       const sap = gi === 0;
       const n = Math.max(1, Math.min(sap ? 6 : 4, Math.round(Math.log10(1 + bestD[r * GROUPS.length + gi]) * 0.6)));
-      const rgb = hubColor(w, s);
+      let rgb = colors.get(s);
+      if (!rgb) colors.set(s, (rgb = hubColor(w, s)));
       // sapient life and animals stay visible from orbit (a positive size keeps a few pixels);
       // plants, fungi and microbes are scenery that appears as you zoom in (a negative size)
       const sz = (sap ? 0.12 : gi === 4 ? -0.045 : gi === 1 ? 0.075 : -0.06) * sp0;
@@ -131,7 +164,7 @@ export function lifeMarks(w: World): GlyphSet {
       for (let t = 0; t < 4 * n && placed < n; t++) {
         const c = rg.rcCells[a + Math.floor(h01(r, s, t) * (b - a))];
         if ((E[c] < Lv) !== sea) continue;
-        put(c, s, t, sz, rgb, gi === 4 ? 0.55 : 0.95, 0.8);
+        put(c, s, t, sz, rgb[0], rgb[1], rgb[2], gi === 4 ? 0.55 : 0.95, 0.8);
         placed++;
       }
     }
@@ -148,10 +181,10 @@ export function lifeMarks(w: World): GlyphSet {
     const r8 = L.pigment[c * 3] / 255, g8 = L.pigment[c * 3 + 1] / 255, b8 = L.pigment[c * 3 + 2] / 255;
     for (let j = 0; j < n; j++) {
       const shade = 0.45 + 0.25 * h01(c, j, 3);
-      put(c, j, 11, -(0.08 + 0.07 * woody) * sp0 * (0.8 + 0.4 * h01(c, j, 5)), [r8 * shade, g8 * shade, b8 * shade], 0.85, 1.0);
+      put(c, j, 11, -(0.08 + 0.07 * woody) * sp0 * (0.8 + 0.4 * h01(c, j, 5)), r8 * shade, g8 * shade, b8 * shade, 0.85, 1.0);
     }
   }
-  return { pos: new Float32Array(pos), tan: new Float32Array(tan), size: new Float32Array(size), col: new Float32Array(col) };
+  return { pos: pos.slice(0, m * 3), tan: tan.slice(0, m * 3), size: size.slice(0, m), col: col.slice(0, m * 4) };
 }
 
 /** Entry indices grouped by species (a counting sort): entries of s are idx[start[s]..start[s+1]). */
@@ -170,37 +203,52 @@ export function entrySpans(w: World): { start: Int32Array; idx: Int32Array } {
 export function rangeCentre(w: World, s: number, spans = entrySpans(w)): [number, number, number] | null {
   const L = w.life;
   if (!L || s <= 0 || s >= L.sp.n) return null;
+  const a0 = spans.start[s], b0 = spans.start[s + 1];
+  if (b0 <= a0) return null;
   const rg = getRegionGrid(w.grid.f);
   const area = regionAreas(w, rg);
-  const top: { r: number; d: number; n: number }[] = [];
-  for (let k = spans.start[s]; k < spans.start[s + 1]; k++) {
-    const i = spans.idx[k];
-    const r = L.eReg[i];
-    const a = area[r * 3 + REALM_HAB[L.sp.realm[s]]];
-    top.push({ r, d: a > 0 ? L.eN[i] / a : 0, n: L.eN[i] });
-  }
-  if (!top.length) return null;
-  top.sort((a, b) => b.d - a.d || a.r - b.r);
-  let x = 0, y = 0, z = 0;
+  const h = REALM_HAB[L.sp.realm[s]];
   const g = w.grid;
-  // the densest region and the dense regions near it (within ~25°): the heart of the range, so
-  // a species living on two continents does not get a centre in the sea between them
-  const c0 = rg.centerCell[top[0].r];
-  const near = top.filter((t) => {
-    const c = rg.centerCell[t.r];
-    return g.pos[c * 3] * g.pos[c0 * 3] + g.pos[c * 3 + 1] * g.pos[c0 * 3 + 1] + g.pos[c * 3 + 2] * g.pos[c0 * 3 + 2] > 0.9;
-  });
-  for (const t of near.slice(0, 5)) {
-    const c = rg.centerCell[t.r];
-    x += g.pos[c * 3] * t.n;
-    y += g.pos[c * 3 + 1] * t.n;
-    z += g.pos[c * 3 + 2] * t.n;
+  // ranked by density (densest first, ties to the lower region id); one pass finds the densest
+  const dens = (i: number) => {
+    const a = area[L.eReg[i] * 3 + h];
+    return a > 0 ? L.eN[i] / a : 0;
+  };
+  const before = (i: number, j: number) => {
+    const di = dens(i), dj = dens(j);
+    return di > dj || (di === dj && L.eReg[i] < L.eReg[j]);
+  };
+  let top = spans.idx[a0];
+  for (let k = a0 + 1; k < b0; k++) if (before(spans.idx[k], top)) top = spans.idx[k];
+  // the densest region and the five densest regions near it (within ~25°): the heart of the range,
+  // so a species living on two continents does not get a centre in the sea between them
+  const c0 = rg.centerCell[L.eReg[top]];
+  const best: number[] = [];
+  for (let k = a0; k < b0; k++) {
+    const i = spans.idx[k];
+    const c = rg.centerCell[L.eReg[i]];
+    if (g.pos[c * 3] * g.pos[c0 * 3] + g.pos[c * 3 + 1] * g.pos[c0 * 3 + 1] + g.pos[c * 3 + 2] * g.pos[c0 * 3 + 2] <= 0.9) continue;
+    // keep the five best, in rank order (insertion into a short list)
+    let j = best.length;
+    if (j === 5 && !before(i, best[4])) continue;
+    if (j < 5) best.push(i);
+    else j = 4;
+    while (j > 0 && before(i, best[j - 1])) {
+      best[j] = best[j - 1];
+      j--;
+    }
+    best[j] = i;
+  }
+  let x = 0, y = 0, z = 0;
+  for (const i of best) {
+    const c = rg.centerCell[L.eReg[i]];
+    const n = L.eN[i];
+    x += g.pos[c * 3] * n;
+    y += g.pos[c * 3 + 1] * n;
+    z += g.pos[c * 3 + 2] * n;
   }
   const n = Math.hypot(x, y, z);
-  if (!(n > 0)) {
-    const c = rg.centerCell[top[0].r];
-    return [g.pos[c * 3], g.pos[c * 3 + 1], g.pos[c * 3 + 2]];
-  }
+  if (!(n > 0)) return [g.pos[c0 * 3], g.pos[c0 * 3 + 1], g.pos[c0 * 3 + 2]];
   return [x / n, y / n, z / n];
 }
 
