@@ -414,13 +414,33 @@ try {
     check('F hides every control and brings them back', bare.shell === 0 && bare.back && (await page.locator('.shell').count()) === 1, JSON.stringify(bare));
 
     // Ctrl-K finds anything
+    // software-GL frames hold the main thread: type only once the palette's field has focus, or
+    // the words would reach the global shortcuts (n = new world, m = flat map…)
+    const paletteFocused = async () => {
+      try {
+        await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Command', null, { timeout: 5000 });
+        return true;
+      } catch {
+        return false;
+      }
+    };
     await page.keyboard.press('Control+k');
-    await sleep(150);
-    await page.keyboard.type('elevation map');
-    await page.keyboard.press('Enter');
-    await sleep(500);
-    const viaPalette = await state(page, () => window.worldgenState.mode.value);
-    check('Ctrl-K: the command palette runs a command', viaPalette === 'elevation' && (await page.locator('.palette').count()) === 0, viaPalette);
+    let focused = await paletteFocused();
+    const firstTry = focused;
+    if (!focused) {
+      if (!(await state(page, () => window.worldgenState.paletteOpen.value))) await page.keyboard.press('Control+k');
+      focused = await paletteFocused();
+    }
+    let viaPalette = 'palette never took focus';
+    if (focused) {
+      await page.keyboard.type('elevation map');
+      await sleep(150);
+      await page.keyboard.press('Enter');
+      await sleep(500);
+      viaPalette = await state(page, () => window.worldgenState.mode.value);
+    }
+    check('Ctrl-K: the command palette runs a command', firstTry && viaPalette === 'elevation' && (await page.locator('.palette').count()) === 0, `${viaPalette}${firstTry ? '' : ' (Ctrl-K needed a second press)'}`);
+    await page.evaluate(() => (window.worldgenState.paletteOpen.value = false));
     await page.keyboard.press('1');
 
     // the clock slows down for a historic moment, then goes back to the chosen speed
