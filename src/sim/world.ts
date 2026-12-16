@@ -8,6 +8,7 @@ import { Rng, fbm3, streamKey, type WorldSeed } from './rng.ts';
 import { SIZE_FREQ, planetParams, seedToWords, type PlanetParams, type WorldSettings } from './settings.ts';
 import type { EventType, WorldEvent, EntityRef, PlaceRef } from './events.ts';
 import type { LifeState } from './life/state.ts';
+import type { PeoplesState } from './peoples/state.ts';
 
 export type TypedArray = Float32Array | Float64Array | Int32Array | Int16Array | Uint8Array | Uint16Array | Uint32Array;
 
@@ -114,6 +115,8 @@ export interface World {
   reached: Record<string, number>; // first-time milestones (key -> year)
   /** The life system (DESIGN.md §3.6), null until the first life appears. */
   life: LifeState | null;
+  /** Peoples, cultures, languages and polities (DESIGN.md §3.7–3.8), null until the first people. */
+  peoples: PeoplesState | null;
   f: Fields;
   tect: Tectonics;
   rngTect: Rng;
@@ -138,6 +141,7 @@ export function addEvent(w: World, type: EventType, data: Record<string, number 
 }
 
 export function era(w: World): Era {
+  if (w.peoples) return 'historic';
   if (w.life) return 'biologic';
   return w.crustSolid ? 'geologic' : 'formation';
 }
@@ -148,8 +152,19 @@ export function era(w: World): Era {
  * the tick length (see §3.6 "Time step"). The historic era (session 5) switches to 1 Myr.
  */
 export function geoDt(w: World): number {
-  const e = era(w);
-  return e === 'historic' ? 1e6 : 2.5e6;
+  const P = w.peoples;
+  if (P) return peoplesDt(P);
+  return 2.5e6;
+}
+
+/**
+ * The historic era's step (§3.0): 10 years while every people is a band or tribe without a
+ * settlement, 1 year once any settlement exists. Life, climate and disasters run every 100 years
+ * and tectonics every 1 Myr inside it (simulation.ts).
+ */
+export function peoplesDt(P: PeoplesState): number {
+  for (let i = 1; i < P.settlements.length; i++) if (P.settlements[i].abandoned < 0) return 1;
+  return 10;
 }
 
 function allocTectonics(N: number, Pcap: number, cap: number): Tectonics {
@@ -376,6 +391,7 @@ export function createWorld(settings: WorldSettings): World {
     shown: null,
     reached: {},
     life: null,
+    peoples: null,
     f,
     tect,
     rngTect: rng,

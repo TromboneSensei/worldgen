@@ -1,7 +1,7 @@
 // The foundSettlement decision (DESIGN.md §4, §3.7), built ahead of session 5: the legal options
 // a people is offered and the engine's re-check when a choice is applied. Both go through the
 // food-surplus gate (§2.6 item 6), so no settlement can exist without a reliable food income,
-// whichever agent (AI, replay or a player) answers. The simulation does not ask it yet.
+// whichever agent (AI, replay or a player) answers. settlements.ts asks it every ten years.
 
 import { doNothingOption } from '../decisions/agents.ts';
 import type { ActorRef, DecisionOption, DecisionRequest } from '../decisions/types.ts';
@@ -30,6 +30,7 @@ export function buildFoundSettlement(
   seq: number,
   year: number,
   context: Record<string, number>,
+  extra?: (c: number) => Record<string, number>,
 ): DecisionRequest<'foundSettlement'> | null {
   const options: DecisionOption<'foundSettlement'>[] = [];
   for (const c of [...cells].sort((a, b) => a - b)) {
@@ -44,6 +45,7 @@ export function buildFoundSettlement(
         farming: u & ROUTE.farm ? 1 : 0,
         herding: u & ROUTE.herd ? 1 : 0,
         fishing: u & ROUTE.fish ? 1 : 0,
+        ...(extra ? extra(c) : {}),
       },
     });
   }

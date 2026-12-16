@@ -330,8 +330,17 @@ function finish(w: World, rg: RegionGrid, rc: RegionClimate, cx: LifeCtx, aliveS
   lifeEvents(w, L, cx, aliveStart, alive, deaths);
   pushSeries(L, w.t, alive, cx.births, deaths);
   mark('totals+events');
-  plantCoverAndPigment(w, L, rg, rc);
+  plantCoverAndPigment(w, L, rg, rc, cx.dtMyr * 1e6);
 }
+
+/**
+ * Vegetation replaces itself over centuries (DESIGN.md §3.6, historic era): with ticks shorter
+ * than COVER_SMOOTH_MAX_DT the plant cover relaxes toward the producers' cover with this time
+ * constant instead of jumping to it, so a change in which producers lead a region does not swap a
+ * forest for scrub in one century. Deep-time ticks are unaffected.
+ */
+export const COVER_TAU = 500;
+export const COVER_SMOOTH_MAX_DT = 1e5;
 
 /** Mass extinctions and adaptive radiations, from the last few ticks. */
 function lifeEvents(w: World, L: LifeState, cx: LifeCtx, aliveStart: number, alive: number, deaths: number): void {
@@ -380,11 +389,13 @@ function lifeEvents(w: World, L: LifeState, cx: LifeCtx, aliveStart: number, ali
  * stay sparse): cover = 1 − Π(1 − f). Its pigment is the biomass-weighted colour of those
  * producers; sea cells take their region's dominant marine producer.
  */
-export function plantCoverAndPigment(w: World, L: LifeState, rg: RegionGrid, rc: RegionClimate): void {
+export function plantCoverAndPigment(w: World, L: LifeState, rg: RegionGrid, rc: RegionClimate, dt = Infinity): void {
   const g = w.grid;
   const f = w.f;
   const sp = L.sp;
   const Lv = w.oceansExist ? w.seaLevel : -Infinity;
+  const smooth = dt < COVER_SMOOTH_MAX_DT;
+  const prev = smooth ? L.plantCover.slice() : null;
   const cover = L.plantCover;
   const pig = L.pigment;
   cover.fill(0);
@@ -460,6 +471,10 @@ export function plantCoverAndPigment(w: World, L: LifeState, rg: RegionGrid, rc:
       pig[c * 3 + 1] = Math.round(wg / wt);
       pig[c * 3 + 2] = Math.round(wb / wt);
     }
+  }
+  if (prev) {
+    const k = 1 - dexp(-dt / COVER_TAU);
+    for (let c = 0; c < g.N; c++) cover[c] = prev[c] + (cover[c] - prev[c]) * k;
   }
   void rc;
 }

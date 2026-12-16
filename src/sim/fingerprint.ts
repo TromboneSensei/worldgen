@@ -108,6 +108,38 @@ export function fingerprint(w: World): string {
     h.f64(L.o2);
     h.array(L.plantCover);
   }
-  // 5-6. polities and tech sets join here from sessions 5-6.
+  // 4 (cont.), 5-6. peoples (session 5): population per cell, owner and culture per cell, then each
+  //    polity by id: id, level, capital, ended, territory size, treasury, army, stability, and its
+  //    tech bitset words; settlements' populations; languages' sound-change counts
+  const P = w.peoples;
+  if (P) {
+    h.word(0x70656f70);
+    h.array(P.pop);
+    h.array(P.owner);
+    h.array(P.culture);
+    h.array(P.settlement);
+    const cells = new Int32Array(P.polities.length);
+    for (let c = 0; c < P.owner.length; c++) if (P.owner[c]) cells[P.owner[c]]++;
+    for (let i = 1; i < P.polities.length; i++) {
+      const p = P.polities[i];
+      h.word(i);
+      h.word(p.level);
+      h.word(p.capital);
+      h.f64(p.ended);
+      h.word(cells[i]);
+      h.f64(p.treasury);
+      h.f64(p.army);
+      h.f64(p.stability);
+      h.f64(p.progress);
+      h.word(p.target);
+      for (let k = 0; k < p.tech.length; k++) h.word(p.tech[k]);
+    }
+    for (let i = 1; i < P.settlements.length; i++) h.f64(P.settlements[i].pop);
+    for (let i = 1; i < P.languages.length; i++) h.word(P.languages[i].changes.length);
+    h.word(P.cultures.length);
+    h.word(P.wars.length);
+    h.word(P.battles.length);
+    h.word(P.decisionSeq);
+  }
   return h.digest();
 }

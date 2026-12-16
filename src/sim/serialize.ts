@@ -12,15 +12,20 @@ import { FIELD_TYPES, type Fields, type Tectonics, type TypedArray, type World }
 import type { WorldEvent } from './events.ts';
 import { HIST, SPECIES_COLS, type SpeciesTable } from './life/species.ts';
 import type { LifeSeries, LifeState } from './life/state.ts';
+import type { PeoplesState, Polity } from './peoples/state.ts';
 
 /**
  * Save format version. Bumped whenever a saved world would no longer load or continue the same
  * way. 2: session 2 continent model (cratons, collisions, graded erosion). 3: session 4 life
- * (species and occupancy tables; plant cover replaces the interim vegetation flag).
+ * (species and occupancy tables; plant cover replaces the interim vegetation flag). 4: session 5
+ * peoples (per-cell population, owner, culture and settlement; culture, language, polity,
+ * settlement, war and battle tables). Format 3 still loads: it is format 4 without peoples.
  */
-export const FORMAT_VERSION = 3;
+export const FORMAT_VERSION = 4;
+/** Oldest format this version still reads. */
+export const FORMAT_MIN = 3;
 
-type ArrType = 'f32' | 'f64' | 'i32' | 'i16' | 'u8';
+type ArrType = 'f32' | 'f64' | 'i32' | 'i16' | 'u8' | 'u16';
 
 const TECT_ARRAYS: Record<string, ArrType> = {
   quat: 'f64', axis: 'f64', omega: 'f64', alive: 'u8', heat: 'f64', born: 'f64',
@@ -62,6 +67,13 @@ interface Meta {
   eventSeq: number;
   tect: { Pcap: number; cap: number; hi: number; freeCount: number };
   life: LifeMeta | null;
+  peoples?: PeoplesMeta | null;
+}
+
+type PolityMeta = Omit<Polity, 'tech'> & { tech: number[] };
+
+interface PeoplesMeta extends Omit<PeoplesState, 'pop' | 'owner' | 'culture' | 'settlement' | 'polities'> {
+  polities: (PolityMeta | null)[];
 }
 
 interface LifeMeta {
@@ -92,6 +104,8 @@ function ctorFor(t: ArrType) {
       return Int16Array;
     case 'u8':
       return Uint8Array;
+    case 'u16':
+      return Uint16Array;
   }
 }
 
@@ -139,6 +153,7 @@ export function serializeWorld(w: World): ArrayBuffer {
           series: w.life.series,
         }
       : null,
+    peoples: w.peoples ? peoplesMeta(w.peoples) : null,
   };
   const arrays: { name: string; type: ArrType; data: TypedArray }[] = [];
   for (const [name, ty] of Object.entries(FIELD_TYPES)) {
@@ -159,6 +174,13 @@ export function serializeWorld(w: World): ArrayBuffer {
     arrays.push({ name: 'l.eIso', type: 'f64', data: L.eIso.subarray(0, L.nE) });
     arrays.push({ name: 'l.plantCover', type: 'f32', data: L.plantCover });
     arrays.push({ name: 'l.pigment', type: 'u8', data: L.pigment });
+  }
+  if (w.peoples) {
+    const P = w.peoples;
+    arrays.push({ name: 'p.pop', type: 'f32', data: P.pop });
+    arrays.push({ name: 'p.owner', type: 'u16', data: P.owner });
+    arrays.push({ name: 'p.culture', type: 'u16', data: P.culture });
+    arrays.push({ name: 'p.settlement', type: 'i32', data: P.settlement });
   }
   const entries: ArrayEntry[] = [];
   let off = 0;
@@ -191,10 +213,10 @@ export function deserializeWorld(buf: ArrayBuffer): World {
   if (u8[0] !== 0x57 || u8[1] !== 0x47 || u8[2] !== 0x45 || u8[3] !== 0x4e) throw new Error('Not a Worldgen save file.');
   const dv = new DataView(buf);
   const version = dv.getUint32(4, true);
-  if (version !== FORMAT_VERSION) {
+  if (version < FORMAT_MIN || version > FORMAT_VERSION) {
     throw new Error(
-      version < FORMAT_VERSION
-        ? `This save was made by an older version of Worldgen (save format ${version}; this version reads format ${FORMAT_VERSION}). The planet model has changed since, so it can't be continued. Start a new world from the same seed code to see how it turns out now.`
+      version < FORMAT_MIN
+        ? `This save was made by an older version of Worldgen (save format ${version}; this version reads formats ${FORMAT_MIN}–${FORMAT_VERSION}). The planet model has changed since, so it can't be continued. Start a new world from the same seed code to see how it turns out now.`
         : `This save was made by a newer version of Worldgen (save format ${version}; this version reads format ${FORMAT_VERSION}). Reload the page to update.`,
     );
   }
@@ -254,6 +276,7 @@ export function deserializeWorld(buf: ArrayBuffer): World {
     shown: null,
     reached: m.reached,
     life: m.life ? loadLife(m.life, lifeArr) : null,
+    peoples: m.peoples ? loadPeoples(m.peoples, lifeArr) : null,
     f: fields as Fields,
     tect: tect as Tectonics,
     rngTect,
@@ -296,5 +319,22 @@ function loadLife(m: LifeMeta, a: Record<string, TypedArray>): LifeState {
     plantCover: a['l.plantCover'] as Float32Array,
     pigment: a['l.pigment'] as Uint8Array,
     series: m.series,
+  };
+}
+
+function peoplesMeta(P: PeoplesState): PeoplesMeta {
+  const { pop: _p, owner: _o, culture: _c, settlement: _s, polities, ...rest } = P;
+  return { ...rest, polities: polities.map((p) => (p ? { ...p, tech: Array.from(p.tech) } : null)) };
+}
+
+function loadPeoples(m: PeoplesMeta, a: Record<string, TypedArray>): PeoplesState {
+  for (const k of ['p.pop', 'p.owner', 'p.culture', 'p.settlement']) if (!a[k]) throw new Error(`Save file is missing peoples array ${k}.`);
+  return {
+    ...m,
+    pop: a['p.pop'] as Float32Array,
+    owner: a['p.owner'] as Uint16Array,
+    culture: a['p.culture'] as Uint16Array,
+    settlement: a['p.settlement'] as Int32Array,
+    polities: m.polities.map((p) => (p ? { ...p, tech: Uint32Array.from(p.tech) } : (null as unknown as Polity))),
   };
 }

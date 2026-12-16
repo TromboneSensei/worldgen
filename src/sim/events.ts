@@ -68,7 +68,21 @@ export type EventType =
   | 'peace'
   | 'polity_founded'
   | 'polity_collapsed'
-  | 'world_death';
+  | 'world_death'
+  // session 5: peoples, settlements, languages and states
+  | 'people_split'
+  | 'people_vanished'
+  | 'language_split'
+  | 'polity_level'
+  | 'first_settlement'
+  | 'settlement_founded'
+  | 'settlement_grew'
+  | 'settlement_abandoned'
+  | 'capital_moved'
+  | 'polity_absorbed'
+  | 'polity_conquered'
+  | 'rebellion'
+  | 'first_state';
 
 export interface WorldEvent {
   seq: number;
@@ -87,5 +101,5 @@ export interface WorldEvent {
 export const MAJOR_EVENTS: ReadonlySet<EventType> = new Set<EventType>([
   'world_created', 'crust_solidified', 'oceans_formed', 'first_land_emerges', 'supercontinent_formed',
   'supercontinent_broke', 'glaciation_began', 'glaciation_ended', 'impact', 'supervolcano', 'mass_extinction', 'first_life', 'life_returned', 'first_land_life', 'first_animals', 'first_land_animals', 'sapience', 'first_people',
-  'first_farming', 'first_city', 'polity_collapsed', 'world_death',
+  'first_farming', 'first_city', 'polity_collapsed', 'world_death', 'first_settlement', 'first_state',
 ]);

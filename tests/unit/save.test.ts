@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { InlineExecutor } from '../../src/sim/jobs.ts';
-import { FORMAT_VERSION, deserializeWorld, serializeWorld } from '../../src/sim/serialize.ts';
+import { FORMAT_MIN, FORMAT_VERSION, deserializeWorld, serializeWorld } from '../../src/sim/serialize.ts';
 import { defaultSettings } from '../../src/sim/settings.ts';
 import { Simulation } from '../../src/sim/simulation.ts';
 
@@ -29,8 +29,15 @@ describe('save / load', () => {
   it('rejects saves from an older format with a clear message', async () => {
     const a = await Simulation.create(defaultSettings('OLDSAVE1', 'T'), new InlineExecutor());
     const bytes = serializeWorld(a.world);
-    new DataView(bytes).setUint32(4, FORMAT_VERSION - 1, true);
+    new DataView(bytes).setUint32(4, FORMAT_MIN - 1, true);
     expect(() => deserializeWorld(bytes)).toThrow(/older version of Worldgen.*new world from the same seed code/);
+  });
+  it('still loads the previous format (format 3 is format 4 without peoples)', async () => {
+    const a = await Simulation.create(defaultSettings('OLDSAVE2', 'T'), new InlineExecutor());
+    const bytes = serializeWorld(a.world);
+    new DataView(bytes).setUint32(4, FORMAT_VERSION - 1, true);
+    expect(FORMAT_MIN).toBe(FORMAT_VERSION - 1);
+    expect(deserializeWorld(bytes).peoples).toBeNull();
   });
 });
 

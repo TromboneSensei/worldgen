@@ -8,17 +8,25 @@ import { fingerprint } from './fingerprint.ts';
 import type { ClimateHydroInput, ClimateHydroOutput, JobExecutor } from './jobs.ts';
 import { planetName, type WorldSettings } from './settings.ts';
 import { rasterize, solveSeaLevel, tectonicStep, updateMana } from './tectonics.ts';
-import { FORMATION_TAU, T_EQ, addEvent, createWorld, era, geoDt, type World } from './world.ts';
+import { FORMATION_TAU, T_EQ, addEvent, createWorld, era, geoDt, peoplesDt, type World } from './world.ts';
 import { lifeTick } from './life/life.ts';
+import { ensurePeople, peoplesTick, upliftForStart } from './peoples/peoples.ts';
+import { invalidateCtx } from './peoples/context.ts';
 
 /**
- * Years at which the 'life' and 'people' starts begin. 'life' is a floor: the 'First life' start
- * fast-forwards until the first life appears (`START_LIFE_MAX` at most). 'people' is interim until
- * session 5.
+ * Years at which the starts begin. 'life' and 'people' are floors: the 'First life' start
+ * fast-forwards until the first life appears (`START_LIFE_MAX` at most), the 'First people' start
+ * until the first people (`START_PEOPLE_MAX` at most; from 2.5 Gyr it raises a species to sapience,
+ * see peoples.ts `upliftForStart`).
  */
-export const START_YEAR = { molten: 0, life: 0, people: 4.0e9 } as const;
+export const START_YEAR = { molten: 0, life: 0, people: 0 } as const;
 /** The 'First life' start gives up waiting for life at this year (a world too hot or cold for it). */
 export const START_LIFE_MAX = 3e9;
+/** The 'First people' start gives up at this year (a world without any land animal by then). */
+export const START_PEOPLE_MAX = 5e9;
+/** In the historic era life, climate and disasters step every SLOW_YEARS and tectonics every TECT_YEARS (§3.0). */
+export const SLOW_YEARS = 100;
+export const TECT_YEARS = 1e6;
 /** Tectonic ticks per climate solve in formation, geologic and biologic time (DESIGN.md §3.0: every 2–5). */
 export const CLIMATE_EVERY = 2;
 
@@ -65,6 +73,10 @@ export class Simulation {
       this.pending = null;
       w.climatePending = false;
     }
+    if (w.peoples) {
+      this.historicTick();
+      return;
+    }
     const dt = geoDt(w);
     const dtMyr = dt / 1e6;
     w.t += dt;
@@ -100,6 +112,9 @@ export class Simulation {
     updateMana(w);
     // life runs inline after tectonics, disasters and sea level, on the climate applied this tick
     lifeTick(w, dt, firstSeq);
+    // the first people: a species that became sapient (or, in the 'First people' start, was raised to it)
+    if (w.settings.start === 'people') upliftForStart(w);
+    ensurePeople(w);
 
     // Climate (lag-1 job) every CLIMATE_EVERY tectonic ticks in deep time, and whenever the oceans
     // appear; keyed to the tick count, so the schedule is part of the deterministic state.
@@ -115,6 +130,39 @@ export class Simulation {
       this.pending = this.exec.submit(input);
       w.climatePending = true;
     }
+  }
+
+  /**
+   * A historic-era tick (DESIGN.md §3.0): peoples every year (every ten while no settlement exists);
+   * life, disasters, sea level and a climate solve every SLOW_YEARS; tectonics every TECT_YEARS.
+   */
+  private historicTick(): void {
+    const w = this.world;
+    const P = w.peoples as NonNullable<World['peoples']>;
+    const dt = peoplesDt(P);
+    w.t += dt;
+    peoplesTick(w, dt);
+    if (w.t < P.nextSlow) return;
+    P.nextSlow += SLOW_YEARS;
+    w.geoTicks++;
+    if (w.t >= P.nextTect) {
+      P.nextTect += TECT_YEARS;
+      tectonicStep(w, TECT_YEARS / 1e6, w.oceansExist);
+      updateMana(w);
+      // the carbon cycle relaxes over ~10⁵–10⁶ years: one step per tectonic tick, not per climate solve
+      stepCarbon(w);
+    }
+    const firstSeq = w.eventSeq;
+    w.tally = disasterTick(w, SLOW_YEARS);
+    if (w.oceansExist) solveSeaLevel(w);
+    lifeTick(w, SLOW_YEARS, firstSeq);
+    ensurePeople(w);
+    glaciationEvents(w);
+    checkWorldDeath(w);
+    const input = climateInput(w);
+    this.shownNext = { elev: input.elev.slice(), seaLevel: input.seaLevel };
+    this.pending = this.exec.submit(input);
+    w.climatePending = true;
   }
 
   /** Processes every tick that completes at or before `year`. `stop()` is polled between ticks. */
@@ -157,13 +205,14 @@ export class Simulation {
     f.discharge = o.discharge;
     f.lake = o.lake;
     this.world.shown = this.shownNext ? { ...this.shownNext, pet: o.pet, gdd5: o.gdd5 } : null;
+    invalidateCtx(this.world);
   }
 }
 
 /** Years between climate solves now (the orbital filter's sampling step). */
 export function climateStepYears(w: World): number {
   const e = era(w);
-  return e === 'historic' ? geoDt(w) : geoDt(w) * CLIMATE_EVERY;
+  return e === 'historic' ? SLOW_YEARS : geoDt(w) * CLIMATE_EVERY;
 }
 
 /** Land ice share of land that starts (5 %, an Antarctica-sized sheet on an Earth) and ends (2.5 %) a glaciation in the event log. */
