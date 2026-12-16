@@ -14,7 +14,76 @@ Read this first every session. Then check that the session's model and effort ma
 | 8 | Sonnet high | Milestones, soundtrack, exports, narrator, offline |
 | 9 | Opus ultracode | Tuning and hardening |
 
-## Where things stand (end of session 4)
+## Optimisation session (after session 4, before session 5)
+
+A speed and foundation session between sessions 4 and 5. No life, climate, tectonics or disaster behaviour changed: every simulation change is bit-identical, checked by fingerprints from fresh runs (below). Peoples, settlements, languages and cultures are still not started.
+
+### Part A: the life tick (all results bit-identical)
+
+Measured in this sandbox with `scripts/lifebench.ts` (`make <size> <seed> <year> <out.wgs>`, then `run <save> <ticks> [repeats]`: per-phase median ms through a `lifeProbe` hook, the sim reads no clock), on saved worlds so before and after run the same ticks.
+
+| World | Living / ever, entries | Life tick before → after | Whole tick (incl. inline climate) |
+|---|---|---|---|
+| XS LIFE0001 at 1.5 Gyr | | 18.6–20.2 → 13.8 ms (same save, same fingerprint `dce1c062d145431e`) | 55 → 48 ms |
+| XS LIFE0001 at 2.5 Gyr | 104 / 1,164, 18,646 | **25.9 → 13.3 ms** | 62 → ~42 ms |
+| S LIFE0001 at 2.0 Gyr | 226 / –, 65k | **59.5 → 40.8 ms** | |
+
+What changed, by phase (XS 2.5 Gyr after): region climate 1.5 ms, disasters + climate check 1.9, energy 1.1, dispersal ~2.0, allopatric speciation ~1.9 (S: 12.6 → 5.7), plant cover ~1.5 (S: 8.0 → 4.0), ecological speciation ~1.0, sort ~0.6.
+- `dexp` multiplies by an exact power-of-two table instead of calling `scalbn` (same bits).
+- Allopatric speciation labels a range's pieces by a BFS over occupied neighbours plus one expansion of each empty neighbour, the same partition as the old ring-2 union-find; air species keep union-find with gene flow.
+- Energy allocation walks the sorted entries in three straight passes (each pool still sums its region's entries in the same order), so the region index is gone; dead species are skipped in populations and energy.
+- Plant cover and pigment compute each species' mass and colour once, not per cell.
+- Region climate caches latitude factors per grid and reuses Miami NPP for river and land.
+- The entry sort scans the sorted prefix and merges a short tail (or counting-sorts), into double-buffered arrays.
+
+**Determinism check:** old and new code, fresh runs from t = 0, fingerprint every 250 Myr: identical for LIFE0001 XS realistic to 3.5 Gyr (`88d7a089e8399468` at 3,500 Myr) and MAGIC007 XS fantasy to 3.0 Gyr (`96fad7f6f6519b5e`); bench fingerprints identical too. The golden fingerprints in `determinism.test.ts` and the inline vs worker vs save/load tests still pass.
+
+**Target not reached, said plainly:** the goal was ≤ 5 ms per XS life tick; it is ~13 ms on a rich 2.5 Gyr world here (half of before). What is left is spread over per-entry and per-cell work: the lethal-climate check needs one `dexp` per entry and every species' optimum adapts every tick, so there is no single hotspot. Two ideas were tried and rejected: skipping allopatric labelling for unchanged ranges (only 10 of 79 single ranges were unchanged supersets per tick), and caching per-cell climate on array identity (~0.2 ms for a staleness risk). A scratch-buffer pool gave nothing measurable and was removed. The sim runs in a worker, so this costs fast-forward speed, never frames.
+
+### Part A: the display path for life (same output)
+
+Measured with `scripts/viewbench.ts` per tick; outputs compared element by element.
+
+| | XS before → after | S before → after |
+|---|---|---|
+| Beacon watch (range hearts, cues) | 1.85 → 0.55 ms | 9.2 → 1.9 ms |
+| Life glyphs (`lifeMarks`) | 4.2 → 1.9 ms | 11.9 → 7.3 ms |
+| Layer build | 4.0 → 2.0 ms | 11.4 → 5.7 ms |
+
+`rangeCentre` does one pass for the densest region and an insertion-select of the five best near it (all species: 59 → 13.5 ms XS, 106 → 21 ms S). `lifeMarks` caches per-species group, weight, mass and hub colour and writes into growing typed arrays. `buildFrame` (3 ms XS, 7 ms S) was left alone; ~1.3 ms of it is the fingerprint.
+
+### Part B: graphics (judged by screenshots and `render()` time; no device fps claimed)
+
+Before/after shots on a desktop-high, XS world at 2.6 Gyr (orbit, close at 0.04, low and tilted at 0.02).
+- **Fixed: holes in the terrain in low, tilted views.** Hard-edged grey wedges were the occluder showing through missing terrain: such a view wants more than the 6,000-patch cap, and the depth-first selection simply stopped, so whole faces went missing (`truncated: true`). `LodSelector.selectFitted` now lowers the split factor until the view fits (the same view: 3,926 patches, none missing), lets it creep back while there is headroom, and the geomorph uses the factor actually chosen. Unit-tested (a view that truncates before fits after, holds its factor between frames, and returns to the full factor). It would show even more on real desktop tiers at a higher pixel ratio. Shots: [before](docs/screenshots/opt/terrain-low-before.png), [after](docs/screenshots/opt/terrain-low-after.png).
+- **Close-up ground detail.** Natural colour adds up to six finer noise octaves (wavelengths ~36 km down to ~1 km) that fade in as the camera nears and fade out before they would shimmer: patchy canopy and open ground, a little brightness grain, and small relief in the normals. Far views and phone-low (`detail` 0) skip the loop. Shots at 0.04: [before](docs/screenshots/opt/terrain-close-before.png), [after](docs/screenshots/opt/terrain-close-after.png). `render()`-to-frame time on software GL showed no measurable change (close 20.9 → 17.3 ms, low 10.4 → 9.1 ms, within noise).
+- Looked at and left: the white haze at ~760 km over an overcast region is the real cloud deck seen from above; the orbit view (clouds, atmosphere, specular, life dots) already reads well. No minimum tier was raised.
+
+### Part C: foundation for session 5 (real code with tests, nothing inert)
+
+- **Food potential** (`src/sim/peoples/food.ts`, pure, dmath, DESIGN §3.7): per land cell, people per km² that foraging, farming, herding and fishing could feed, and the routes open there. Species roles are shared definitions (`isCrop`, `isHerd`, `isCatch`, `isGame`), also used by the species record's domestic flags. Farming needs at least two crop species within 300 km; herding a herdable animal in the region; fishing a coast or a river or lakeshore with a catchable species.
+- **The food-surplus gate as code:** `usableRoutes`, `surplusAllowsSettlement`, `carryingCapacity`, and `assertSettlementAllowed` (throws `SettlementGateError`). The gate needs farming, herding or fishing (the user's rule) plus the route's tech; foraging alone never founds a settlement.
+- **The decision broker is ready:** `buildFoundSettlement` (`src/sim/peoples/settle.ts`) builds a `foundSettlement` decision whose options are only gate-passing cells, with "Not yet" as the default, or no decision at all if no cell qualifies.
+- **On the map and in the inspector:** a "Food for people" overlay (Life group) and inspector rows (Foraging could feed, Farming, Herding, Fishing, Could found a settlement). The worker caches it once per tick (18–60 ms).
+- **Measured:** XS LIFE0001 at 1.5 Gyr has foraging only (no crops yet); at 2.5 Gyr 16 crop species, farming possible on 1,789 of 2,600 land cells (median 57 people/km²); S at 2 Gyr farming on 1,236 cells and fishing on 1,014, no herd animals evolved.
+- **Deliberately not added:** a `pop` field, settlement events and ID ranges. They arrive in session 5 with the code that produces them (save format v4, fingerprint item 4; DESIGN §3.7), not as dead vocabulary now. Entity IDs are per-kind serials (DESIGN §2.6), so no ID ranges are needed.
+- Tests: `food.test.ts` (11: roles, potentials on a living world, the gate, the broker), a food row test in `layerinfo.test.ts`.
+
+### Suites and timings after this session
+
+- `npm test`: 34 files (+1 skipped), **249 pass**, 13 skipped, 75 s (was ~125 s).
+- `npm run test:long`: **17 pass**, 352 s (was 523 s): the long determinism checkpoints (inline vs workers) and the life runs.
+- `MILESTONE=m4 npm run e2e`: **195 pass, 0 fail** (software GL), two of them new: the food overlay draws on the globe, and a green land cell's inspector shows the food rows ([shot](docs/screenshots/m4/life-food.png)). `render()` script time 1.3 ms per frame with lines, glyphs and two flows on.
+- Typecheck clean. Kill criteria: the forbidden-API scan (`forbidden.test.ts`) passes with the new `sim/peoples/` files; no sim behaviour changed, so the life, climate and tectonics invariants hold as before.
+
+### Remaining performance debt
+
+- The XS life tick is ~13–14 ms on rich worlds here, not the 5 ms §9 asks (see above for why). Next real gain would need fewer `dexp` calls in the lethal-climate check (a per-species, per-region cache invalidated when the optimum or the region climate moves), which needs care to stay bit-identical.
+- `buildFrame` (3 ms XS, 7 ms S) and the rest of the XS whole tick (~30 ms of tectonics, climate and hydrology when run inline, without helper workers) are untouched.
+- The food potential costs 18–60 ms in the worker when its layer or the inspector asks for it (cached per tick). Session 5 will call it from the sim; if it runs every peoples tick it will need an incremental version.
+- No device numbers for any of this: it is all measured in this sandbox (4 cores, software GL).
+
+## Where things stand (end of session 4; see the optimisation session above for what came after)
 
 **Session 4 (life, DESIGN §3.6) is built, tested and deployed.** Life starts in a warm shallow sea, spreads, speciates, crosses to land, takes to the air, and loses most of its species to the big impacts and flood basalts. Plants now own the land's colour and its climate role (albedo, evapotranspiration, weathering). Every species is a first-class record you can browse, filter, open and follow to its range on the globe or the flat map. DESIGN.md §3.6a lists every clarification and deviation, with the reason for each. Peoples, settlements, languages and cultures are not started (session 5).
 
@@ -168,7 +237,7 @@ Land plants cool the world: weathering on covered land pulls CO₂ down by an or
 ### Honest shallowness (session 4)
 
 - **An e2e method changed (said plainly):** the M3 check "with lines, glyphs and two flows on, the page never blocks the UI thread over 50 ms by its own work" used to pass if software-GL long tasks stayed under 400 ms. In M3 the worst was already 397 ms. Bisecting in session 4 showed every one of those long tasks is the software rasteriser drawing a frame: none with no flow on, ~300 ms with wind alone, while the script in `render()` takes ~1–1.6 ms. Life's per-vertex pigment fetch made software frames ~30 % slower (worst 560–620 ms). The check now judges the page's own script time per frame (`render()`, < 16 ms; measured 1.6 ms) and reports the rasteriser's long tasks as information. The real-GPU cost of the pigment fetch has to be measured on the devices.
-- **Over the life-tick budget.** It is 12 ms at XS against 5 ms in §9. A first fix, skipping the sort when entries are already in order, took it from ~15 to ~12 ms. The rest is spread evenly across region climate, allopatric labelling, plant cover, dispersal, energy and the lethal checks (profiled), so no single hotspot remains. The sim runs in a worker, so the UI is not blocked and frames are unaffected. Deep-time fast-forward is ~40 % slower once life is rich (≈32 → ≈45 ms per XS tick). Next steps: reuse scratch arrays, cache region climate between climate solves (care is needed: elevation changes every tick), and skip dispersal for species whose range is unchanged. Size M has not been timed with rich life.
+- **Over the life-tick budget** (superseded: see the optimisation session, now ~13 ms on a rich 2.5 Gyr XS world, from 26). It was 12 ms at XS against 5 ms in §9. A first fix, skipping the sort when entries are already in order, took it from ~15 to ~12 ms. The rest is spread evenly across region climate, allopatric labelling, plant cover, dispersal, energy and the lethal checks (profiled), so no single hotspot remains. The sim runs in a worker, so the UI is not blocked and frames are unaffected. Deep-time fast-forward is ~40 % slower once life is rich (≈32 → ≈45 ms per XS tick). Next steps: reuse scratch arrays, cache region climate between climate solves (care is needed: elevation changes every tick), and skip dispersal for species whose range is unchanged. Size M has not been timed with rich life.
 - **Coarse space.** Ranges live on regions (642 at XS, ~2,562 at M), so a range's edge is a region edge, and the outline layer shows it. A species' density in a cell is its region's.
 - **Few, coarse species.** A world holds ~50–200 living species at a time (a soft limit of 10·R^0.4 per world, shared among guilds). A "species" of microbes is really a broad lineage. Diversity is limited by a per-guild brake, not by the energy budget alone (§3.6a).
 - **One tick is 2.5 Myr.** Impact winters and the like are far shorter, so disasters act as direct kill fractions, not through the climate (§3.6a). Short-lived events can't be watched happening inside a tick.
@@ -276,6 +345,7 @@ Device numbers so far (the user, end of session 2): **Pixel 9a ~60 fps (16.7 ms)
 
 ## Tests
 
+- **Optimisation session:** `npm test` is 34 files + 1 skipped, **249 tests pass** (13 skipped), 75 s (was ~125 s before the life speed-ups). New: `food.test.ts` (11), a food row in `layerinfo.test.ts`, a node-budget test in `cdlod.test.ts`. `npm run test:long`: **17 pass**, 352 s (was 523 s). `MILESTONE=m4 npm run e2e`: **195 pass, 0 fail**.
 - **Session 4:** `npm test` is 32 files, 222 tests (+1 long, skipped by default), all passing. New: `life.test.ts` (21: region grid, fitness and the lethal rule, Miami NPP, γ = 3 shares, 10 % transfer, Kleiber N*, the lag and the MVP, impact kills and vulnerability, a living XS world to 700 Myr with tree, names, kill criteria, plant cover and save/load, LIFE0001 to 2 Gyr with transitions, the O₂ gate, the body-size cap, mass-extinction causes and radiations, and inline vs 2-worker determinism at 150, 300 and 500 Myr) and `lifeui.test.ts` (11: filters and sorts, number words, registry, colorizers, species record, domestic flags, inspector rows). Life invariants were added to the 11 stress worlds (all 11 have life by 1 Gyr), plus life alerts and the later-added Life panel in the saved layout. `npm run test:long`: 5 pass, 135 s (its timeout raised from 120 s to 900 s, as life makes the three 1 Gyr runs longer). `npm run e2e` with `MILESTONE=m4`: **179 pass, 0 fail** (software GL). New `tests/e2e/life.mjs` (16 checks; also standalone: `node tests/e2e/life.mjs`).
 - **Session 3:** `npm test` is now 30 files, 190 tests (+1 skipped): new `layers` (registry, caps, presets, persistence), `palette` (colours distinct, ramps, GLSL text, zones, plate colouring), `layerdata` (on a generated world: dual edges, boundary segments, isotherm crossings, hazard, arrows, volcanoes, currents, transfer), `flatmap` (fit, pick/screen round trip, wrap, zoom, clamp, projections), `layerinfo`, `projection` (16) and `currents` (5). Full `npm run e2e` with `MILESTONE=m3`: **163 pass, 0 fail** (software GL). New e2e file `tests/e2e/layers.mjs` (67 checks; also runs standalone: `node tests/e2e/layers.mjs`): every base and overlay, opacity, presets, inspector, keys, help, flat projections, GPU/CPU pick agreement, seam smear, animated flows, phone touch and tier caps. `npm run test:long` was not re-run: no simulation code changed beyond display-only PET/GDD5.
 - `npm test`: 23 files, 126 tests (+1 long test, skipped by default). Last run (after the device-review fixes): all pass. New after the device review: `alerts.test.ts` (3). New this session: carbon cycle (8), disasters (7), render/pick agreement (4: 10,000 rays across five stress worlds for each of ×1, ×10, ×50 and drained), stress worlds to 1 Gyr with M2 invariants (11), drawn-state coherence (`display.test.ts`), rivers reach the sea or a basin, PET/GDD5 and biomes-match-climate.
@@ -345,7 +415,10 @@ Branches: work happens on `claude/charming-allen-xi6i2k` and is pushed to `main`
 
 ## Next
 
-**Next session: 5, Opus, high effort — peoples and languages (DESIGN §3.7, §3.8). Waiting for the user's go.** Keep it a separate session: it is new simulation with determinism risk, and it builds on life's sapience flag (`sapience` events, `sp.sapient`), domesticability flags and food sources. The food-surplus gate (farming, herding or fishing) is in §3.7, and common names for species come from each people's language (§3.8). What the review stages leave ready for it:
+**Next session: 5, Opus, high effort — peoples and languages (DESIGN §3.7, §3.8). Waiting for the user's go.** Keep it a separate session: it is new simulation with determinism risk, and it builds on life's sapience flag (`sapience` events, `sp.sapient`), domesticability flags and food sources. The food-surplus gate (farming, herding or fishing) is in §3.7 and now exists as code, and common names for species come from each people's language (§3.8). What the optimisation session leaves ready for it:
+- **Food and the gate:** `sim/peoples/food.ts` (food potential per cell, carrying capacity, usable routes, the gate) and `sim/peoples/settle.ts` (the foundSettlement decision builder and `assertSettlementAllowed`). Session 5 calls them from the peoples tick; it adds `pop`, settlement events and save format v4 with their producers.
+
+What the review stages leave ready for it:
 - **Peoples on the map:** sapient beacons, labels and trails (`render/beacons.ts`, `ui/world.tsx`), and glyph markers that keep a minimum pixel size (`lifeMarks`). Settlements, borders (a line layer) and the city-light channel plug in the same way, through `render/layers.ts` + `worker/layerdata.ts`.
 - **Time:** the era clock caps deep-time speeds once a mind exists (`app/clock.ts`). Session 5 adds kyr/s and slower steps to `SPEEDS` with the peoples' 1-year tick, and `first_people`, `first_farming` and `first_city` are already moments.
 - **UI:** a people's record can live beside the species record (drawer + atlas pattern), and a "Peoples" rail button and workspace slot into `PANELS` and `WORKSPACES`.
@@ -354,7 +427,7 @@ Paste: "Read PROGRESS.md and continue."
 
 **Device measurements still wanted** (none of these can be measured in this sandbox):
 1. Pixel 9a and Chromebook fps with the M3 presets (Tectonics, Weather) and the new Life and Species range presets, on a world past ~2 Gyr.
-2. How long "First life" and a 0 → 3 Gyr run take on each device. The life tick is ~12 ms per XS tick here, so this shows what life costs on real hardware.
+2. How long "First life" and a 0 → 3 Gyr run take on each device. The life tick is ~13 ms per XS tick on a rich 2.5 Gyr world here (26 ms before the optimisation session), so this shows what life costs on real hardware.
 3. The Chromebook's dips from session 2: which tier it picks, and whether the dips come while the sim plays or also when paused.
 
 New layers (later: peoples, borders, cities) still plug into `render/layers.ts` plus a colorizer in `worker/layerdata.ts` (DESIGN §5.5).

@@ -2,7 +2,7 @@
 
 *State of the `claude/charming-allen-xi6i2k` branch, December 2026: milestones 1–4 plus the session-4 review (stages A, B, C). Milestone 5 (peoples) is not started.*
 
-Worldgen is a deterministic planet-and-history simulator that runs in the browser. A seed and a few sliders make a planet. The planet forms molten, cools, grows plates and continents, gets oceans, climate, rivers and ice ages, is hit by asteroids and supervolcanoes, grows life that evolves into thousands of species, and may produce a sapient species. All of it is drawn on a 3D globe (or flat map) that you can spin, zoom to a tilted flyover, inspect and layer. The same seed and settings always give the same world, bit for bit, on any machine and any number of worker threads.
+Worldgen is a deterministic planet-and-history simulator that runs in the browser. A seed and a few sliders make a planet. The planet forms molten, cools, grows plates and continents, gets oceans, climate, rivers and ice ages, is hit by asteroids and supervolcanoes, grows life that evolves into thousands of species over its history (tens to a few hundred alive at any one time), and may produce a sapient species. All of it is drawn on a 3D globe (or flat map) that you can spin, zoom to a tilted flyover, inspect and layer. The same seed and settings always give the same world, bit for bit, on any machine and any number of worker threads.
 
 - **Live site:** <https://trombonesensei.github.io/worldgen/> (deployed from `main` by GitHub Actions)
 - **Design contract:** [`DESIGN.md`](../DESIGN.md) — the rules, with every deviation recorded and reasoned (§3.6a, §11)

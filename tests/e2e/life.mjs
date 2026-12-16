@@ -235,6 +235,31 @@ export async function runLife(browser, BASE, check, info, OUT) {
   const here = await page.locator('[data-testid="life-here"]').count();
   check('inspector: "this layer" rows for the life layers, and what lives here', secs.includes('Species richness') && secs.includes('Food chains') && dts.includes('Selected species here') && here === 1, `${secs.join(' / ')} | ${dts.join(', ')}`);
   await shot(page, 'life-inspector');
+  // food for people (optimisation session, DESIGN §3.7): the overlay draws and the inspector explains it
+  await setL(page, `() => ({ base: 'natural', overlays: [], view: 'globe', projection: 'equalEarth', flatLight: true })`);
+  await grab(page, 'foodBare', 1200);
+  await setL(page, `() => ({ base: 'natural', overlays: [{ id: 'foodPotential', opacity: 0.75 }], view: 'globe', projection: 'equalEarth', flatLight: true })`);
+  await grab(page, 'food', 1500);
+  const foodDiff = await page.evaluate(() => window.__diff('food', 'foodBare'));
+  check('food for people: the overlay draws on the globe', foodDiff > 0.01, `${(foodDiff * 100).toFixed(1)} % of the picture changes`);
+  const green = await page.evaluate(() => {
+    const f = window.worldgen.globe.lastFrame;
+    let best = -1, bv = -1;
+    for (let c = 0; c < f.texL.length / 4; c++) {
+      if (f.texA[c * 4] < f.stats.seaLevel) continue;
+      // alpha is plant cover on land, except 255 also marks a pigment with no cover (frame.ts)
+      const a = f.texL[c * 4 + 3];
+      if (a < 255 && a > bv) { bv = a; best = c; }
+    }
+    return best;
+  });
+  await page.evaluate((c) => window.worldgen.inspect(c), green);
+  await page.waitForFunction((c) => window.worldgenState.cellInfo.value?.cell === c, green, { timeout: 10000 });
+  await sleep(600);
+  const food = await page.evaluate(() => window.worldgenState.cellInfo.value?.food ?? null);
+  const foodDts = await page.locator('.this-layer dt').allTextContents();
+  check('food for people: a green land cell can feed foragers, and the inspector says what could be fed', !!food && food.forage > 0 && foodDts.includes('Foraging could feed') && foodDts.includes('Could found a settlement'), `${JSON.stringify(food && { forage: +food.forage.toFixed(2), farm: +food.farm.toFixed(2), farming: food.farming, fishing: food.fishing })} | ${foodDts.join(', ')}`);
+  await shot(page, 'life-food');
   // flat map
   await setL(page, `() => ({ base: 'natural', overlays: [{ id: 'vegetation', opacity: 0.85 }, { id: 'speciesRange', opacity: 0.8 }, { id: 'speciesEdge', opacity: 1 }], view: 'flat', projection: 'equalEarth', flatLight: true })`);
   await page.waitForFunction(() => window.worldgen.globe.view === 'flat', null, { timeout: 10000 });

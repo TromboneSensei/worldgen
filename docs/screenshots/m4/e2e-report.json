@@ -1,19 +1,19 @@
 {
-  "date": "2026-12-15T23:13:03.467Z",
+  "date": "2026-12-16T03:24:33.423Z",
   "gl": "SwiftShader (software); frame times do not represent the reference devices",
   "base": "http://localhost:4317/",
-  "passed": 193,
+  "passed": 195,
   "failed": 0,
   "results": [
     {
       "name": "startup: no star pixels inside the planet disc",
       "ok": true,
-      "detail": "17 frames (6 after ready), 0 with leaks (worst 0 px), probe sees 258 star px outside"
+      "detail": "19 frames (6 after ready), 0 with leaks (worst 0 px), probe sees 254 star px outside"
     },
     {
       "name": "world change: no star pixels inside the planet disc",
       "ok": true,
-      "detail": "12 frames (9 after ready), 0 with leaks (worst 0 px)"
+      "detail": "15 frames (12 after ready), 0 with leaks (worst 0 px)"
     },
     {
       "name": "star probe page: no errors",
@@ -23,12 +23,12 @@
     {
       "name": "desktop: boots to a globe with a world",
       "ok": true,
-      "detail": "ready after 4237 ms"
+      "detail": "ready after 3799 ms"
     },
     {
       "name": "desktop: advance to the view year",
       "ok": true,
-      "detail": "900000000 in 48233 ms"
+      "detail": "900000000 in 40222 ms"
     },
     {
       "name": "desktop: export after advance",
@@ -148,7 +148,7 @@
     {
       "name": "click inspects a cell",
       "ok": true,
-      "detail": "cell 10715"
+      "detail": "cell 10870"
     },
     {
       "name": "the inspector opens as a card beside the clicked place",
@@ -168,17 +168,17 @@
     {
       "name": "tilted flyover: low and tilted toward the horizon",
       "ok": true,
-      "detail": "alt 0.0061, tilt 1.48 rad"
+      "detail": "alt 0.0060, tilt 1.48 rad"
     },
     {
       "name": "tilted flyover: camera stays above the displayed ground",
       "ok": true,
-      "detail": "clearance 9.7 km (Earth radii scale)"
+      "detail": "clearance 9.6 km (Earth radii scale)"
     },
     {
       "name": "tilted flyover: sky at the top of the frame, shaded ground at the bottom",
       "ok": true,
-      "detail": "top row: 5/5 rays miss the planet; bottom row: 5/5 hit the ground; bottom-third luminance sd 25.4"
+      "detail": "top row: 5/5 rays miss the planet; bottom row: 5/5 hit the ground; bottom-third luminance sd 8.8"
     },
     {
       "name": "keyboard focus is visible",
@@ -348,7 +348,7 @@
     {
       "name": "grab: very low over high ground, tilted 80°: point stays under the finger in all four directions",
       "ok": true,
-      "detail": "worst 0.00 px, least move 0.024° (floor 0.007°)"
+      "detail": "worst 0.00 px, least move 0.018° (floor 0.007°)"
     },
     {
       "name": "grab: a vertical drag of more than 180° crosses the pole without stalling",
@@ -443,7 +443,7 @@
     {
       "name": "mouse: wheel zooms toward the cursor",
       "ok": true,
-      "detail": "alt 2.70 → 1.68, point under cursor off by 0.00 px"
+      "detail": "alt 2.70 → 1.65, point under cursor off by 0.00 px"
     },
     {
       "name": "mouse: right-drag turns and tilts",
@@ -473,7 +473,7 @@
     {
       "name": "layers: base \"elevation\" selects, shows a legend and draws its own picture",
       "ok": true,
-      "detail": "legend blocks 1, closest earlier picture differs by 29.6 %"
+      "detail": "legend blocks 1, closest earlier picture differs by 29.7 %"
     },
     {
       "name": "layers: base \"relief\" selects, shows a legend and draws its own picture",
@@ -488,7 +488,7 @@
     {
       "name": "layers: base \"temperature\" selects, shows a legend and draws its own picture",
       "ok": true,
-      "detail": "legend blocks 1, closest earlier picture differs by 29.4 %"
+      "detail": "legend blocks 1, closest earlier picture differs by 29.5 %"
     },
     {
       "name": "layers: base \"precipitation\" selects, shows a legend and draws its own picture",
@@ -498,7 +498,7 @@
     {
       "name": "layers: base \"biome\" selects, shows a legend and draws its own picture",
       "ok": true,
-      "detail": "legend blocks 1, closest earlier picture differs by 25.2 %"
+      "detail": "legend blocks 1, closest earlier picture differs by 25.3 %"
     },
     {
       "name": "layers: base \"zones\" selects, shows a legend and draws its own picture",
@@ -508,7 +508,7 @@
     {
       "name": "layers: base \"plates\" selects, shows a legend and draws its own picture",
       "ok": true,
-      "detail": "legend blocks 1, closest earlier picture differs by 29.4 %"
+      "detail": "legend blocks 1, closest earlier picture differs by 29.5 %"
     },
     {
       "name": "layers: keys 1–9 pick the nine base maps in order",
@@ -528,47 +528,47 @@
     {
       "name": "layers: overlay \"ice\" draws, has a row, an opacity slider and a legend",
       "ok": true,
-      "detail": "0.12 % of pixels change; legends: Elevation / Ice and snow"
+      "detail": "0.13 % of pixels change; legends: Elevation / Ice and snow"
     },
     {
       "name": "layers: overlay \"contours\" draws, has a row, an opacity slider and a legend",
       "ok": true,
-      "detail": "4.36 % of pixels change; legends: Elevation / Contour lines"
+      "detail": "2.96 % of pixels change; legends: Elevation / Contour lines"
     },
     {
       "name": "layers: overlay \"crust\" draws, has a row, an opacity slider and a legend",
       "ok": true,
-      "detail": "28.84 % of pixels change; legends: Elevation / Crust type"
+      "detail": "28.85 % of pixels change; legends: Elevation / Crust type"
     },
     {
       "name": "layers: overlay \"plateTint\" draws, has a row, an opacity slider and a legend",
       "ok": true,
-      "detail": "29.39 % of pixels change; legends: Elevation / Plates"
+      "detail": "29.44 % of pixels change; legends: Elevation / Plates"
     },
     {
       "name": "layers: overlay \"boundaries\" draws, has a row, an opacity slider and a legend",
       "ok": true,
-      "detail": "0.78 % of pixels change; legends: Elevation / Plate boundaries"
+      "detail": "1.62 % of pixels change; legends: Elevation / Plate boundaries"
     },
     {
       "name": "layers: overlay \"plateArrows\" draws, has a row, an opacity slider and a legend",
       "ok": true,
-      "detail": "1.42 % of pixels change; legends: Elevation / Plate motion"
+      "detail": "1.71 % of pixels change; legends: Elevation / Plate motion"
     },
     {
       "name": "layers: overlay \"volcanoes\" draws, has a row, an opacity slider and a legend",
       "ok": true,
-      "detail": "0.12 % of pixels change; legends: Elevation / Volcanoes"
+      "detail": "0.14 % of pixels change; legends: Elevation / Volcanoes"
     },
     {
       "name": "layers: overlay \"seismic\" draws, has a row, an opacity slider and a legend",
       "ok": true,
-      "detail": "16.98 % of pixels change; legends: Elevation / Earthquake zones"
+      "detail": "16.96 % of pixels change; legends: Elevation / Earthquake zones"
     },
     {
       "name": "layers: overlay \"tempFill\" draws, has a row, an opacity slider and a legend",
       "ok": true,
-      "detail": "29.41 % of pixels change; legends: Elevation / Temperature"
+      "detail": "29.47 % of pixels change; legends: Elevation / Temperature"
     },
     {
       "name": "layers: overlay \"rainFill\" draws, has a row, an opacity slider and a legend",
@@ -578,7 +578,7 @@
     {
       "name": "layers: overlay \"zonesFill\" draws, has a row, an opacity slider and a legend",
       "ok": true,
-      "detail": "26.56 % of pixels change; legends: Elevation / Climate zones"
+      "detail": "26.58 % of pixels change; legends: Elevation / Climate zones"
     },
     {
       "name": "layers: overlay \"biomeFill\" draws, has a row, an opacity slider and a legend",
@@ -588,27 +588,27 @@
     {
       "name": "layers: overlay \"clouds\" draws, has a row, an opacity slider and a legend",
       "ok": true,
-      "detail": "29.36 % of pixels change; legends: Elevation / Cloud cover"
+      "detail": "29.42 % of pixels change; legends: Elevation / Cloud cover"
     },
     {
       "name": "layers: overlay \"isotherms\" draws, has a row, an opacity slider and a legend",
       "ok": true,
-      "detail": "0.27 % of pixels change; legends: Elevation / Isotherms"
+      "detail": "0.54 % of pixels change; legends: Elevation / Isotherms"
     },
     {
       "name": "layers: overlay \"wind\" draws, has a row, an opacity slider and a legend",
       "ok": true,
-      "detail": "1.51 % of pixels change; legends: Elevation / Wind flow"
+      "detail": "3.00 % of pixels change; legends: Elevation / Wind flow"
     },
     {
       "name": "layers: overlay \"currents\" draws, has a row, an opacity slider and a legend",
       "ok": true,
-      "detail": "0.84 % of pixels change; legends: Elevation / Ocean currents"
+      "detail": "1.72 % of pixels change; legends: Elevation / Ocean currents"
     },
     {
       "name": "layers: rivers draw when the camera is close",
       "ok": true,
-      "detail": "0.20 % of pixels change"
+      "detail": "0.40 % of pixels change"
     },
     {
       "name": "layers: an overlay at 0 % opacity is invisible",
@@ -683,7 +683,7 @@
     {
       "name": "flat map: projection \"mollweide\" draws",
       "ok": true,
-      "detail": "closest other projection differs by 50.9 %"
+      "detail": "closest other projection differs by 50.5 %"
     },
     {
       "name": "flat map: projection \"equirect\" draws",
@@ -693,12 +693,12 @@
     {
       "name": "flat map: projection \"robinson\" draws",
       "ok": true,
-      "detail": "closest other projection differs by 51.9 %"
+      "detail": "closest other projection differs by 51.4 %"
     },
     {
       "name": "flat map: the picture and the pick agree (plate colour under the cursor is the plate the CPU finds)",
       "ok": true,
-      "detail": "32 of 33 sampled points"
+      "detail": "31 of 33 sampled points"
     },
     {
       "name": "flat map: the wheel zooms and a drag pans (and turns the central meridian)",
@@ -718,12 +718,12 @@
     {
       "name": "flat map: lines, glyphs and flows draw on it",
       "ok": true,
-      "detail": "12.47 %"
+      "detail": "19.89 %"
     },
     {
       "name": "flat map: nothing smears across the map at the seam, whatever the central meridian",
       "ok": true,
-      "detail": "widest bright row covers 16 % of the width"
+      "detail": "widest bright row covers 8 % of the width"
     },
     {
       "name": "flat map: M returns to the globe",
@@ -733,17 +733,17 @@
     {
       "name": "layers: the wind flow is animated (the picture changes while the world is paused)",
       "ok": true,
-      "detail": "1.59 %"
+      "detail": "3.30 %"
     },
     {
       "name": "layers: the ocean currents are animated",
       "ok": true,
-      "detail": "1.59 %"
+      "detail": "2.85 %"
     },
     {
       "name": "layers: with lines, glyphs and two flows on, the page never blocks the UI thread over 50 ms by its own work",
       "ok": true,
-      "detail": "render() 1.9 ms of script per frame (worst smoothed); software-GL long tasks 6, worst 682 ms (the rasteriser, not the page)"
+      "detail": "render() 1.3 ms of script per frame (worst smoothed); software-GL long tasks 9, worst 323 ms (the rasteriser, not the page)"
     },
     {
       "name": "layers: desktop has no page errors",
@@ -866,9 +866,19 @@
       "detail": "Natural / Species richness / Food chains / Species range | Biome, Why, Species here, In the whole region, Top of the food chain, Selected species here"
     },
     {
+      "name": "food for people: the overlay draws on the globe",
+      "ok": true,
+      "detail": "6.5 % of the picture changes"
+    },
+    {
+      "name": "food for people: a green land cell can feed foragers, and the inspector says what could be fed",
+      "ok": true,
+      "detail": "{\"forage\":0.08,\"farm\":0,\"farming\":false,\"fishing\":false} | Biome, Why, Foraging could feed, Farming, Herding, Fishing, Could found a settlement"
+    },
+    {
       "name": "flat map: the life layers draw on it",
       "ok": true,
-      "detail": "20.0 %"
+      "detail": "20.9 %"
     },
     {
       "name": "flat map: inspecting shows the life rows",
@@ -975,103 +985,103 @@
     "fastForward": {
       "size": "M",
       "years": 900000000,
-      "wallMs": 48233
+      "wallMs": 40222
     },
     "1366x768": {
-      "fps": 25.409590180464523,
-      "frameMs": 39.3552195410386,
-      "renderMs": 7.068672109278417,
-      "worstFrameMs": 216.60000000000002,
+      "fps": 6.1414784023769,
+      "frameMs": 162.8272436182428,
+      "renderMs": 6.938625497879825,
+      "worstFrameMs": 249.90000000000055,
       "drawCalls": 55,
-      "triangles": 257652,
+      "triangles": 258164,
       "tier": "desktop-low",
       "autoTier": "desktop-low",
       "worldSize": "M",
       "maxDpr": 1.25,
       "helpers": 2,
-      "gpuMs": 7.199999999254942,
-      "cpuMs": 57.600000001490116,
+      "gpuMs": 6.2999999998137355,
+      "cpuMs": 47.799999999813735,
       "boot": {
-        "probe": 292.19999999925494,
-        "firstFrame": 3605.5999999996275
+        "probe": 258.20000000018626,
+        "firstFrame": 3240.3000000002794
       },
       "interaction": {
-        "longTasks": 359,
-        "longestTaskMs": 4207,
-        "events": 286,
-        "slowestEventMs": 6224,
+        "longTasks": 361,
+        "longestTaskMs": 3617,
+        "events": 288,
+        "slowestEventMs": 4632,
         "slowestEvent": "keydown"
       },
       "uiOnly": {
         "longTasks": 0,
         "longestTaskMs": 0,
-        "events": 61,
+        "events": 57,
         "slowestEventMs": 72,
         "slowestEvent": "keydown"
       }
     },
     "1920x1080": {
-      "fps": 21.635982548310025,
-      "frameMs": 46.219301470000005,
-      "renderMs": 10.285934994041197,
-      "worstFrameMs": 83.39999999999998,
-      "drawCalls": 19,
-      "triangles": 262932,
+      "fps": 19.487031250052283,
+      "frameMs": 51.316179831000014,
+      "renderMs": 7.361957161358291,
+      "worstFrameMs": 216.70000000000005,
+      "drawCalls": 17,
+      "triangles": 262324,
       "tier": "desktop-low",
       "autoTier": "desktop-low",
       "worldSize": "M",
       "maxDpr": 1.25,
       "helpers": 2,
-      "gpuMs": 8.5,
-      "cpuMs": 60.5,
+      "gpuMs": 8,
+      "cpuMs": 52.89999999990687,
       "boot": {
-        "probe": 321.2999999988824,
-        "firstFrame": 3620
+        "probe": 276.60000000009313,
+        "firstFrame": 3706.7000000001863
       }
     },
     "1280x720": {
-      "fps": 26.943573152263962,
-      "frameMs": 37.11460222253313,
-      "renderMs": 7.5950059842101325,
-      "worstFrameMs": 233.4000000000001,
-      "drawCalls": 17,
-      "triangles": 256948,
+      "fps": 12.103219190166117,
+      "frameMs": 82.62264644537723,
+      "renderMs": 7.413682752438824,
+      "worstFrameMs": 233.29999999999973,
+      "drawCalls": 19,
+      "triangles": 257140,
       "tier": "desktop-low",
       "autoTier": "desktop-low",
       "worldSize": "M",
       "maxDpr": 1.25,
       "helpers": 2,
-      "gpuMs": 8.299999998882413,
-      "cpuMs": 59.30000000074506,
+      "gpuMs": 6,
+      "cpuMs": 52.200000000186265,
       "boot": {
-        "probe": 579.4000000003725,
-        "firstFrame": 3944.5
+        "probe": 267.3999999994412,
+        "firstFrame": 3233.5
       }
     },
     "412x915": {
-      "fps": 10.398914480922054,
-      "frameMs": 96.1638834355845,
-      "renderMs": 8.837106068156418,
-      "worstFrameMs": 249.89999999999964,
+      "fps": 9.622666733463308,
+      "frameMs": 103.92129621640638,
+      "renderMs": 8.182076595854463,
+      "worstFrameMs": 233.29999999999995,
       "drawCalls": 15,
-      "triangles": 227300,
+      "triangles": 227556,
       "tier": "phone-low",
       "autoTier": "phone-low",
       "worldSize": "XS",
       "maxDpr": 1.5,
       "helpers": 1,
-      "gpuMs": 7.5,
-      "cpuMs": 60,
+      "gpuMs": 5.8999999994412065,
+      "cpuMs": 59.200000000186265,
       "boot": {
-        "probe": 418.7999999988824,
-        "firstFrame": 3569.2999999988824
+        "probe": 369.79999999981374,
+        "firstFrame": 3583.5
       },
       "interaction": {
-        "longTasks": 390,
-        "longestTaskMs": 1114,
-        "events": 490,
-        "slowestEventMs": 7240,
-        "slowestEvent": "pointerup"
+        "longTasks": 384,
+        "longestTaskMs": 1018,
+        "events": 488,
+        "slowestEventMs": 6912,
+        "slowestEvent": "pointerover"
       },
       "uiOnly": {
         "longTasks": 0,
@@ -1082,22 +1092,22 @@
       }
     },
     "915x412": {
-      "fps": 12.115059058286356,
-      "frameMs": 82.5419005544202,
-      "renderMs": 7.301456743482439,
-      "worstFrameMs": 216.60000000000002,
-      "drawCalls": 19,
-      "triangles": 208596,
-      "tier": "phone-low",
-      "autoTier": "phone-low",
-      "worldSize": "XS",
-      "maxDpr": 1.5,
-      "helpers": 1,
-      "gpuMs": 8.5,
-      "cpuMs": 63.40000000037253,
+      "fps": 10.074942838828221,
+      "frameMs": 99.25614626279173,
+      "renderMs": 9.566807734406586,
+      "worstFrameMs": 233.29999999999973,
+      "drawCalls": 55,
+      "triangles": 220532,
+      "tier": "phone-mid",
+      "autoTier": "phone-mid",
+      "worldSize": "S",
+      "maxDpr": 2,
+      "helpers": 2,
+      "gpuMs": 6.2000000001862645,
+      "cpuMs": 44.700000000186265,
       "boot": {
-        "probe": 356.2999999988824,
-        "firstFrame": 3796.5999999996275
+        "probe": 227.09999999962747,
+        "firstFrame": 2759
       }
     },
     "determinism": {
