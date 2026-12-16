@@ -7,13 +7,15 @@ import type { WorldEvent } from '../sim/events.ts';
 import { InlineExecutor, PoolExecutor, type JobExecutor, type JobPort } from '../sim/jobs.ts';
 import { deserializeWorld, serializeWorld } from '../sim/serialize.ts';
 import { worldCode, type WorldSettings } from '../sim/settings.ts';
-import { START_LIFE_MAX, START_YEAR, Simulation } from '../sim/simulation.ts';
+import { START_LIFE_MAX, START_PEOPLE_MAX, START_YEAR, Simulation } from '../sim/simulation.ts';
 import { geoDt } from '../sim/world.ts';
 import { cpuScore, runCpuKernel } from './bench.ts';
 import { buildFrame, cellInfo, frameTransferables } from './frame.ts';
 import { LayerBuilder, layerTransferables } from './layerdata.ts';
 import { speciesDetail, speciesRows, speciesTree } from './lifeinfo.ts';
 import { LifeWatch } from './lifeview.ts';
+import { mapLabels } from './peopleview.ts';
+import { entityDetail, peoplesIndex } from './peoplesinfo.ts';
 import type { FromSim, LayerRequest, ToSim, WorldInfo } from './protocol.ts';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
@@ -127,6 +129,7 @@ function sendFrame(now: number): void {
     frame.beacons = v.beacons;
     frame.cues = v.cues;
   }
+  if (sim.world.peoples && layerReq.labels?.includes('polityLabels')) frame.labels = mapLabels(sim.world);
   if (wantsLayers(layerReq)) {
     frame.layers = layerBuilder.build(sim.world, layerReq, now, layersForce);
     layersForce = false;
@@ -202,11 +205,13 @@ async function newWorld(settings: WorldSettings): Promise<void> {
   tickMsAvg = 0;
   post({ type: 'world', info: worldInfo(s) });
   sendFrame(performance.now());
-  const target = settings.start === 'life' ? START_LIFE_MAX : START_YEAR[settings.start];
+  const target = settings.start === 'life' ? START_LIFE_MAX : settings.start === 'people' ? START_PEOPLE_MAX : START_YEAR[settings.start];
   if (target > 0) {
     const label = settings.start === 'life' ? 'Fast-forwarding to first life' : 'Fast-forwarding to first people';
-    // 'First life' runs until the first life appears (DESIGN.md §3.6 "Origin")
-    const ok = await fastForward(s, target, label, settings.start === 'life' ? () => s.world.life !== null : undefined);
+    // 'First life' runs until the first life appears (DESIGN.md §3.6 "Origin"); 'First people' until
+    // the first people do (§3.7: a species is raised to sapience from 2.5 Gyr if none has evolved)
+    const done = settings.start === 'life' ? () => s.world.life !== null : settings.start === 'people' ? () => s.world.peoples !== null : undefined;
+    const ok = await fastForward(s, target, label, done);
     if (!ok) return;
     sendFrame(performance.now());
   } else {
@@ -368,6 +373,18 @@ async function handle(msg: ToSim): Promise<void> {
       enqueue(async () => {
         if (!sim) return;
         post({ type: 'speciesDetail', reqId: msg.reqId, detail: speciesDetail(sim.world, msg.id) });
+      });
+      return;
+    case 'peoples':
+      enqueue(async () => {
+        if (!sim) return;
+        post({ type: 'peoples', reqId: msg.reqId, index: peoplesIndex(sim.world) });
+      });
+      return;
+    case 'entity':
+      enqueue(async () => {
+        if (!sim) return;
+        post({ type: 'entity', reqId: msg.reqId, detail: entityDetail(sim.world, msg.kind, msg.id) });
       });
       return;
     case 'fingerprint':

@@ -2,15 +2,15 @@
 // a time beside the globe (a second can be pinned on the other side), full-screen workspaces for
 // browsing that does not need the world, and a floating inspector. Pure functions plus storage.
 
-export type PanelId = 'world' | 'layers' | 'inspector' | 'life' | 'detail' | 'tech' | 'saves' | 'events';
-export const PANEL_IDS: PanelId[] = ['world', 'layers', 'inspector', 'life', 'detail', 'tech', 'saves', 'events'];
+export type PanelId = 'world' | 'layers' | 'inspector' | 'life' | 'peoples' | 'detail' | 'tech' | 'saves' | 'events';
+export const PANEL_IDS: PanelId[] = ['world', 'layers', 'inspector', 'life', 'peoples', 'detail', 'tech', 'saves', 'events'];
 
 /** Full-screen views: the world is not what you are looking at. */
 export type WorkspaceId = 'atlas' | 'tree' | 'timeline' | 'tech' | 'saves';
 export const WORKSPACE_IDS: WorkspaceId[] = ['atlas', 'tree', 'timeline', 'tech', 'saves'];
 
 /** Panels that live in a drawer beside the globe (the others open as workspaces). */
-export const DRAWER_PANELS: PanelId[] = ['world', 'layers', 'life', 'events', 'detail', 'inspector'];
+export const DRAWER_PANELS: PanelId[] = ['world', 'layers', 'life', 'peoples', 'events', 'detail', 'inspector'];
 
 export interface Shell {
   v: 2;

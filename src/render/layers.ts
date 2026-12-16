@@ -4,17 +4,17 @@
 // the renderer's core: a fill layer supplies a worker-side colorizer, a line or glyph layer a
 // geometry builder, and every layer a legend and its inspector rows.
 
-import { BIOME_COLORS, PLATE_COLORS, RAMP_DENSITY, RAMP_DEPTH, RAMP_FOOD, RAMP_LAND, RAMP_RAIN, RAMP_RICHNESS, RAMP_TEMP, TROPH_COLORS, ZONE_COLORS, ZONE_NAMES, type Ramp, type RGB } from './palette.ts';
+import { BIOME_COLORS, PLATE_COLORS, RAMP_DENSITY, RAMP_DEPTH, RAMP_FOOD, RAMP_POP, RAMP_LAND, RAMP_RAIN, RAMP_RICHNESS, RAMP_TEMP, TROPH_COLORS, ZONE_COLORS, ZONE_NAMES, type Ramp, type RGB } from './palette.ts';
 import { PROJECTION_ORDER, type ProjectionId } from './projection.ts';
 
 export type BaseId = 'natural' | 'elevation' | 'relief' | 'depth' | 'temperature' | 'precipitation' | 'biome' | 'zones' | 'plates';
-export type OverlayKind = 'fill' | 'line' | 'glyph' | 'flow' | 'shader';
+export type OverlayKind = 'fill' | 'line' | 'glyph' | 'flow' | 'shader' | 'label';
 export type LayerGroup = 'Physical' | 'Climate' | 'Life' | 'Civilization' | 'History';
 
 export type Legend =
   | { type: 'ramp'; ramp: Ramp; ticks: number[]; label: string; format: (v: number) => string; second?: { ramp: Ramp; ticks: number[]; label: string; format: (v: number) => string } }
   | { type: 'swatches'; items: { color: RGB; name: string; id?: number }[]; note?: string }
-  | { type: 'glyphs'; items: { shape: 'arrow' | 'triangle' | 'line' | 'dot'; color: RGB; name: string }[] }
+  | { type: 'glyphs'; items: { shape: 'arrow' | 'triangle' | 'line' | 'dot' | 'cross'; color: RGB; name: string }[] }
   | { type: 'text'; text: string };
 
 export interface BaseDef {
@@ -104,6 +104,21 @@ export const OVERLAYS: readonly OverlayDef[] = [
     { shape: 'dot', color: [0.86, 0.72, 0.95], name: 'Fungi' }, { shape: 'dot', color: [0.45, 0.95, 0.9], name: 'Microbial life (faint)' },
     { shape: 'dot', color: [0.16, 0.32, 0.14], name: 'Forest canopy, once plants grow woody (seen up close)' }] } },
   { id: 'speciesEdge', name: 'Range outline', group: 'Life', kind: 'line', defaultOpacity: 1, hint: 'The edge of the selected species’ range', legend: { type: 'glyphs', items: [{ shape: 'line', color: [1, 0.95, 0.6], name: 'Range edge of the selected species' }] } },
+  // ---- civilization (session 5)
+  { id: 'polities', name: 'Political map', group: 'Civilization', kind: 'fill', crisp: true, defaultOpacity: 0.55, hint: 'Who rules each place: states in their colours, bands and tribes fainter', legend: { type: 'text', text: 'Each polity in its own colour: states (chiefdoms, kingdoms, nations, empires) strong, bands and tribes faint. Open the Peoples panel for the list; click a place to see who holds it.' } },
+  { id: 'cultures', name: 'Cultures', group: 'Civilization', kind: 'fill', crisp: true, defaultOpacity: 0.55, hint: 'The people living in each place, whoever rules it', legend: { type: 'text', text: 'Each culture (a people with its own name, values and ways) in its own colour. Conquered peoples keep their colour until they are assimilated.' } },
+  { id: 'languages', name: 'Languages', group: 'Civilization', kind: 'fill', crisp: true, defaultOpacity: 0.55, hint: 'The language spoken in each place: one hue per family, related tongues in shades of it', legend: { type: 'text', text: 'Each language family has a hue; the daughter languages of a family are shades of it, so related tongues look related. The Peoples panel has each language’s family tree and words.' } },
+  { id: 'religions', name: 'Religions', group: 'Civilization', kind: 'fill', crisp: true, defaultOpacity: 0.55, hint: 'The faith held in each place (blank: the old folk beliefs)', legend: { type: 'text', text: 'Each faith in its own colour. Uncoloured land keeps its folk beliefs. Faiths are founded by prophets in pious cities and spread by conversion, by states and along trade routes.' } },
+  { id: 'popDensity', name: 'Population density', group: 'Civilization', kind: 'fill', defaultOpacity: 0.75, hint: 'How many people live in each place', legend: { type: 'ramp', ramp: RAMP_POP, ticks: [0.01, 0.1, 1, 10, 100, 1000], label: 'People per km² (log scale)', format: (v) => (v < 1 ? `${v}` : fmtInt(v)) } },
+  { id: 'borders', name: 'Borders', group: 'Civilization', kind: 'line', defaultOpacity: 0.9, hint: 'The borders of states (and, fainter, of tribes)', legend: { type: 'glyphs', items: [{ shape: 'line', color: [0.98, 0.94, 0.82], name: 'Border of a state' }, { shape: 'line', color: [0.7, 0.66, 0.6], name: 'Edge of a band’s or tribe’s land' }] } },
+  { id: 'tradeRoutes', name: 'Trade routes', group: 'Civilization', kind: 'line', defaultOpacity: 0.9, hint: 'Routes between towns, with goods moving along them', legend: { type: 'glyphs', items: [{ shape: 'line', color: [1, 0.8, 0.35], name: 'Trade route (brighter = more trade; the dashes are goods on the move)' }, { shape: 'line', color: [0.45, 0.85, 1], name: 'Sea route' }] } },
+  { id: 'warFronts', name: 'War fronts', group: 'Civilization', kind: 'line', defaultOpacity: 1, hint: 'Borders between states at war', legend: { type: 'glyphs', items: [{ shape: 'line', color: [1, 0.25, 0.2], name: 'Front between two states at war' }] } },
+  { id: 'settlements', name: 'Settlements', group: 'Civilization', kind: 'glyph', defaultOpacity: 1, hint: 'Villages, towns, cities and metropolises by size, and the ruins of abandoned ones', legend: { type: 'glyphs', items: [
+    { shape: 'dot', color: [1, 0.97, 0.88], name: 'Settlement: bigger dot, bigger place (village · town · city · metropolis), in its state’s colour' },
+    { shape: 'dot', color: [1, 0.85, 0.3], name: 'Capital' }, { shape: 'dot', color: [0.55, 0.52, 0.5], name: 'Ruin (abandoned)' }] } },
+  { id: 'battles', name: 'Battles', group: 'Civilization', kind: 'glyph', defaultOpacity: 1, hint: 'Battles of the last 50 years (brightest: the most recent)', legend: { type: 'glyphs', items: [{ shape: 'cross', color: [1, 0.3, 0.22], name: 'A battle (fading over 50 years)' }] } },
+  { id: 'cityLights', name: 'City lights', group: 'Civilization', kind: 'shader', shaderBit: 4, defaultOpacity: 1, hint: 'Lights of towns and cities on the night side: firelight, then electric light with industry', legend: { type: 'text', text: 'On the night side: the glow of towns and cities, faint firelight at first and bright electric light once a people industrializes.' } },
+  { id: 'polityLabels', name: 'State names', group: 'Civilization', kind: 'label', defaultOpacity: 1, hint: 'The names of states on the map; click one for its record', legend: { type: 'text', text: 'The name of each state (chiefdom or greater) over its land, larger for greater states. Click a name for its record.' } },
   { id: 'currents', name: 'Ocean currents', group: 'Climate', kind: 'flow', defaultOpacity: 0.9, hint: 'Animated surface currents: wind-driven gyres', legend: { type: 'glyphs', items: [{ shape: 'line', color: [0.4, 0.85, 1.0], name: 'Surface current (up to ~2 m/s in boundary currents)' }] } },
 ];
 export const OVERLAY_BY_ID: Record<string, OverlayDef> = Object.fromEntries(OVERLAYS.map((o) => [o.id, o]));
@@ -125,10 +140,16 @@ export interface LayerState {
   /** Revision of the defaults this state has seen (older saved states get new default layers once). */
   rev?: number;
 }
-/** 2: "Life on the map" joined the defaults (session 4 review). */
-export const LAYERS_REV = 2;
+/** 2: "Life on the map" joined the defaults (session 4 review). 3: borders, settlements, city lights and state names (session 5). */
+export const LAYERS_REV = 3;
+/** Layers a saved state from before session 5 gets once (they draw nothing until there are peoples). */
+const REV3_LAYERS = ['borders', 'settlements', 'cityLights', 'polityLabels'];
 
-export const DEFAULT_LAYERS: LayerState = { base: 'natural', overlays: [{ id: 'rivers', opacity: 0.9 }, { id: 'lifeMarks', opacity: 1 }], view: 'globe', projection: 'equalEarth', flatLight: true, rev: LAYERS_REV };
+export const DEFAULT_LAYERS: LayerState = {
+  base: 'natural',
+  overlays: [{ id: 'rivers', opacity: 0.9 }, { id: 'lifeMarks', opacity: 1 }, { id: 'borders', opacity: 0.9 }, { id: 'settlements', opacity: 1 }, { id: 'cityLights', opacity: 1 }, { id: 'polityLabels', opacity: 1 }],
+  view: 'globe', projection: 'equalEarth', flatLight: true, rev: LAYERS_REV,
+};
 
 const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
 
@@ -177,16 +198,17 @@ export interface ActiveLayers {
   glyphs: { def: OverlayDef; opacity: number }[];
   flows: { def: OverlayDef; opacity: number }[];
   shaders: { def: OverlayDef; opacity: number }[];
+  labels: { def: OverlayDef; opacity: number }[];
   /** Overlays the tier's caps leave out, in the order they were dropped (the latest listed first). */
   hidden: string[];
 }
 
 /** The overlays that will actually draw: shader overlays are free; others take the first `cap` in registry order. */
 export function activeLayers(s: LayerState, caps: LayerCaps): ActiveLayers {
-  const out: ActiveLayers = { base: BASE_BY_ID[s.base], fills: [], lines: [], glyphs: [], flows: [], shaders: [], hidden: [] };
-  const bucket = { fill: out.fills, line: out.lines, glyph: out.glyphs, flow: out.flows, shader: out.shaders } as const;
-  const cap = { fill: caps.fills, line: caps.lines, glyph: caps.glyphs, flow: caps.flows, shader: 99 } as const;
-  const used = { fill: 0, line: 0, glyph: 0, flow: 0, shader: 0 };
+  const out: ActiveLayers = { base: BASE_BY_ID[s.base], fills: [], lines: [], glyphs: [], flows: [], shaders: [], labels: [], hidden: [] };
+  const bucket = { fill: out.fills, line: out.lines, glyph: out.glyphs, flow: out.flows, shader: out.shaders, label: out.labels } as const;
+  const cap = { fill: caps.fills, line: caps.lines, glyph: caps.glyphs, flow: caps.flows, shader: 99, label: 99 } as const;
+  const used = { fill: 0, line: 0, glyph: 0, flow: 0, shader: 0, label: 0 };
   // a base's implied overlays come first and sit outside the caps
   for (const im of out.base.implies ?? []) {
     const def = OVERLAY_BY_ID[im.id];
@@ -222,6 +244,10 @@ export const BUILTIN_PRESETS: readonly Preset[] = [
   { id: 'weather', name: 'Weather', builtin: true, state: P('relief', [['tempFill', 0.5], ['clouds', 0.8], ['wind']]) },
   { id: 'life', name: 'Life', builtin: true, state: P('relief', [['rivers'], ['richness', 0.75], ['lifeMarks']]) },
   { id: 'species', name: 'Species range', builtin: true, state: P('natural', [['rivers'], ['lifeMarks'], ['speciesRange', 0.8], ['speciesEdge']]) },
+  { id: 'political', name: 'Political', builtin: true, state: P('relief', [['rivers'], ['polities', 0.6], ['borders'], ['settlements'], ['warFronts'], ['battles'], ['polityLabels']]) },
+  { id: 'peoples', name: 'Peoples and tongues', builtin: true, state: P('relief', [['rivers'], ['languages', 0.6], ['borders'], ['settlements'], ['polityLabels']]) },
+  { id: 'faith', name: 'Faith and trade', builtin: true, state: P('relief', [['religions', 0.6], ['tradeRoutes'], ['settlements'], ['polityLabels']]) },
+  { id: 'night', name: 'Night lights', builtin: true, state: P('natural', [['cityLights'], ['settlements', 0.6]]) },
 ];
 
 export function presetState(p: Preset): LayerState {
@@ -243,6 +269,10 @@ export function loadLayerState(store: Reader): LayerState {
     // a state saved before life was drawn on the map gets the life layer once
     if (saved && typeof saved === 'object' && (saved.rev ?? 1) < 2 && Array.isArray(saved.overlays) && !saved.overlays.some((o) => o?.id === 'lifeMarks')) {
       saved.overlays = [...saved.overlays, { id: 'lifeMarks', opacity: 1 }];
+    }
+    // and one from before peoples gets the civilization defaults once
+    if (saved && typeof saved === 'object' && (saved.rev ?? 1) < 3 && Array.isArray(saved.overlays)) {
+      for (const id of REV3_LAYERS) if (!saved.overlays.some((o) => o?.id === id)) saved.overlays = [...saved.overlays, { id, opacity: OVERLAY_BY_ID[id].defaultOpacity }];
     }
     return normalizeLayers(saved);
   } catch {
@@ -290,7 +320,7 @@ export function withUserPreset(list: Preset[], name: string, state: LayerState):
 }
 
 /** The data the worker must send for a set of active layers. */
-export function layerRequest(a: ActiveLayers, species = -1): { fills: string[]; lines: string[]; glyphs: string[]; flows: string[]; species: number } {
+export function layerRequest(a: ActiveLayers, species = -1): { fills: string[]; lines: string[]; glyphs: string[]; flows: string[]; labels: string[]; species: number } {
   const usesSpecies = a.fills.some((f) => f.def.id === 'speciesRange') || a.lines.some((l) => l.def.id === 'speciesEdge');
   return {
     species: usesSpecies ? species : -1,
@@ -298,6 +328,7 @@ export function layerRequest(a: ActiveLayers, species = -1): { fills: string[]; 
     lines: a.lines.map((f) => f.def.id).filter((id) => id !== 'rivers'),
     glyphs: a.glyphs.map((f) => f.def.id),
     flows: a.flows.map((f) => f.def.id).filter((id) => id === 'currents'),
+    labels: a.labels.map((f) => f.def.id),
   };
 }
 

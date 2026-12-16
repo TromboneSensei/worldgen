@@ -121,10 +121,37 @@ function overlayRows(id: string, c: CellInfo): [string, string][] {
     case 'speciesEdge':
       if (!c.life || c.life.selectedDensity < 0) return [['Selected species', 'none: pick one in the Life panel']];
       return [['Selected species here', c.life.selectedDensity > 0 ? densityText(c.life.selectedDensity) : 'absent']];
+    case 'polities':
+    case 'borders':
+    case 'polityLabels':
+      if (!c.people) return [['State', noPeople(c)]];
+      return [['State', c.people.polity ? `${c.people.polity.name} (${c.people.level})` : 'none: stateless land']];
+    case 'cultures':
+      return [['People', c.people?.culture ? c.people.culture.name : noPeople(c)]];
+    case 'languages':
+      if (!c.people?.language) return [['Language', noPeople(c)]];
+      return [['Language', c.people.language.name], ...(c.people.word ? [['Local word', c.people.word] as [string, string]] : [])];
+    case 'religions':
+      return [['Faith', c.people ? (c.people.religion ? c.people.religion.name : 'folk beliefs') : noPeople(c)]];
+    case 'popDensity':
+      return [['People here', c.people ? `${Math.round(c.people.persons).toLocaleString('en-US')} (${peopleText(c.people.density)})` : noPeople(c)]];
+    case 'settlements':
+      return [['Settlement', c.people?.settlement ? `${c.people.settlement.name}, ${c.people.settlement.size}${c.people.settlement.pop ? ` of ${Math.round(c.people.settlement.pop).toLocaleString('en-US')}` : ''}` : 'none here']];
+    case 'tradeRoutes':
+      return [['Trade routes', c.people?.routes ? `${c.people.routes} through here` : 'none through here']];
+    case 'warFronts':
+    case 'battles':
+      return [['At war', c.people?.wars.length ? c.people.wars.map((x) => x.name).join(', ') : 'not now']];
+    case 'cityLights':
+      return [['Lights', c.people?.settlement && c.people.settlement.pop ? `${c.people.settlement.size}${c.people.era ? ` of the ${c.people.era} age` : ''}` : c.people ? 'dark countryside' : 'no people']];
     case 'currents':
       return c.isSea ? [['Current', c.currentSpeed > 0.01 ? `${c.currentSpeed.toFixed(2)} m/s toward ${compass(c.currentHeadingDeg)}` : 'slack water']] : [['Current', 'land']];
   }
   return [];
+}
+
+function noPeople(c: CellInfo): string {
+  return c.isSea ? 'sea' : 'no people here';
 }
 
 /** People per km², in words. */

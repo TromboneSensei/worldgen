@@ -72,7 +72,7 @@ interface Meta {
 
 type PolityMeta = Omit<Polity, 'tech'> & { tech: number[] };
 
-interface PeoplesMeta extends Omit<PeoplesState, 'pop' | 'owner' | 'culture' | 'settlement' | 'polities'> {
+interface PeoplesMeta extends Omit<PeoplesState, 'pop' | 'owner' | 'culture' | 'settlement' | 'religion' | 'polities'> {
   polities: (PolityMeta | null)[];
 }
 
@@ -181,6 +181,7 @@ export function serializeWorld(w: World): ArrayBuffer {
     arrays.push({ name: 'p.owner', type: 'u16', data: P.owner });
     arrays.push({ name: 'p.culture', type: 'u16', data: P.culture });
     arrays.push({ name: 'p.settlement', type: 'i32', data: P.settlement });
+    arrays.push({ name: 'p.religion', type: 'u16', data: P.religion });
   }
   const entries: ArrayEntry[] = [];
   let off = 0;
@@ -323,7 +324,7 @@ function loadLife(m: LifeMeta, a: Record<string, TypedArray>): LifeState {
 }
 
 function peoplesMeta(P: PeoplesState): PeoplesMeta {
-  const { pop: _p, owner: _o, culture: _c, settlement: _s, polities, ...rest } = P;
+  const { pop: _p, owner: _o, culture: _c, settlement: _s, religion: _r, polities, ...rest } = P;
   return { ...rest, polities: polities.map((p) => (p ? { ...p, tech: Array.from(p.tech) } : null)) };
 }
 
@@ -335,6 +336,11 @@ function loadPeoples(m: PeoplesMeta, a: Record<string, TypedArray>): PeoplesStat
     owner: a['p.owner'] as Uint16Array,
     culture: a['p.culture'] as Uint16Array,
     settlement: a['p.settlement'] as Int32Array,
-    polities: m.polities.map((p) => (p ? { ...p, tech: Uint32Array.from(p.tech) } : (null as unknown as Polity))),
+    // saves from before religion and trade (development builds of format 4) start without them
+    religion: (a['p.religion'] as Uint16Array) ?? new Uint16Array(a['p.pop'].length),
+    religions: m.religions ?? [null as unknown as PeoplesState['religions'][0]],
+    plagues: m.plagues ?? [null as unknown as PeoplesState['plagues'][0]],
+    routes: m.routes ?? [],
+    polities: m.polities.map((p) => (p ? { ...p, faith: p.faith ?? 0, tech: Uint32Array.from(p.tech) } : (null as unknown as Polity))),
   };
 }

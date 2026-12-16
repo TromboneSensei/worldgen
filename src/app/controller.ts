@@ -7,9 +7,9 @@ import { FORMAT_VERSION } from '../sim/serialize.ts';
 import { Globe } from '../render/globe.ts';
 import { activeLayers, layerCaps, layerRequest, saveLayerState, toggleOverlay, type LayerState } from '../render/layers.ts';
 import type { ActiveEntry } from '../render/overlays.ts';
-import type { FramePayload, FromSim, MeshRequest, MeshResult, ToSim } from '../worker/protocol.ts';
-import { SPEED_LABELS, SPEEDS } from '../worker/protocol.ts';
-import { eraOf, isMoment, maxSpeedIndex, momentLabel, slowFor } from './clock.ts';
+import type { FramePayload, FromSim, MeshRequest, MeshResult, PeopleKind, ToSim } from '../worker/protocol.ts';
+import { DEFAULT_SPEED_INDEX, SPEED_LABELS, SPEEDS } from '../worker/protocol.ts';
+import { HISTORIC_START_INDEX, eraOf, isMoment, maxSpeedIndex, minSpeedIndex, momentIndex, momentLabel, slowFor, type Era } from './clock.ts';
 import * as S from './store.ts';
 import { effectiveConfig, type Overrides } from './tiers.ts';
 import { probeDevice } from './probe.ts';
@@ -130,6 +130,7 @@ export class Controller {
       ice: act.shaders.find((l) => l.def.id === 'ice')?.opacity ?? 0,
       contours: act.shaders.find((l) => l.def.id === 'contours')?.opacity ?? 0,
     });
+    g.setCityLights(act.shaders.find((l) => l.def.id === 'cityLights')?.opacity ?? 0);
     g.setProjection(L.projection);
     g.setFlatLight(L.flatLight);
     g.setViewMode(L.view);
@@ -211,8 +212,12 @@ export class Controller {
         S.speciesRows.value = [];
         S.speciesDetail.value = null;
         S.tree.value = null;
+        S.peoplesIndex.value = null;
+        S.selectedEntity.value = null;
+        S.entityDetail.value = null;
+        S.mapLabels.value = [];
         S.moment.value = null;
-        this.wasSapient = false;
+        this.lastEra = null;
         this.alerts.reset();
         S.selectedCell.value = -1;
         S.cellInfo.value = null;
@@ -255,6 +260,11 @@ export class Controller {
           requestAnimationFrame(() => requestAnimationFrame(() => (S.bootMs.value = { ...S.bootMs.value, firstFrame: performance.now() - this.t0 })));
         }
         if (S.selectedCell.value >= 0 && now - this.inspectAt > 400) this.inspect(S.selectedCell.value);
+        S.mapLabels.value = msg.frame.labels ?? [];
+        if (S.selectedEntity.value && now - this.entityAt > 1200) {
+          this.entityAt = now;
+          this.requestEntity();
+        }
         if (S.selectedSpecies.value > 0 && now - this.detailAt > 1200) {
           this.detailAt = now;
           this.requestSpeciesDetail();
@@ -295,6 +305,20 @@ export class Controller {
       case 'speciesDetail':
         if (msg.detail && msg.detail.id === S.selectedSpecies.value) S.speciesDetail.value = msg.detail;
         return;
+      case 'peoples':
+        S.peoplesIndex.value = msg.index;
+        return;
+      case 'entity': {
+        const sel = S.selectedEntity.value;
+        if (msg.detail && sel && msg.detail.kind === sel.kind && msg.detail.id === sel.id) {
+          S.entityDetail.value = msg.detail;
+          if (this.flyOnEntity && msg.detail.focusCell >= 0) {
+            this.flyOnEntity = false;
+            this.flyTo?.(msg.detail.focusCell);
+          }
+        }
+        return;
+      }
       case 'saved':
       case 'cell':
       case 'fingerprint': {
@@ -372,6 +396,7 @@ export class Controller {
 
   newWorld(settings: WorldSettings): void {
     S.playing.value = false;
+    if (S.speedIndex.value < minSpeedIndex('deep')) S.speedIndex.value = DEFAULT_SPEED_INDEX;
     this.currentWorldId = null;
     this.currentCreatedAt = undefined;
     this.post({ type: 'newWorld', settings });
@@ -402,8 +427,8 @@ export class Controller {
 
   /** Sets the clock's speed, never past the era's cap (clock.ts). A person's choice ends a moment. */
   setSpeed(i: number, byMoment = false): void {
-    const cap = maxSpeedIndex(eraOf(S.frameStats.value?.life));
-    S.speedIndex.value = Math.max(0, Math.min(SPEEDS.length - 1, cap, i));
+    const era = this.era();
+    S.speedIndex.value = Math.max(minSpeedIndex(era), Math.min(SPEEDS.length - 1, maxSpeedIndex(era), i));
     if (!byMoment && S.moment.value) S.moment.value = null;
     this.post({ type: 'setSpeed', yearsPerSecond: SPEEDS[S.speedIndex.value] });
   }
@@ -413,7 +438,7 @@ export class Controller {
     if (!S.autoSlow.value || !S.playing.value) return;
     const e = [...events].reverse().find(isMoment);
     if (!e) return;
-    const r = slowFor(S.speedIndex.value, S.playing.value, performance.now(), momentLabel(e), S.moment.value);
+    const r = slowFor(S.speedIndex.value, S.playing.value, performance.now(), momentLabel(e), S.moment.value, momentIndex(this.era()));
     if (!r) return;
     S.moment.value = r.moment;
     if (r.index !== S.speedIndex.value) this.setSpeed(r.index, true);
@@ -427,18 +452,40 @@ export class Controller {
     this.setSpeed(m.resume, true);
   }
 
-  private wasSapient = false;
-  /** On the first mind the clock's ladder shortens; say why once. */
+  /** The clock's era, from the latest frame. */
+  era(): Era {
+    const st = S.frameStats.value;
+    return eraOf(st?.life, st?.peoples);
+  }
+
+  private lastEra: Era | null = null;
+  /** On the first mind the clock's ladder shortens, and on the first people it counts years; say why once. */
   private checkEra(): void {
-    const era = eraOf(S.frameStats.value?.life);
-    const sapient = era === 'sapient';
-    if (sapient && !this.wasSapient) {
+    const era = this.era();
+    const prev = this.lastEra;
+    this.lastEra = era;
+    if (prev === null || prev === era) {
+      // a world just loaded or made: keep the speed inside the era's ladder without a word
+      if (prev === null) {
+        let i = S.speedIndex.value;
+        if (era === 'historic' && i > maxSpeedIndex(era)) i = HISTORIC_START_INDEX;
+        if (era !== 'historic' && i < minSpeedIndex(era)) i = DEFAULT_SPEED_INDEX;
+        this.setSpeed(i, true);
+      }
+      return;
+    }
+    if (era === 'sapient') {
       const cap = maxSpeedIndex(era);
       if (S.speedIndex.value > cap) this.setSpeed(cap, true);
       if (S.moment.value && S.moment.value.resume > cap) S.moment.value = { ...S.moment.value, resume: cap };
       S.toast(`A mind has appeared. The clock now runs at most ${SPEED_LABELS[cap]}, so a people's history does not flash by in one frame.`, 9000);
+    } else if (era === 'historic') {
+      this.setSpeed(HISTORIC_START_INDEX, true);
+      if (S.moment.value) S.moment.value = { ...S.moment.value, resume: HISTORIC_START_INDEX };
+      S.toast(`The first people. History now runs a year at a time: ${SPEED_LABELS[minSpeedIndex(era)]} to ${SPEED_LABELS[maxSpeedIndex(era)]}.`, 9000);
+    } else {
+      this.setSpeed(S.speedIndex.value, true);
     }
-    this.wasSapient = sapient;
   }
 
   /** Asks the worker for the species list (arrives in S.speciesRows). */
@@ -472,6 +519,27 @@ export class Controller {
   }
   /** Fly to the next species record that arrives (set by selectSpecies). */
   flyOnDetail = false;
+
+  /** Asks for the Peoples browser's lists (arrive in S.peoplesIndex). */
+  requestPeoples(): void {
+    this.post({ type: 'peoples', reqId: this.reqId++ });
+  }
+  /** Selects a state, people, language, faith, settlement, war or plague; its record loads, and with `fly` the view goes there. */
+  selectEntity(kind: PeopleKind, id: number, fly = true): void {
+    const cur = S.selectedEntity.value;
+    if (!cur || cur.kind !== kind || cur.id !== id) S.entityDetail.value = null;
+    S.selectedEntity.value = { kind, id };
+    this.flyOnEntity = fly;
+    this.requestEntity();
+  }
+  requestEntity(): void {
+    const sel = S.selectedEntity.value;
+    if (sel) this.post({ type: 'entity', reqId: this.reqId++, kind: sel.kind, id: sel.id });
+  }
+  private flyOnEntity = false;
+  private entityAt = 0;
+  /** Set by the UI: flies the view to a cell. */
+  flyTo: ((cell: number) => void) | null = null;
   private detailAt = 0;
 
   private inspectAt = 0;

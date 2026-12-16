@@ -27,7 +27,7 @@ export const ALERT_BASALT_C = 2.5;
 /** Once-per-world milestones and world-changing events: always alert. */
 const ALWAYS = new Set<WorldEvent['type']>([
   'crust_solidified', 'oceans_formed', 'first_land_emerges', 'first_life', 'life_returned', 'first_land_life', 'first_animals',
-  'first_land_animals', 'first_flight', 'first_people', 'first_farming', 'first_city', 'world_death',
+  'first_land_animals', 'first_flight', 'first_people', 'first_farming', 'first_settlement', 'first_state', 'first_city', 'first_trade_route', 'world_death',
 ]);
 /** Recurring events worth an alert, subject to the cooldown. */
 const RECURRING = new Set<WorldEvent['type']>([
@@ -35,6 +35,8 @@ const RECURRING = new Set<WorldEvent['type']>([
   // life (session 4): a world sees a mass extinction every few hundred Myr, so at deep-time speed
   // they share the cooldown; adaptive radiations follow them and never alert
   'mass_extinction',
+  // peoples (session 5): plagues share the same cooldown
+  'plague',
 ]);
 
 /** 'always', 'cooldown' (alert only if none was shown recently) or 'never'. */

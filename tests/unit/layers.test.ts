@@ -81,7 +81,7 @@ describe('tier caps', () => {
       expect(a.lines.length).toBeLessThanOrEqual(caps.lines);
       expect(a.glyphs.length).toBeLessThanOrEqual(caps.glyphs);
       expect(a.flows.length).toBeLessThanOrEqual(caps.flows);
-      const drawn = a.fills.length + a.lines.length + a.glyphs.length + a.flows.length + a.shaders.length;
+      const drawn = a.fills.length + a.lines.length + a.glyphs.length + a.flows.length + a.shaders.length + a.labels.length;
       expect(drawn + a.hidden.length).toBe(OVERLAYS.length);
     }
     const phone = activeLayers(many, layerCaps('phone-low'));

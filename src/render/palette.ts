@@ -48,6 +48,12 @@ export const RAMP_FOOD: Ramp = {
   log: true,
   stops: [[0.01, 0.35, 0.22, 0.12], [0.1, 0.62, 0.45, 0.18], [1, 0.85, 0.75, 0.25], [10, 0.45, 0.78, 0.3], [60, 0.1, 0.55, 0.25]],
 };
+/** People per km² (log scale; from a few hunters to a city's hinterland). */
+export const RAMP_POP: Ramp = {
+  unit: 'people per km²',
+  log: true,
+  stops: [[0.01, 0.32, 0.27, 0.42], [0.1, 0.45, 0.35, 0.6], [1, 0.75, 0.45, 0.5], [10, 0.95, 0.6, 0.3], [100, 1.0, 0.85, 0.35], [1000, 1.0, 1.0, 0.8]],
+};
 export const RAMP_DENSITY: Ramp = {
   unit: '',
   stops: [[0, 0.30, 0.05, 0.45], [0.35, 0.72, 0.12, 0.42], [0.7, 0.98, 0.45, 0.12], [1, 1.0, 0.86, 0.2]],

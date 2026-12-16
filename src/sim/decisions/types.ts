@@ -25,6 +25,7 @@ export interface DecisionPayloads {
   makePeace: { target: number; terms: 'white' | 'cede' | 'tribute' };
   formAlliance: { target: number };
   tradeAgreement: { target: number };
+  adoptFaith: { religion: number };
   vassalize: { target: number };
   suppressRebellion: { province: number; force: number };
   moveCapital: { settlement: number };

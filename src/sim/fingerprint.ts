@@ -118,6 +118,7 @@ export function fingerprint(w: World): string {
     h.array(P.owner);
     h.array(P.culture);
     h.array(P.settlement);
+    h.array(P.religion);
     const cells = new Int32Array(P.polities.length);
     for (let c = 0; c < P.owner.length; c++) if (P.owner[c]) cells[P.owner[c]]++;
     for (let i = 1; i < P.polities.length; i++) {
@@ -132,6 +133,7 @@ export function fingerprint(w: World): string {
       h.f64(p.stability);
       h.f64(p.progress);
       h.word(p.target);
+      h.word(p.faith);
       for (let k = 0; k < p.tech.length; k++) h.word(p.tech[k]);
     }
     for (let i = 1; i < P.settlements.length; i++) h.f64(P.settlements[i].pop);
@@ -140,6 +142,10 @@ export function fingerprint(w: World): string {
     h.word(P.wars.length);
     h.word(P.battles.length);
     h.word(P.decisionSeq);
+    h.word(P.religions.length);
+    h.word(P.plagues.length);
+    h.word(P.routes.length);
+    for (const r of P.routes) (h.word(r.a), h.word(r.b), h.word(r.path.length));
   }
   return h.digest();
 }

@@ -913,13 +913,16 @@ in vec2 corner; // x: 0 = this vertex sits at pa, 1 = at pb; y: side -1 / +1
 in vec3 pa;
 in vec3 pb;
 in vec4 pcol;
+in vec4 pdash; // dashed layers (trade routes): distance along the route at pa (x) and pb (y), 1000 km
 uniform vec2 uViewport; // drawing buffer size, px
 uniform float uWidth; // line width, px
 uniform float uLift;
 out vec4 vColor;
 out float vSide;
 out vec3 vG;
+out float vDash;
 void main() {
+  vDash = corner.x < 0.5 ? pdash.x : pdash.y;
   vec3 self = corner.x < 0.5 ? pa : pb;
   vec3 oth = corner.x < 0.5 ? pb : pa;
   vec2 s0, s1;
@@ -963,13 +966,22 @@ export const LINE_FS = /* glsl */ `
 in vec4 vColor;
 in float vSide;
 in vec3 vG;
+in float vDash;
 out vec4 fragColor;
 uniform float uOpacity;
 uniform float uDimNight; // globe: dim the line on the night side a little
 uniform vec3 uSunDir;
 uniform float uNightFill;
+uniform float uDash; // > 0: moving dashes (goods travelling a trade route), at uDashTime
+uniform float uDashTime;
 void main() {
   float a = vColor.a * uOpacity * (1.0 - smoothstep(0.55, 1.0, abs(vSide)));
+  if (uDash > 0.5) {
+    // a dash every 150 km, moving 300 km a second along the route (both ways: half the dashes run back)
+    float ph = fract(vDash * 6.6667 - uDashTime * 2.0);
+    float back = fract(vDash * 6.6667 * 0.5 + uDashTime * 1.0 + 0.25);
+    a *= 0.3 + 0.7 * max(smoothstep(0.55, 0.7, ph) * (1.0 - smoothstep(0.85, 1.0, ph)), 0.6 * smoothstep(0.8, 0.9, back) * (1.0 - smoothstep(0.95, 1.0, back)));
+  }
   if (a < 0.01) discard;
   float day = mix(1.0, max(0.45, 1.4 * uNightFill) + (1.0 - max(0.45, 1.4 * uNightFill)) * smoothstep(-0.12, 0.2, dot(vG, uSunDir)), uDimNight);
   fragColor = vec4(vColor.rgb * day, a);

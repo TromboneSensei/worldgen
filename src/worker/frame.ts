@@ -8,6 +8,8 @@ import { RIVER_THRESHOLD } from '../sim/hydrology.ts';
 import type { World } from '../sim/world.ts';
 import { cellLife, lifeSummary } from './lifeinfo.ts';
 import { cellFood } from './foodview.ts';
+import { cityLightsOf } from './peopleview.ts';
+import { cellPeople, peoplesStats } from './peoplesinfo.ts';
 import { BOUNDARY } from '../sim/world.ts';
 import { era, geoDt } from '../sim/world.ts';
 import { fingerprint } from '../sim/fingerprint.ts';
@@ -33,6 +35,7 @@ export function buildFrame(w: World, perf: { tickMs: number; yearsPerSecond: num
   let aSum = 0;
   let alive = 0;
   for (let p = 0; p < w.tect.Pcap; p++) if (w.tect.alive[p]) alive++;
+  const lights = cityLightsOf(w);
   for (let c = 0; c < N; c++) {
     const o = c * 4;
     const h = E[c];
@@ -75,7 +78,7 @@ export function buildFrame(w: World, perf: { tickMs: number; yearsPerSecond: num
     texC[o] = f.biome[c];
     texC[o + 1] = Math.round(Math.min(1, Math.max(0, f.ice[c])) * 255);
     texC[o + 2] = f.plate[c];
-    texC[o + 3] = (f.crustType[c] === 1 ? 1 : 0) | (f.lake[c] > 0.5 ? 2 : 0) | (f.discharge[c] >= RIVER_THRESHOLD ? 4 : 0) | (cityLights(w, c) << 3);
+    texC[o + 3] = (f.crustType[c] === 1 ? 1 : 0) | (f.lake[c] > 0.5 ? 2 : 0) | (f.discharge[c] >= RIVER_THRESHOLD ? 4 : 0) | ((lights ? lights[c] : 0) << 3);
 
     extra[o] = f.cloud[c];
     extra[o + 1] = f.mana[c];
@@ -123,6 +126,7 @@ export function buildFrame(w: World, perf: { tickMs: number; yearsPerSecond: num
     tally: { ...w.tally },
     tickYears: geoDt(w),
     life: lifeSummary(w),
+    peoples: peoplesStats(w),
     fingerprint: fingerprint(w),
     tickMs: perf.tickMs,
     yearsPerSecond: perf.yearsPerSecond,
@@ -190,6 +194,7 @@ export function cellInfo(w: World, c: number, layers?: LayerBuilder, selectedSpe
     biomeWhy: biomeWhy(w, c, sea),
     life: cellLife(w, c, selectedSpecies),
     food: sea ? null : cellFood(w, c),
+    people: cellPeople(w, c),
     cell: c,
     latDeg: (g.lat[c] * 180) / Math.PI,
     lonDeg: (g.lon[c] * 180) / Math.PI,
@@ -213,13 +218,6 @@ export function cellInfo(w: World, c: number, layers?: LayerBuilder, selectedSpe
   };
 }
 
-/**
- * Night-side light of a cell, 0–31, in texC flags bits 3–7 (DESIGN.md §5). The hook for session 6:
- * nothing is lit until settlements exist, when this reads their population.
- */
-export function cityLights(_w: World, _c: number): number {
-  return 0;
-}
 
 /**
  * The life texture: per cell the dominant producer's pigment (sRGB) and, on land, the plant cover;

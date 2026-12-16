@@ -11,6 +11,7 @@ import { usableRoutes } from './food.ts';
 import { getCtx, paramsOf, type PeoplesCtx, type PolityParams } from './context.ts';
 import { settlementName } from './names.ts';
 import { actorKind } from './peoples.ts';
+import { routeCounts } from './exchange.ts';
 import { assertSettlementAllowed, buildFoundSettlement } from './settle.ts';
 import { LEVEL, SIZE, SIZE_MIN, VALUES, type PeoplesState, type Polity, type Settlement } from './state.ts';
 
@@ -55,7 +56,7 @@ export function settlementTotals(P: PeoplesState): SettlementTotals {
 }
 
 /** Urban-equivalent of a settlement at c for polity o (§3.7): u·density·catchment·attractiveness. */
-export function urbanEquivalent(w: World, P: PeoplesState, cx: PeoplesCtx, c: number, o: number, pp: PolityParams, capital: boolean): number {
+export function urbanEquivalent(w: World, P: PeoplesState, cx: PeoplesCtx, c: number, o: number, pp: PolityParams, capital: boolean, routes = 0): number {
   const g = w.grid;
   let sum = P.pop[c] * cx.areaKm[c], area = cx.areaKm[c];
   for (let q = g.nbrStart[c]; q < g.nbrStart[c + 1]; q++) {
@@ -65,7 +66,8 @@ export function urbanEquivalent(w: World, P: PeoplesState, cx: PeoplesCtx, c: nu
     area += cx.areaKm[n];
   }
   const dens = sum / area;
-  const attract = 1 + 0.3 * cx.river[c] + 0.3 * cx.coast[c] + (capital ? 0.5 : 0);
+  // a trade route brings goods and people: +0.15 a route, up to three
+  const attract = 1 + 0.3 * cx.river[c] + 0.3 * cx.coast[c] + (capital ? 0.5 : 0) + 0.15 * Math.min(3, routes);
   const u = URBAN_U[pp.era] * dens * CATCH_KM2[pp.era] * attract;
   // never more than most of the people around it
   return Math.min(u, 0.8 * sum);
@@ -99,6 +101,7 @@ export function settlementsTick(w: World, P: PeoplesState, cx: PeoplesCtx, dt: n
 }
 
 function updateSettlements(w: World, P: PeoplesState, cx: PeoplesCtx, dt: number): void {
+  const links = P.routes.length ? routeCounts(P) : null;
   for (let i = 1; i < P.settlements.length; i++) {
     const s = P.settlements[i];
     if (s.abandoned >= 0) continue;
@@ -111,7 +114,7 @@ function updateSettlements(w: World, P: PeoplesState, cx: PeoplesCtx, dt: number
       const pp = paramsOf(cx, p);
       canCity = pp.canCity;
       // without a food surplus here the place cannot feed a town: it dwindles
-      if (usableRoutes(cx.fp, c, pp.surplus)) target = urbanEquivalent(w, P, cx, c, o, pp, p.capital === i);
+      if (usableRoutes(cx.fp, c, pp.surplus)) target = urbanEquivalent(w, P, cx, c, o, pp, p.capital === i, links?.get(i) ?? 0);
     } else s.polity = 0;
     // settle toward the target over a few decades (growth) or a generation (decline)
     const k = target >= s.pop ? 0.1 : 0.05;

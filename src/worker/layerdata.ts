@@ -3,6 +3,7 @@
 // here feeds back into the world (so none of it is saved or fingerprinted).
 
 import { lifeMarks } from './lifeview.ts';
+import { peopleFill, peopleGlyphs, peopleLines } from './peopleview.ts';
 import { foodOf } from './foodview.ts';
 import { bestPotential } from '../sim/peoples/food.ts';
 import { BIOME } from '../sim/climate.ts';
@@ -235,6 +236,7 @@ export class LayerBuilder {
         return a;
       }
     }
+    if (peopleFill(w, id, put)) return a;
     return null;
   }
 
@@ -390,7 +392,7 @@ export class LayerBuilder {
     if (id === 'boundaries') return this.boundaries(w);
     if (id === 'speciesEdge') return this.speciesEdge(w);
     if (id === 'isotherms') return this.isotherms(w);
-    return null;
+    return peopleLines(w, id);
   }
 
   private boundaries(w: World): LineSet {
@@ -457,7 +459,7 @@ export class LayerBuilder {
       this.lifeMarksAt = this.now;
       return lifeMarks(w);
     }
-    return null;
+    return peopleGlyphs(w, id);
   }
 
   private plateArrows(w: World): GlyphSet {

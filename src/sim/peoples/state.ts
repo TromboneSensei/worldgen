@@ -70,6 +70,8 @@ export interface Polity {
   nextWar: number;
   /** Year of its last rebellion (a province broke away), or −1. */
   revoltAt: number;
+  /** State religion (religion id), or 0. */
+  faith: number;
 }
 
 export const SIZE = ['village', 'town', 'city', 'metropolis'] as const;
@@ -120,6 +122,54 @@ export interface Battle {
   victor: number;
 }
 
+/** A faith (§3.7 "Religion"): founded by a prophet in a pious city, spread by conversion, states and trade. */
+export interface Religion {
+  id: number;
+  name: NameRef;
+  born: number;
+  ended: number;
+  /** The faith it broke from in a schism, or 0. */
+  parent: number;
+  /** The culture of its founding city. */
+  culture: number;
+  /** Where it began (a cell: the prophet's city). */
+  hearth: number;
+  /** Doctrine values (VALUES order): the founding culture's plus noise. */
+  values: number[];
+  /** Year a large part of its faithful became cut off from the rest (a schism after 300 years), or −1. */
+  apartSince: number;
+}
+
+/** A trade route between two settlements (§3.7 "Trade"): a least-cost path; each town looks again every 25 years. */
+export interface TradeRoute {
+  a: number;
+  b: number;
+  /** pop_a·pop_b/dist²·complementarity (persons² per (100 km)², /1e6). */
+  value: number;
+  /** Cells from a's to b's. */
+  path: number[];
+  km: number;
+  since: number;
+  /** Which ends count it among their best partners: bit 1 a, bit 2 b (it ends when neither does). */
+  by: number;
+}
+
+/** An epidemic (§3.3 disaster table, "Plague"): spreads along trade routes for 5 years. */
+export interface Plague {
+  id: number;
+  name: NameRef;
+  start: number;
+  end: number;
+  /** Settlement where it broke out. */
+  origin: number;
+  /** Share of people it kills where it strikes. */
+  mortality: number;
+  /** Settlements struck, in order, with the year each was struck. */
+  hit: number[];
+  hitAt: number[];
+  deaths: number;
+}
+
 export interface PeoplesState {
   /** Persons per km² (f32). */
   pop: Float32Array;
@@ -129,12 +179,18 @@ export interface PeoplesState {
   culture: Uint16Array;
   /** Settlement id, or −1. */
   settlement: Int32Array;
+  /** Religion id, 0 for folk beliefs. */
+  religion: Uint16Array;
   cultures: Culture[];
   languages: Language[];
   polities: Polity[];
   settlements: Settlement[];
   wars: War[];
   battles: Battle[];
+  religions: Religion[];
+  plagues: Plague[];
+  /** The current trade routes, by (a, b) (not a history: they come and go). */
+  routes: TradeRoute[];
   /** Year the first people appeared. */
   since: number;
   ticks: number;
@@ -154,12 +210,16 @@ export function createPeoples(N: number, year: number): PeoplesState {
     owner: new Uint16Array(N),
     culture: new Uint16Array(N),
     settlement: new Int32Array(N).fill(-1),
+    religion: new Uint16Array(N),
     cultures: [null as unknown as Culture],
     languages: [null as unknown as Language],
     polities: [null as unknown as Polity],
     settlements: [null as unknown as Settlement],
     wars: [null as unknown as War],
     battles: [null as unknown as Battle],
+    religions: [null as unknown as Religion],
+    plagues: [null as unknown as Plague],
+    routes: [],
     since: year,
     ticks: 0,
     nextSlow: year + 100,

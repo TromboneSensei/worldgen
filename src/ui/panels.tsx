@@ -16,11 +16,13 @@ import {
 import { BRANCHES, ERAS, TECHS } from '../sim/tech/techs.ts';
 import { validateTechWeb } from '../sim/tech/techLogic.ts';
 import {
-  IconCopy, IconDice, IconDownload, IconGauge, IconGlobe, IconHelix, IconInfo, IconLayers, IconSave, IconScroll, IconSpark, IconTarget, IconTech, IconTrash, IconUpload,
+  IconCopy, IconDice, IconDownload, IconGauge, IconGlobe, IconHelix, IconInfo, IconPeoples, IconLayers, IconSave, IconScroll, IconSpark, IconTarget, IconTech, IconTrash, IconUpload,
 } from './icons.tsx';
 import type { WorldEvent } from '../sim/events.ts';
 import { VirtualList } from './VirtualList.tsx';
 import { LifePanel, SpeciesLinkButton, showSpecies } from './life.tsx';
+import { eventDetail, peopleEntityOf } from '../app/eventtext.ts';
+import { EntityLinkButton, PeoplesPanel, showEntity } from './peoples.tsx';
 
 export interface PanelDef {
   id: PanelId;
@@ -242,6 +244,19 @@ export function InspectorPanel() {
         <dt>Setting</dt><dd>{c.boundary}</dd>
         {(S.worldInfo.value?.magic ?? 0) > 0 && <><dt>Mana</dt><dd>{(c.mana * 100).toFixed(0)}%</dd></>}
       </dl>
+      {c.people && (
+        <>
+          <div class="section-title">People here</div>
+          <dl class="kv" data-testid="people-here">
+            <dt>People</dt><dd>{Math.round(c.people.persons).toLocaleString('en-US')} · {c.people.density < 10 ? c.people.density.toFixed(2) : Math.round(c.people.density)}/km²</dd>
+            {c.people.settlement && <><dt>{titleCase(c.people.settlement.size)}</dt><dd><EntityLinkButton l={c.people.settlement} /> <span class="muted">{Math.round(c.people.settlement.pop).toLocaleString('en-US')}</span></dd></>}
+            {c.people.polity && <><dt>{titleCase(c.people.level)}</dt><dd><EntityLinkButton l={c.people.polity} /></dd></>}
+            {c.people.culture && <><dt>People</dt><dd><EntityLinkButton l={c.people.culture} /></dd></>}
+            {c.people.language && <><dt>Language</dt><dd><EntityLinkButton l={c.people.language} />{c.people.word ? <span class="muted"> · {c.people.word}</span> : null}</dd></>}
+            {c.people.religion && <><dt>Faith</dt><dd><EntityLinkButton l={c.people.religion} /></dd></>}
+          </dl>
+        </>
+      )}
       {c.life && (
         <>
           <div class="section-title">Life here</div>
@@ -514,25 +529,6 @@ async function importFile(input: HTMLInputElement): Promise<void> {
   input.value = '';
 }
 
-/** A few words of an event's size, for the log row. */
-function eventDetail(e: WorldEvent): string {
-  const d = e.data;
-  switch (e.type) {
-    case 'impact': return ` · ${d.diameterKm} km body, ${d.craterKm} km crater${d.ocean ? ', at sea' : ''}`;
-    case 'supervolcano': return d.floodBasalt ? ` · flood basalt, VEI ${d.vei}` : ` · VEI ${d.vei}`;
-    case 'eruption': return ` · VEI ${d.vei}`;
-    case 'earthquake': return ` · M${d.magnitude}`;
-    case 'tsunami': return d.cause ? ` · from the ${d.cause}` : '';
-    case 'glaciation_began': return ` · ${Math.round(Number(d.iceShare) * 100)} % of land iced, CO₂ ${d.co2} ppm`;
-    case 'glaciation_ended': return ` · CO₂ ${d.co2} ppm`;
-    case 'first_life': case 'life_returned': case 'first_land_life': case 'first_animals': case 'first_land_animals': case 'first_flight': case 'sapience':
-      return d.name ? ` · ${d.name}` : '';
-    case 'mass_extinction': return ` · ${d.percent} % of species lost, ${d.survivors} survive`;
-    case 'adaptive_radiation': return ` · ${d.births} new species, mostly ${d.clade}`;
-    default: return '';
-  }
-}
-
 /** The species an event is about (its first species actor), or −1. */
 function speciesOf(e: WorldEvent): number {
   const a = e.actors.find((x) => x.kind === 'species');
@@ -557,7 +553,11 @@ export function EventsPanel() {
           render={(e) => (
             <>
               <span class="muted mono" style={{ minWidth: '74px', fontSize: '12px' }}>{formatYear(e.year)}</span>
-              {speciesOf(e) > 0 ? (
+              {peopleEntityOf(e) ? (
+                <button class="linkish" onClick={() => { const x = peopleEntityOf(e)!; showEntity(x.kind, x.id); }} title="Open its record and fly there">
+                  {titleCase(e.type)}{eventDetail(e)}
+                </button>
+              ) : speciesOf(e) > 0 ? (
                 <button class="linkish" onClick={() => showSpecies(speciesOf(e))} title="Show the species">
                   {titleCase(e.type)}{eventDetail(e)}
                 </button>
@@ -580,6 +580,7 @@ export const PANELS: Record<PanelId, PanelDef> = {
   world: { id: 'world', title: 'World', short: 'World', key: 'W', icon: IconGlobe, component: WorldPanel },
   layers: { id: 'layers', title: 'Layers', short: 'Layers', key: 'L', icon: IconLayers, component: LayersPanel },
   life: { id: 'life', title: 'Life', short: 'Life', key: 'B', icon: IconHelix, component: LifePanel },
+  peoples: { id: 'peoples', title: 'Peoples', short: 'Peoples', key: 'P', icon: IconPeoples, component: PeoplesPanel },
   events: { id: 'events', title: 'Events', short: 'Events', key: 'V', icon: IconScroll, component: EventsPanel },
   inspector: { id: 'inspector', title: 'Inspector', short: 'Inspect', key: 'I', icon: IconInfo, component: InspectorPanel },
   tech: { id: 'tech', title: 'Tech web', short: 'Tech', key: 'T', icon: IconTech, component: TechPanel, page: true, workspace: 'tech' },

@@ -407,6 +407,8 @@ kbd {
 .glyph-arrow::before { content: ''; position: absolute; right: -1px; top: 0; border-left: 7px solid var(--c); border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
 .glyph-triangle::before { content: ''; position: absolute; left: 4px; top: 0; border-bottom: 10px solid var(--c); border-left: 5px solid transparent; border-right: 5px solid transparent; }
 .glyph-dot::before { content: ''; position: absolute; left: 4px; top: 1px; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.glyph-cross::before, .glyph-cross::after { content: ''; position: absolute; left: 7px; top: -1px; width: 2.5px; height: 12px; background: var(--c); transform: rotate(45deg); }
+.glyph-cross::after { transform: rotate(-45deg); }
 .plate-list { display: grid; gap: 2px; }
 .this-layer + .this-layer { margin-top: 6px; }
 canvas.dragging.flat { cursor: grabbing; }
@@ -440,6 +442,27 @@ canvas.dragging.flat { cursor: grabbing; }
 }
 .world-label.sapient { color: #ffd34d; border-color: rgba(255, 211, 77, 0.55); font-size: 13px; }
 .world-label:hover, .world-label:focus-visible { background: rgba(20, 28, 44, 0.92); outline: none; border-color: currentColor; }
+/* state names: small caps over the land, centred on their point, no box */
+.polity-label {
+  position: absolute; left: 0; top: 0; pointer-events: auto; margin: 0; padding: 0 2px; border: 0; background: none; cursor: pointer;
+  font-family: inherit; font-weight: 700; font-variant: small-caps; white-space: nowrap; line-height: 1.3; translate: -50% -50%;
+  text-shadow: 0 0 3px rgba(0, 0, 0, 0.95), 0 0 8px rgba(0, 0, 0, 0.7);
+}
+.polity-label:hover, .polity-label:focus-visible { text-decoration: underline; outline: none; }
+/* the Peoples panel */
+.people-row { display: flex; align-items: center; gap: 8px; width: 100%; height: 100%; padding: 0 6px; background: none; border: 0; border-bottom: 1px solid var(--line); color: inherit; font: inherit; text-align: left; cursor: pointer; overflow: hidden; }
+.people-row:hover { background: rgba(255, 255, 255, 0.05); }
+.people-row span.grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.people-row.gone, .entity-link.gone, .linkish.gone { opacity: 0.6; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; vertical-align: baseline; border: 1px solid rgba(255, 255, 255, 0.3); }
+.entity-card .links { line-height: 1.7; }
+.lang-tree { list-style: none; margin: 0; padding: 0; }
+.lang-tree li.current { color: var(--accent); }
+.words { border-collapse: collapse; width: 100%; }
+.words th, .words td { text-align: left; padding: 2px 6px 2px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.words th { color: var(--muted); font-weight: 600; }
+.history, .tech-log { margin: 0; padding-left: 16px; }
+.history li, .tech-log li { margin: 2px 0; }
 .world-flash { position: fixed; inset: 0; pointer-events: none; z-index: 5; animation: world-flash 1.6s ease-out forwards; }
 .world-flash.extinction { background: radial-gradient(circle at 50% 50%, rgba(120, 70, 200, 0.0) 20%, rgba(40, 10, 60, 0.55) 100%); }
 .world-flash.sapientLost { background: radial-gradient(circle at 50% 50%, rgba(255, 60, 40, 0.0) 25%, rgba(120, 10, 10, 0.5) 100%); }

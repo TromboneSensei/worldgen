@@ -302,6 +302,11 @@ const SHAPES: Record<string, number[]> = {
     0.12, -0.26, 0.5, 0, 0.12, 0.26,
   ],
   triangle: [0.6, 0, -0.4, 0.5, -0.4, -0.5],
+  // crossed swords, roughly: an X of two bars (battles)
+  cross: [
+    -0.5, -0.38, -0.38, -0.5, 0.5, 0.38, -0.5, -0.38, 0.5, 0.38, 0.38, 0.5,
+    -0.5, 0.38, 0.38, -0.5, 0.5, -0.38, -0.5, 0.38, 0.5, -0.38, -0.38, 0.5,
+  ],
   // an octagon of radius 0.5: population hubs and forest canopies
   dot: (() => {
     const v: number[] = [];
@@ -312,10 +317,12 @@ const SHAPES: Record<string, number[]> = {
     return v;
   })(),
 };
+/** Line layers drawn as moving dashes (the distance along each route rides in the colour array). */
+const DASHED = new Set(['tradeRoutes']);
 /** Glyph shape of each glyph layer (arrows unless named here). */
-const SHAPE_OF: Record<string, string> = { volcanoes: 'triangle', lifeMarks: 'dot' };
+const SHAPE_OF: Record<string, string> = { volcanoes: 'triangle', lifeMarks: 'dot', settlements: 'dot', battles: 'cross' };
 /** Smallest drawn size of each layer's markers, in multiples of the line width (0: true size). */
-const MIN_PX: Record<string, number> = { lifeMarks: 1.6 };
+const MIN_PX: Record<string, number> = { lifeMarks: 1.6, settlements: 2.2, battles: 3 };
 
 interface GlyphMesh {
   main: THREE.Mesh;
@@ -348,6 +355,7 @@ export class OverlayRenderer {
   /** Pixel width of overlay lines (set from the device pixel ratio). */
   lineWidthPx = 2;
   private lineGen = new Map<string, LineSet>();
+  private dashTime = 0;
   private glyphGen = new Map<string, GlyphSet>();
 
   constructor(body: THREE.Group, uniforms: Uniforms) {
@@ -372,7 +380,7 @@ export class OverlayRenderer {
       glslVersion: THREE.GLSL3,
       vertexShader: LINE_VS,
       fragmentShader: LINE_FS,
-      uniforms: { ...this.uniforms, uOpacity: { value: opacity }, uWidth: { value: width }, uLift: { value: 0.0009 }, uDimNight: { value: 1 } },
+      uniforms: { ...this.uniforms, uOpacity: { value: opacity }, uWidth: { value: width }, uLift: { value: 0.0009 }, uDimNight: { value: 1 }, uDash: { value: 0 }, uDashTime: { value: 0 } },
       transparent: true,
       depthWrite: false,
     });
@@ -380,7 +388,10 @@ export class OverlayRenderer {
 
   /** True while something moves on its own (the globe keeps rendering). */
   get animating(): boolean {
-    return !this.reducedMotion && this.flows.size > 0 && this.cfg.flows.length > 0;
+    if (this.reducedMotion) return false;
+    if (this.flows.size > 0 && this.cfg.flows.length > 0) return true;
+    for (const id of DASHED) if (this.lineMeshes.has(id)) return true;
+    return false;
   }
 
   setConfig(cfg: OverlayConfig): void {
@@ -516,6 +527,8 @@ export class OverlayRenderer {
         // the colour of a segment is its first vertex's: stride 8 in the vertex-pair colour array
         const col = new THREE.InstancedInterleavedBuffer(set.col, 8, 1);
         geo.setAttribute('pcol', new THREE.InterleavedBufferAttribute(col, 4, 0));
+        // dashed layers keep the distance along the route in the second vertex's colour slot
+        geo.setAttribute('pdash', new THREE.InterleavedBufferAttribute(col, 4, 4));
         geo.instanceCount = segs;
         geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2);
         let mat = this.lineMats.get(id);
@@ -533,7 +546,8 @@ export class OverlayRenderer {
       }
       const m = this.lineMats.get(id)!;
       m.uniforms.uOpacity.value = cfg.opacity;
-      m.uniforms.uWidth.value = this.lineWidthPx;
+      m.uniforms.uWidth.value = this.lineWidthPx * (DASHED.has(id) ? 1.25 : 1);
+      m.uniforms.uDash.value = DASHED.has(id) && !this.reducedMotion ? 1 : 0;
     }
   }
 
@@ -650,6 +664,11 @@ export class OverlayRenderer {
 
   /** Called every rendered frame: moves the flows. */
   update(dt: number, view: FlowView): void {
+    this.dashTime += this.reducedMotion ? 0 : Math.min(dt, 0.1);
+    for (const id of DASHED) {
+      const m = this.lineMats.get(id);
+      if (m) m.uniforms.uDashTime.value = this.dashTime % 1000;
+    }
     if (this.flows.size === 0 || !this.grid) return;
     for (const fl of this.flows.values()) {
       if (fl.field) fl.update(dt, this.grid, view, !this.reducedMotion);

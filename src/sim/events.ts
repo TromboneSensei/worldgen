@@ -3,7 +3,7 @@
 
 export type EntityKind =
   | 'world' | 'plate' | 'species' | 'culture' | 'language' | 'religion' | 'polity'
-  | 'settlement' | 'person' | 'artifact' | 'ruin' | 'tech' | 'war' | 'battle';
+  | 'settlement' | 'person' | 'artifact' | 'ruin' | 'tech' | 'war' | 'battle' | 'plague';
 
 /** An entity: a per-kind integer serial, allocated in simulation order and never reused (DESIGN.md §2.6). */
 export interface EntityRef {
@@ -12,7 +12,7 @@ export interface EntityRef {
 }
 
 const KINDS: ReadonlySet<string> = new Set<EntityKind>([
-  'world', 'plate', 'species', 'culture', 'language', 'religion', 'polity', 'settlement', 'person', 'artifact', 'ruin', 'tech', 'war', 'battle',
+  'world', 'plate', 'species', 'culture', 'language', 'religion', 'polity', 'settlement', 'person', 'artifact', 'ruin', 'tech', 'war', 'battle', 'plague',
 ]);
 
 /** Text form of an entity reference, `kind:base36(id)` (saves, URLs, search, `{id}` tokens in text). */
@@ -82,7 +82,13 @@ export type EventType =
   | 'polity_absorbed'
   | 'polity_conquered'
   | 'rebellion'
-  | 'first_state';
+  | 'first_state'
+  | 'religion_founded'
+  | 'schism'
+  | 'faith_adopted'
+  | 'plague'
+  | 'plague_ended'
+  | 'first_trade_route';
 
 export interface WorldEvent {
   seq: number;

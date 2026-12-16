@@ -26,6 +26,7 @@ import { AFFIX } from '../lang/concepts.ts';
 import { LEVEL, LEVELS, VALUES, createPeoples, type Culture, type Level, type PeoplesState, type Polity } from './state.ts';
 import { settlementsTick, settlementTotals } from './settlements.ts';
 import { statesTick } from './states.ts';
+import { exchangeTick } from './exchange.ts';
 
 /** Persons in the first people (a band, §3.7). */
 export const FIRST_PEOPLE = 150;
@@ -183,7 +184,7 @@ function newPolity(w: World, P: PeoplesState, culture: number, parent: number, t
   const pol: Polity = {
     id, name: cu.name, level: LEVEL.band, culture, capital: 0, born: w.t, ended: -1, parent,
     tech, techLog, target: -1, progress: 0, treasury: 0, army: 0, stability: 0.7, exhaustion: 0, conquests: 0,
-    lowSince: -1, levelSince: w.t, failSince: -1, nextSettle: w.t, nextWar: w.t + 5 + (hash32(id, 0x77) % 10), revoltAt: -1,
+    lowSince: -1, levelSince: w.t, failSince: -1, nextSettle: w.t, nextWar: w.t + 5 + (hash32(id, 0x77) % 10), revoltAt: -1, faith: 0,
   };
   P.polities.push(pol);
   return pol;
@@ -216,6 +217,7 @@ export function peoplesTick(w: World, dt: number): void {
   if (crossed(10)) levels(w, P, cx, tot);
   research(w, P, cx, tot, dt);
   statesTick(w, P, cx, tot, dt, crossed);
+  exchangeTick(w, P, cx, tot, dt, crossed);
   languages(w, P);
   P.decisionSeq = cx.broker.getState().nextSeq;
   if (cx.broker.log.length > 4000) cx.broker.log.splice(0, cx.broker.log.length - 2000);
@@ -515,6 +517,7 @@ export function spawnDaughter(w: World, P: PeoplesState, p: Polity, cells: reado
   const tech = p.tech.slice();
   const log = p.techLog.filter((r) => r.method !== 'lost').map((r) => ({ tech: r.tech, year: w.t, method: 'initial' as const, source: p.id }));
   const d = newPolity(w, P, cu.id, p.id, tech, log);
+  d.faith = p.faith;
   for (const c of cells) {
     P.owner[c] = d.id;
     if (P.culture[c] === base.id) P.culture[c] = cu.id;

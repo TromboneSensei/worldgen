@@ -55,3 +55,5 @@ export const IconMushroom = (p: P) => <Svg {...p}><g><path d="M3.5 12a8.5 7 0 01
 export const IconButterfly = (p: P) => <Svg {...p}><g><path d="M12 8v11" /><path d="M12 10C9 4 3 4 3.5 8.5S9 13 12 12" /><path d="M12 10c3-6 9-6 8.5-1.5S15 13 12 12" /><path d="M12 13c-2.5 0-6 2-5 5s4.5 0 5-3M12 13c2.5 0 6 2 5 5s-4.5 0-5-3" /><path d="M12 8l-2-3M12 8l2-3" /></g></Svg>;
 export const IconKingdom = ({ k, size }: { k: number; size?: number }) =>
   k === 0 ? <IconMicrobe size={size} /> : k === 1 ? <IconLeaf size={size} /> : k === 2 ? <IconMushroom size={size} /> : <IconButterfly size={size} />;
+/** Peoples: a crown over a gathering. */
+export const IconPeoples = (p: P) => <Svg {...p}><g><path d="M7 9l2-4 3 3 3-3 2 4z" /><circle cx="8" cy="14" r="2" /><circle cx="16" cy="14" r="2" /><circle cx="12" cy="13" r="2.2" /><path d="M4 21c0-2.5 2-4 4-4M20 21c0-2.5-2-4-4-4M8 21c0-2.8 1.8-4.5 4-4.5s4 1.7 4 4.5" /></g></Svg>;

@@ -7,7 +7,7 @@ import { PRESET_SLIDERS, defaultSettings, seedFromEntropy, type WorldSettings } 
 import type { GlobeStats } from '../render/globe.ts';
 import { BUILTIN_PRESETS, DEFAULT_LAYERS, loadLayerState, loadUserPresets, normalizeLayers, type BaseId, type LayerState, type Preset } from '../render/layers.ts';
 import type { PlateInfo } from '../worker/protocol.ts';
-import type { CellInfo, FrameStats, SpeciesDetail, SpeciesRow, TreeData, WorldInfo } from '../worker/protocol.ts';
+import type { CellInfo, EntityDetail, FrameStats, MapLabel, PeopleKind, PeoplesIndex, SpeciesDetail, SpeciesRow, TreeData, WorldInfo } from '../worker/protocol.ts';
 import { DEFAULT_SPEED_INDEX } from '../worker/protocol.ts';
 import { eraLabel, formatRate, formatYear } from './format.ts';
 import { loadShell, type PanelId, type Shell, type WorkspaceId } from './shell.ts';
@@ -31,6 +31,11 @@ export const speciesRows = signal<SpeciesRow[]>([]);
 export const speciesDetail = signal<SpeciesDetail | null>(null);
 /** The whole tree of life, while the tree workspace is open. */
 export const tree = signal<TreeData | null>(null);
+/** Peoples (session 5): the browser's lists, the selected entity and its record, state names on the map. */
+export const peoplesIndex = signal<PeoplesIndex | null>(null);
+export const selectedEntity = signal<{ kind: PeopleKind; id: number } | null>(null);
+export const entityDetail = signal<EntityDetail | null>(null);
+export const mapLabels = signal<MapLabel[]>([]);
 export const hover = signal<{ x: number; y: number; cell: number } | null>(null);
 /** The layer state: one base map plus overlays with opacity, and the view (globe or flat map). */
 export const layers = signal<LayerState>(

@@ -32,7 +32,7 @@ export const ASSIMILATION = 0.04;
 
 const DISASTERS = new Set(['earthquake', 'tsunami', 'supervolcano', 'drought', 'impact', 'eruption']);
 
-function ctxOf(P: PeoplesState, p: Polity, extra: Record<string, number>): Record<string, number> {
+export function ctxOf(P: PeoplesState, p: Polity, extra: Record<string, number>): Record<string, number> {
   const cu = P.cultures[p.culture];
   const ctx: Record<string, number> = { level: p.level, ...extra };
   VALUES.forEach((v, k) => (ctx[v] = cu.values[k]));
@@ -109,7 +109,7 @@ export function atWar(P: PeoplesState, id: number): boolean {
 }
 
 /** Polities sharing a land border with each polity (ascending ids). */
-function neighbours(w: World, P: PeoplesState): Map<number, Set<number>> {
+export function neighbours(w: World, P: PeoplesState): Map<number, Set<number>> {
   const g = w.grid;
   const out = new Map<number, Set<number>>();
   for (let c = 0; c < g.N; c++) {
@@ -133,7 +133,7 @@ function overreach(cx: PeoplesCtx, tot: Totals, i: number, j: number, reach: num
   return Math.min(2, Math.max(0, ((tot.cells[i] + tot.cells[j]) * meanCell) / reach - 1));
 }
 
-const sortedIds = (s: Set<number> | undefined) => (s ? [...s].sort((a, b) => a - b) : []);
+export const sortedIds = (s: Set<number> | undefined) => (s ? [...s].sort((a, b) => a - b) : []);
 
 function transfer(w: World, P: PeoplesState, cells: readonly number[], to: number): void {
   for (const c of cells) {
@@ -425,7 +425,7 @@ function stability(w: World, P: PeoplesState, cx: PeoplesCtx, tot: Totals, dt: n
     }
     const persons = Math.max(1, tot.persons[i]);
     const pp = paramsOf(cx, p);
-    const legit = clamp(0.3 + 0.4 * Math.min(1, (w.t - p.levelSince) / 200) + (p.capital ? 0.1 : 0) + 0.1 * P.cultures[p.culture].values[7], 0, 1);
+    const legit = clamp(0.3 + 0.4 * Math.min(1, (w.t - p.levelSince) / 200) + (p.capital ? 0.1 : 0) + 0.1 * P.cultures[p.culture].values[7] + (p.faith ? 0.05 + 0.1 * P.cultures[p.culture].values[3] : 0), 0, 1);
     const inst = 10 * pp.inst + (pp.writing ? 0.3 : 0) + (p.level >= LEVEL.kingdom ? 0.2 : 0);
     const famine = hungry[i] / persons;
     const diversity = 1 - Math.min(1, own[i] / persons);

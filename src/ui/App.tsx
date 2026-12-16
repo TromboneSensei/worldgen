@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { controller } from '../app/controller.ts';
 import { formatElev } from '../app/format.ts';
-import { eraOf, maxSpeedIndex } from '../app/clock.ts';
+import { eraOf, maxSpeedIndex, minSpeedIndex } from '../app/clock.ts';
 import {
   RAIL_W, cardPlacement, clampDrawer, closePanel, isOpen, openDrawer, pinPanel, saveShellDebounced, toggleDrawer, type PanelId, type Shell, type WorkspaceId,
 } from '../app/shell.ts';
@@ -16,7 +16,7 @@ import {
   IconBack, IconClose, IconCopy, IconEye, IconExpand, IconFaster, IconGlobe, IconHelp, IconMore, IconPause, IconPin, IconPlay, IconSearch, IconSlower, IconSpark, IconStep, IconTree,
 } from './icons.tsx';
 import { PANELS, PanelBody, newRandomWorld, InspectorPanel } from './panels.tsx';
-import { WorldFlash, WorldLabels } from './world.tsx';
+import { PolityLabels, WorldFlash, WorldLabels } from './world.tsx';
 import { Workspace } from './workspace.tsx';
 import { Palette } from './palette.tsx';
 import { BASES, OVERLAY_KEY_ORDER, toggleOverlay, withBase } from '../render/layers.ts';
@@ -151,6 +151,7 @@ export function App() {
       };
   return (
     <>
+      <PolityLabels />
       <WorldLabels />
       <WorldFlash />
       {hidden ? (
@@ -278,7 +279,7 @@ function TopBar({ compact }: { compact: boolean }) {
 }
 
 // ------------------------------------------------------------------ rail (desktop)
-const RAIL: PanelId[] = ['world', 'layers', 'life', 'events', 'inspector', 'tech', 'saves', 'detail'];
+const RAIL: PanelId[] = ['world', 'layers', 'life', 'peoples', 'events', 'inspector', 'tech', 'saves', 'detail'];
 
 function Rail() {
   const sh = S.shell.value;
@@ -424,8 +425,9 @@ function InspectorCard() {
 function TimeBar({ compact }: { compact: boolean }) {
   const p = S.progress.value;
   const playing = S.playing.value;
-  const era = eraOf(S.frameStats.value?.life);
+  const era = eraOf(S.frameStats.value?.life, S.frameStats.value?.peoples);
   const cap = maxSpeedIndex(era);
+  const floor = minSpeedIndex(era);
   const m = S.moment.value;
   return (
     <footer class="timebar" aria-label="Time controls">
@@ -448,13 +450,13 @@ function TimeBar({ compact }: { compact: boolean }) {
       <button class="btn icon ghost" aria-label="Step one tick" title="Step (.)" onClick={() => controller.step()}>
         <IconStep />
       </button>
-      <button class="btn icon ghost" aria-label="Slower" title="Slower (−)" disabled={S.speedIndex.value === 0} onClick={() => controller.setSpeed(S.speedIndex.value - 1)}>
+      <button class="btn icon ghost" aria-label="Slower" title="Slower (−)" disabled={S.speedIndex.value <= floor} onClick={() => controller.setSpeed(S.speedIndex.value - 1)}>
         <IconSlower />
       </button>
-      <span class="speed-label" aria-live="polite" title={era === 'sapient' ? 'Simulation speed · capped while sapient life lives, so a people’s history does not pass in one frame' : 'Simulation speed'}>
+      <span class="speed-label" aria-live="polite" title={era === 'sapient' ? 'Simulation speed · capped while sapient life lives, so a people’s history does not pass in one frame' : era === 'historic' ? 'Simulation speed · history runs a year at a time' : 'Simulation speed'}>
         {SPEED_LABELS[S.speedIndex.value]}
       </span>
-      <button class="btn icon ghost" aria-label="Faster" title={S.speedIndex.value >= cap && era === 'sapient' ? 'Capped while sapient life lives' : 'Faster (+)'} disabled={S.speedIndex.value >= Math.min(cap, SPEEDS.length - 1)} onClick={() => controller.setSpeed(S.speedIndex.value + 1)}>
+      <button class="btn icon ghost" aria-label="Faster" title={S.speedIndex.value >= cap && era !== 'deep' ? (era === 'historic' ? 'History runs at most 1 kyr/s' : 'Capped while sapient life lives') : 'Faster (+)'} disabled={S.speedIndex.value >= Math.min(cap, SPEEDS.length - 1)} onClick={() => controller.setSpeed(S.speedIndex.value + 1)}>
         <IconFaster />
       </button>
       <button class={`btn ghost small auto-slow ${S.autoSlow.value ? 'on' : ''}`} aria-pressed={S.autoSlow.value} title="Slow down by itself for historic moments (a mass extinction, the first animals, the first mind)" onClick={() => (S.autoSlow.value = !S.autoSlow.value)}>
@@ -473,7 +475,7 @@ const MORE_PANELS: string[] = ['detail', 'tech', 'saves'];
 
 function NavBar() {
   const cur = S.sheet.value?.panel ?? S.page.value;
-  const items: (PanelId | 'more')[] = ['world', 'layers', 'life', 'events', 'more'];
+  const items: (PanelId | 'more')[] = ['world', 'layers', 'life', 'peoples', 'events', 'more'];
   // More is on while one of its panels or the tree is open: read from what is shown, so a page
   // closed by the back gesture never leaves it stuck on
   const moreOn = (cur !== null && MORE_PANELS.includes(cur)) || S.workspace.value === 'tree';
@@ -600,7 +602,7 @@ function Page({ id }: { id: PanelId }) {
 const SHORTCUTS: [string, string][] = [
   ['Space', 'Play / pause'], ['+ / −', 'Faster / slower'], ['.', 'Step one tick'], ['N', 'New random world'],
   ['Ctrl+K', 'Find anything: panels, maps, layers, actions, species'], ['Shift+click a tool', 'Keep a second panel open on the right'],
-  ['W', 'World'], ['L', 'Layers'], ['B', 'Life'], ['Shift+B', 'Tree of life'], ['V', 'Events'], ['I', 'Inspector in a drawer'], ['T', 'Tech web'], ['S', 'Saved worlds'], ['D', 'Device detail & performance'],
+  ['W', 'World'], ['L', 'Layers'], ['B', 'Life'], ['Shift+B', 'Tree of life'], ['P', 'Peoples'], ['V', 'Events'], ['I', 'Inspector in a drawer'], ['T', 'Tech web'], ['S', 'Saved worlds'], ['D', 'Device detail & performance'],
   ['F', 'Hide all controls: just the world'], ['G', 'Focus the globe (for the arrow keys)'], ['1–9', 'Base map (Natural, Elevation, Relief, Ocean depth, Temperature, Rain, Biomes, Climate zones, Plates)'], ['Shift+1–9', 'Toggle an overlay (rivers, lakes, ice, contours, boundaries, wind, currents, isotherms, clouds)'], ['M', 'Globe / flat map'], ['O', 'Drain the oceans'], ['E / Shift+E', 'More / less height'],
   ['Arrows', 'Move across the globe or map (focused)'], ['PgUp / PgDn', 'Zoom'], ['U / Shift+U', 'North up / north up and level (flat map: reset the view)'], ['?', 'This help'], ['Esc', 'Close'],
 ];
@@ -705,6 +707,7 @@ function useKeyboard(): void {
       else if (k === 'v' || k === 'V') togglePanelUi('events');
       else if (k === 's' || k === 'S') togglePanelUi('saves');
       else if (k === 'b') togglePanelUi('life');
+      else if (k === 'p') togglePanelUi('peoples');
       else if (k === 'B') S.workspace.value === 'tree' ? closeWorkspace() : openWorkspace('tree');
       else if (k === 'f' || k === 'F') toggleChrome();
       else if (k === 'g' || k === 'G') document.getElementById('globe')?.focus();

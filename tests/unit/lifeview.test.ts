@@ -143,9 +143,13 @@ describe('the life layer joins saved layer settings once', () => {
   });
   it('is added to settings saved before it existed, and stays off once turned off', () => {
     const old = loadLayerState(store({ base: 'natural', overlays: [{ id: 'rivers', opacity: 1 }] }));
-    expect(old.overlays.map((o) => o.id)).toEqual(['rivers', 'lifeMarks']);
-    expect(old.rev).toBe(2);
+    // settings from before rev 2 gain the life marks, and (rev 3) the civilization defaults
+    expect(old.overlays.map((o) => o.id)).toEqual(['rivers', 'lifeMarks', 'borders', 'settlements', 'cityLights', 'polityLabels']);
+    expect(old.rev).toBe(3);
     const off = loadLayerState(store({ ...old, overlays: [{ id: 'rivers', opacity: 1 }] }));
     expect(off.overlays.map((o) => o.id)).toEqual(['rivers']);
+    // rev-2 settings gain only the civilization defaults, once
+    const rev2 = loadLayerState(store({ base: 'natural', rev: 2, overlays: [{ id: 'rivers', opacity: 1 }] }));
+    expect(rev2.overlays.map((o) => o.id)).toEqual(['rivers', 'borders', 'settlements', 'cityLights', 'polityLabels']);
   });
 });

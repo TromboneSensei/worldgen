@@ -674,6 +674,12 @@ export class Globe {
   }
 
   /** Test hook: light every land point on the night side, as if covered in cities. */
+  /** City lights on the night side (the 'cityLights' layer's opacity; 0 hides them). */
+  setCityLights(v: number): void {
+    this.uniforms.uCityLights.value = v;
+    this.kick();
+  }
+
   setLightsTest(v: boolean): void {
     this.uniforms.uLightsTest.value = v ? 1 : 0;
     this.kick();

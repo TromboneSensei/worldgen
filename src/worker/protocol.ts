@@ -10,10 +10,13 @@ export function texHeight(count: number): number {
   return Math.max(1, Math.ceil(count / TEX_WIDTH));
 }
 
-/** Year-per-second speed ladder used by the time controls. `Infinity` = as fast as possible. */
-export const SPEEDS = [1e5, 1e6, 5e6, 2e7, 5e7, 1e8, Infinity] as const;
-export const SPEED_LABELS = ['100 kyr/s', '1 Myr/s', '5 Myr/s', '20 Myr/s', '50 Myr/s', '100 Myr/s', 'Max'];
-export const DEFAULT_SPEED_INDEX = 3;
+/**
+ * Year-per-second speed ladder used by the time controls. `Infinity` = as fast as possible.
+ * The first five steps are the historic era's (a people's year is one tick, app/clock.ts).
+ */
+export const SPEEDS = [1, 10, 50, 200, 1000, 1e5, 1e6, 5e6, 2e7, 5e7, 1e8, Infinity] as const;
+export const SPEED_LABELS = ['1 yr/s', '10 yr/s', '50 yr/s', '200 yr/s', '1 kyr/s', '100 kyr/s', '1 Myr/s', '5 Myr/s', '20 Myr/s', '50 Myr/s', '100 Myr/s', 'Max'];
+export const DEFAULT_SPEED_INDEX = 8;
 
 export interface WorldInfo {
   name: string;
@@ -56,9 +59,27 @@ export interface FrameStats {
   /** Life now: living species, species ever, oxygen (share of Earth's), living species per kingdom. */
   /** sapient: living sapient species; sapientEver: a species has ever become sapient. */
   life: { alive: number; ever: number; o2: number; kingdoms: number[]; sapient: number; sapientEver: boolean } | null;
+  /** Peoples now (null before the first people): persons, living peoples and states, settlements by size, … */
+  peoples: PeoplesStats | null;
   fingerprint: string;
   tickMs: number; // mean wall time per tick over the last second (driver measurement)
   yearsPerSecond: number; // achieved rate
+}
+
+export interface PeoplesStats {
+  since: number;
+  persons: number;
+  /** Living polities by level (band … empire). */
+  levels: number[];
+  /** Living settlements by size (village, town, city, metropolis). */
+  sizes: number[];
+  languages: number;
+  religions: number;
+  wars: number;
+  routes: number;
+  /** Highest tech era reached by any people (0 stone … 7 future). */
+  era: number;
+  eraName: string;
 }
 
 /** One rendered state of the world. Arrays are texture-ready (TEX_WIDTH-wide, RGBA). */
@@ -78,6 +99,20 @@ export interface FramePayload {
   beacons?: LifeBeacon[];
   /** Notable species that died since the last frame. */
   cues?: LifeCue[];
+  /** State names to pin on the map (with the 'polityLabels' layer). */
+  labels?: MapLabel[];
+}
+
+/** A name pinned to the map: a state over its land. */
+export interface MapLabel {
+  kind: 'polity';
+  id: number;
+  name: string;
+  /** Unit direction (planet frame) of the label's anchor. */
+  dir: [number, number, number];
+  /** 0 chiefdom … 3 empire: label size. */
+  rank: number;
+  color: [number, number, number];
 }
 
 /** A species followed on the globe: every sapient species, and the selected one (lifeview.ts). */
@@ -105,6 +140,8 @@ export interface LayerRequest {
   glyphs: string[];
   /** 'currents' needs the worker's solver; the wind is already in `extra`. */
   flows: string[];
+  /** Map labels ('polityLabels'). */
+  labels?: string[];
   /** The selected species (for its range layers), or −1. */
   species?: number;
   /** The selected species to follow with a beacon whatever layers are on (§3.6b), or −1. */
@@ -272,6 +309,8 @@ export interface CellInfo {
   life: CellLife | null;
   /** What people could live on here (null at sea, on ice, before life). */
   food: CellFood | null;
+  /** Who lives here (null before the first people, or where no one lives). */
+  people: CellPeople | null;
 }
 
 /** Food potential of a place (sim/peoples/food.ts): persons per km² by route, and the bases in reach. */
@@ -304,7 +343,9 @@ export type ToSim =
   | { type: 'fingerprint'; reqId: number }
   | { type: 'species'; reqId: number }
   | { type: 'speciesDetail'; reqId: number; id: number }
-  | { type: 'tree'; reqId: number };
+  | { type: 'tree'; reqId: number }
+  | { type: 'peoples'; reqId: number }
+  | { type: 'entity'; reqId: number; kind: PeopleKind; id: number };
 
 export type FromSim =
   | { type: 'ready'; helpers: number }
@@ -321,6 +362,8 @@ export type FromSim =
   | { type: 'species'; reqId: number; year: number; rows: SpeciesRow[] }
   | { type: 'speciesDetail'; reqId: number; detail: SpeciesDetail | null }
   | { type: 'tree'; reqId: number; tree: TreeData | null }
+  | { type: 'peoples'; reqId: number; index: PeoplesIndex | null }
+  | { type: 'entity'; reqId: number; detail: EntityDetail | null }
   | { type: 'error'; message: string };
 
 export interface MeshRequest {
@@ -365,4 +408,152 @@ export interface TreeData {
   /** log10 of the peak population. */
   peak: Float32Array;
   names: string[];
+}
+
+// ------------------------------------------------------------------ peoples (session 5)
+export type PeopleKind = 'polity' | 'culture' | 'language' | 'religion' | 'settlement' | 'war' | 'plague';
+/** An entity named in a list or a link. */
+export interface EntityLink {
+  kind: PeopleKind | 'species';
+  id: number;
+  name: string;
+  alive: boolean;
+}
+export interface PolityRow {
+  id: number;
+  name: string;
+  gloss: string;
+  level: number;
+  persons: number;
+  cells: number;
+  capital: string;
+  born: number;
+  ended: number;
+  color: [number, number, number];
+  culture: string;
+  language: string;
+  faith: string;
+  era: number;
+  atWar: boolean;
+}
+export interface SettlementRow {
+  id: number;
+  name: string;
+  gloss: string;
+  pop: number;
+  size: number;
+  polity: string;
+  polityId: number;
+  founded: number;
+  abandoned: number;
+  capital: boolean;
+  cell: number;
+}
+export interface LanguageRow {
+  id: number;
+  name: string;
+  parent: number;
+  proto: number;
+  family: string;
+  born: number;
+  ended: number;
+  speakers: number;
+  changes: number;
+}
+export interface ReligionRow {
+  id: number;
+  name: string;
+  gloss: string;
+  parent: number;
+  born: number;
+  ended: number;
+  followers: number;
+  states: number;
+}
+export interface CultureRow {
+  id: number;
+  name: string;
+  gloss: string;
+  persons: number;
+  language: string;
+  born: number;
+  ended: number;
+}
+export interface WarRow {
+  id: number;
+  name: string;
+  attacker: string;
+  defender: string;
+  start: number;
+  end: number;
+  battles: number;
+  outcome: string;
+}
+export interface PlagueRow {
+  id: number;
+  name: string;
+  start: number;
+  end: number;
+  origin: string;
+  deaths: number;
+  places: number;
+  mortality: number;
+}
+/** Everything the Peoples browser lists. */
+export interface PeoplesIndex {
+  year: number;
+  polities: PolityRow[];
+  settlements: SettlementRow[];
+  languages: LanguageRow[];
+  religions: ReligionRow[];
+  cultures: CultureRow[];
+  wars: WarRow[];
+  plagues: PlagueRow[];
+}
+/** A language's record: its family tree, words now, then and in its kin, and its sound changes. */
+export interface LanguageView {
+  tree: { id: number; name: string; parent: number; born: number; ended: number; depth: number; speakers: number }[];
+  words: { concept: string; now: string; ipa: string; proto: string; kin: { lang: string; form: string }[] }[];
+  changes: { year: number; name: string; text: string; inherited: boolean }[];
+  consonants: string;
+  vowels: string;
+  order: string;
+}
+/** One entity's record: facts, links, its history in events, where it is (to fly to). */
+export interface EntityDetail {
+  kind: PeopleKind;
+  id: number;
+  name: string;
+  gloss: string;
+  /** What it is, in a few words ("Kingdom", "City", "Language", …). */
+  title: string;
+  alive: boolean;
+  color: [number, number, number] | null;
+  facts: [string, string][];
+  links: { label: string; items: EntityLink[] }[];
+  focusCell: number;
+  /** Events about it, newest first (at most 40). */
+  history: WorldEvent[];
+  language?: LanguageView;
+  /** Techs known, in the order learned (polities). */
+  techs?: { name: string; year: number; method: string }[];
+}
+/** Peoples at an inspected place. */
+export interface CellPeople {
+  persons: number;
+  density: number;
+  polity: EntityLink | null;
+  level: string;
+  culture: EntityLink | null;
+  language: EntityLink | null;
+  religion: EntityLink | null;
+  settlement: (EntityLink & { pop: number; size: string }) | null;
+  /** The word for this place's landscape in the local language ("river": "tevu"). */
+  word: string;
+  /** Wars its state is fighting now. */
+  wars: EntityLink[];
+  /** Trade routes ending at this place's settlement or passing through it. */
+  routes: number;
+  /** Its state's technological age ('' when stateless). */
+  era: string;
 }
