@@ -42,6 +42,12 @@ export const RAMP_RICHNESS: Ramp = {
   stops: [[1, 0.27, 0.0, 0.33], [4, 0.23, 0.32, 0.55], [12, 0.13, 0.57, 0.55], [30, 0.37, 0.79, 0.38], [80, 0.99, 0.91, 0.14]],
 };
 /** A species' density relative to its densest place (0..1 of a 1000-fold log span; inferno-like). */
+/** People a place could feed, persons per km² (food potential, §3.7): foragers' thin spread to farmland. */
+export const RAMP_FOOD: Ramp = {
+  unit: 'people per km²',
+  log: true,
+  stops: [[0.01, 0.35, 0.22, 0.12], [0.1, 0.62, 0.45, 0.18], [1, 0.85, 0.75, 0.25], [10, 0.45, 0.78, 0.3], [60, 0.1, 0.55, 0.25]],
+};
 export const RAMP_DENSITY: Ramp = {
   unit: '',
   stops: [[0, 0.30, 0.05, 0.45], [0.35, 0.72, 0.12, 0.42], [0.7, 0.98, 0.45, 0.12], [1, 1.0, 0.86, 0.2]],

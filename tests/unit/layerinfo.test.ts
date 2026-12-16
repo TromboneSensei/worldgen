@@ -43,3 +43,19 @@ describe('"this layer" inspector rows', () => {
     expect(thisLayerSections(cell({ windE: 0.1, windN: 0.1 }), normalizeLayers({ base: 'natural', overlays: [{ id: 'wind', opacity: 1 }] })).flatMap((x) => x.rows).find(([k]) => k === 'Wind')![1]).toBe('calm');
   });
 });
+
+describe('food for people rows', () => {
+  it('names each route, its capacity and whether a settlement could start', async () => {
+    const { foodRows } = await import('../../src/app/layerinfo.ts');
+    const life = { richness: 3 } as CellInfo['life'];
+    expect(foodRows(cell({ isSea: true }))).toEqual([['Food for people', 'sea']]);
+    expect(foodRows(cell({ life: null, food: null }))[0][1]).toBe('no life yet');
+    const forageOnly = foodRows(cell({ life, food: { forage: 0.04, farm: 0, herd: 0, fish: 0, farming: false, herding: false, fishing: false, crops: 1, herds: 0, catches: 0 } }));
+    expect(forageOnly[0]).toEqual(['Foraging could feed', '1 person per 25 km²']);
+    expect(forageOnly.find(([k]) => k === 'Farming')![1]).toMatch(/needs two/);
+    expect(forageOnly.at(-1)![1]).toMatch(/^no:/);
+    const farm = foodRows(cell({ life, food: { forage: 0.04, farm: 24, herd: 0, fish: 0.2, farming: true, herding: false, fishing: true, crops: 3, herds: 0, catches: 2 } }));
+    expect(farm.find(([k]) => k === 'Farming')![1]).toBe('24 people per km² (3 crop species in reach)');
+    expect(farm.at(-1)![1]).toBe('yes, once its people learn farming or fishing');
+  });
+});

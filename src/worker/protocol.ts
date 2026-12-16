@@ -270,6 +270,22 @@ export interface CellInfo {
   biomeWhy: string;
   /** Life here (null before the first life). */
   life: CellLife | null;
+  /** What people could live on here (null at sea, on ice, before life). */
+  food: CellFood | null;
+}
+
+/** Food potential of a place (sim/peoples/food.ts): persons per km² by route, and the bases in reach. */
+export interface CellFood {
+  forage: number;
+  farm: number;
+  herd: number;
+  fish: number;
+  farming: boolean;
+  herding: boolean;
+  fishing: boolean;
+  crops: number;
+  herds: number;
+  catches: number;
 }
 
 export type ToSim =

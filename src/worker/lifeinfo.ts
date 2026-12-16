@@ -6,6 +6,7 @@ import {
   BIOCHEM_NAMES, END, END_TEXT, HIST, KINGDOM, KINGDOM_SINGULAR, ORIGIN, ORIGIN_TEXT, REALM, REALM_HAB, REALM_NAMES, TROPH, TROPH_NAMES, hsvToRgb,
 } from '../sim/life/species.ts';
 import { planName } from '../sim/life/names.ts';
+import { isCatch, isCrop, isHerd } from '../sim/peoples/food.ts';
 import type { LifeState } from '../sim/life/state.ts';
 import { geoDt, type World } from '../sim/world.ts';
 import type { CellLife, SpeciesDetail, SpeciesLink, SpeciesRow, TreeData } from './protocol.ts';
@@ -83,14 +84,14 @@ export function domesticFlags(L: LifeState, s: number): string[] {
   const sp = L.sp;
   const k = sp.kingdom[s], r = sp.realm[s], t = sp.troph[s], M = sp.logM[s], d = sp.domest[s], soc = sp.social[s];
   const out: string[] = [];
-  if (k === KINGDOM.plant && r === REALM.land && d >= 0.45 && M >= -2 && M <= 2.5) out.push('Crop: could be gathered and then farmed');
+  if (isCrop(sp, s)) out.push('Crop: could be gathered and then farmed');
   if (k === KINGDOM.plant && r === REALM.land && M > 2.5) out.push('Timber');
   if (k === KINGDOM.fungus && d >= 0.5) out.push('Edible fungus: could be cultivated');
-  if (k === KINGDOM.animal && r === REALM.land && (t === TROPH.herbivore || t === TROPH.omnivore) && d >= 0.5 && soc >= 0.45 && M >= 0.5 && M <= 3.3) {
+  if (isHerd(sp, s)) {
     out.push('Herd animal: could be kept for food');
     if (M >= 2.2) out.push('Large enough to ride or pull loads');
   }
-  if (k === KINGDOM.animal && (r === REALM.marine || r === REALM.fresh) && M >= -1.5 && M <= 2.5 && t !== TROPH.apex) out.push('Food catch: could be fished');
+  if (isCatch(sp, s)) out.push('Food catch: could be fished');
   if (k === KINGDOM.animal && r === REALM.air && d >= 0.5 && M <= 1) out.push('Could be kept for eggs or messages');
   if (k === KINGDOM.animal && (t === TROPH.carnivore || t === TROPH.omnivore) && d >= 0.6 && soc >= 0.5 && M >= 0 && M <= 2) out.push('Companion: could be tamed to hunt or guard');
   if (k === KINGDOM.animal && t === TROPH.apex && M >= 1.5) out.push('Dangerous to people');

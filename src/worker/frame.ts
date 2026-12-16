@@ -7,6 +7,7 @@ import { headingOf, plateMotion, type LayerBuilder } from './layerdata.ts';
 import { RIVER_THRESHOLD } from '../sim/hydrology.ts';
 import type { World } from '../sim/world.ts';
 import { cellLife, lifeSummary } from './lifeinfo.ts';
+import { cellFood } from './foodview.ts';
 import { BOUNDARY } from '../sim/world.ts';
 import { era, geoDt } from '../sim/world.ts';
 import { fingerprint } from '../sim/fingerprint.ts';
@@ -188,6 +189,7 @@ export function cellInfo(w: World, c: number, layers?: LayerBuilder, selectedSpe
     isSea: sea,
     biomeWhy: biomeWhy(w, c, sea),
     life: cellLife(w, c, selectedSpecies),
+    food: sea ? null : cellFood(w, c),
     cell: c,
     latDeg: (g.lat[c] * 180) / Math.PI,
     lonDeg: (g.lon[c] * 180) / Math.PI,

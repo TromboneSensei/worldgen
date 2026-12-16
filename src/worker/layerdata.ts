@@ -3,12 +3,14 @@
 // here feeds back into the world (so none of it is saved or fingerprinted).
 
 import { lifeMarks } from './lifeview.ts';
+import { foodOf } from './foodview.ts';
+import { bestPotential } from '../sim/peoples/food.ts';
 import { BIOME } from '../sim/climate.ts';
 import { solveCurrents } from '../sim/currents.ts';
 import { getGrid, locate, type Grid } from '../sim/grid.ts';
 import { BOUNDARY, type World } from '../sim/world.ts';
 import {
-  BIOME_COLORS, BOUNDARY_COLORS, CRUST_COLORS, PLATE_COLORS, RAMP_DENSITY, RAMP_RAIN, RAMP_RICHNESS, RAMP_TEMP, TROPH_COLORS, ZONE_COLORS, ZONE_NAMES, climateZone, colorPlates, sampleRamp, type RGB,
+  BIOME_COLORS, BOUNDARY_COLORS, CRUST_COLORS, PLATE_COLORS, RAMP_DENSITY, RAMP_FOOD, RAMP_RAIN, RAMP_RICHNESS, RAMP_TEMP, TROPH_COLORS, ZONE_COLORS, ZONE_NAMES, climateZone, colorPlates, sampleRamp, type RGB,
 } from '../render/palette.ts';
 import { getRegionGrid, NHAB } from '../sim/life/regions.ts';
 import { REALM, REALM_HAB } from '../sim/life/species.ts';
@@ -217,6 +219,16 @@ export class LayerBuilder {
       case 'speciesRange':
         this.lifeFill(w, id, a, put, sea);
         return a;
+      case 'foodPotential': {
+        if (!w.life) return a;
+        const fp = foodOf(w);
+        for (let c = 0; c < N; c++) {
+          if (sea(c)) continue;
+          const k = bestPotential(fp, c);
+          if (k > 0.005) put(c, sampleRamp(RAMP_FOOD, k), fp.routes[c] ? 0.9 : 0.6);
+        }
+        return a;
+      }
       case 'seismic': {
         const h = this.seismic(w);
         for (let c = 0; c < N; c++) if (h[c] > 0.04) put(c, sampleRamp({ unit: '', stops: [[0, 0.95, 0.75, 0.3], [1, 0.8, 0.1, 0.1]] }, h[c]), clamp01(h[c] * 1.4));

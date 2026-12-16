@@ -115,6 +115,8 @@ function overlayRows(id: string, c: CellInfo): [string, string][] {
       if (!rows.length) rows.push(['Life here', c.life.regionSpecies > 0 ? `${c.life.regionSpecies} species, all small` : 'none']);
       return rows;
     }
+    case 'foodPotential':
+      return foodRows(c);
     case 'speciesRange':
     case 'speciesEdge':
       if (!c.life || c.life.selectedDensity < 0) return [['Selected species', 'none: pick one in the Life panel']];
@@ -123,6 +125,27 @@ function overlayRows(id: string, c: CellInfo): [string, string][] {
       return c.isSea ? [['Current', c.currentSpeed > 0.01 ? `${c.currentSpeed.toFixed(2)} m/s toward ${compass(c.currentHeadingDeg)}` : 'slack water']] : [['Current', 'land']];
   }
   return [];
+}
+
+/** People per km², in words. */
+function peopleText(k: number): string {
+  if (k >= 10) return `${f0(k)} people per km²`;
+  if (k >= 1) return `${k.toFixed(1)} people per km²`;
+  if (k > 0) return `1 person per ${f0(1 / k)} km²`;
+  return 'none';
+}
+
+/** The food-potential rows: what people could live on here, by route, and the bases in reach. */
+export function foodRows(c: CellInfo): [string, string][] {
+  if (c.isSea) return [['Food for people', 'sea']];
+  const fd = c.food;
+  if (!fd) return [['Food for people', c.life ? 'nothing to live on' : 'no life yet']];
+  const rows: [string, string][] = [['Foraging could feed', peopleText(fd.forage)]];
+  rows.push(['Farming', fd.farming ? `${peopleText(fd.farm)} (${fd.crops} crop species in reach)` : fd.crops === 1 ? 'one crop species in reach; farming needs two' : 'no crops in reach']);
+  rows.push(['Herding', fd.herding ? `${peopleText(fd.herd)} (${fd.herds} herd animal${fd.herds === 1 ? '' : 's'} in reach)` : 'no herd animals in reach']);
+  rows.push(['Fishing', fd.fishing ? `${peopleText(fd.fish)} (${fd.catches} catch species)` : 'no catch in reach']);
+  rows.push(['Could found a settlement', fd.farming || fd.herding || fd.fishing ? 'yes, once its people learn ' + [fd.farming && 'farming', fd.herding && 'herding', fd.fishing && 'fishing'].filter(Boolean).join(' or ') : 'no: no food surplus possible here']);
+  return rows;
 }
 
 /** Individuals per km², in words. */

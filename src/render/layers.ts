@@ -4,7 +4,7 @@
 // the renderer's core: a fill layer supplies a worker-side colorizer, a line or glyph layer a
 // geometry builder, and every layer a legend and its inspector rows.
 
-import { BIOME_COLORS, PLATE_COLORS, RAMP_DENSITY, RAMP_DEPTH, RAMP_LAND, RAMP_RAIN, RAMP_RICHNESS, RAMP_TEMP, TROPH_COLORS, ZONE_COLORS, ZONE_NAMES, type Ramp, type RGB } from './palette.ts';
+import { BIOME_COLORS, PLATE_COLORS, RAMP_DENSITY, RAMP_DEPTH, RAMP_FOOD, RAMP_LAND, RAMP_RAIN, RAMP_RICHNESS, RAMP_TEMP, TROPH_COLORS, ZONE_COLORS, ZONE_NAMES, type Ramp, type RGB } from './palette.ts';
 import { PROJECTION_ORDER, type ProjectionId } from './projection.ts';
 
 export type BaseId = 'natural' | 'elevation' | 'relief' | 'depth' | 'temperature' | 'precipitation' | 'biome' | 'zones' | 'plates';
@@ -96,6 +96,7 @@ export const OVERLAYS: readonly OverlayDef[] = [
   { id: 'foodChain', name: 'Food chains', group: 'Life', kind: 'fill', crisp: true, defaultOpacity: 0.6, hint: 'The highest link of the food chain in each place', legend: { type: 'swatches', items: [
     { color: TROPH_COLORS[0], name: 'Producers only (and decomposers)' }, { color: TROPH_COLORS[2], name: 'Up to grazers' }, { color: TROPH_COLORS[3], name: 'Up to omnivores' },
     { color: TROPH_COLORS[4], name: 'Up to hunters' }, { color: TROPH_COLORS[5], name: 'Apex predators' }] } },
+  { id: 'foodPotential', name: 'Food for people', group: 'Life', kind: 'fill', defaultOpacity: 0.75, hint: 'How many people a place could feed: foraging, and farming, herding or fishing where crops, herd animals or a catch live in reach', legend: { type: 'ramp', ramp: RAMP_FOOD, ticks: [0.01, 0.1, 1, 10, 60], label: 'People per km² the best route could feed (faint: foraging only)', format: (v) => (v < 1 ? `${v}` : fmtInt(v)) } },
   { id: 'speciesRange', name: 'Species range', group: 'Life', kind: 'fill', defaultOpacity: 0.8, hint: 'Where the selected species lives, and how densely', legend: { type: 'ramp', ramp: RAMP_DENSITY, ticks: [0, 0.33, 0.67, 1], label: 'Density of the selected species (relative to its densest place, 1000-fold span)', format: (v) => (v === 0 ? 'sparse' : v === 1 ? 'densest' : '') } },
   { id: 'lifeMarks', name: 'Life on the map', group: 'Life', kind: 'glyph', defaultOpacity: 1, hint: 'Where life gathers: animals, plants and fungi as dots, and forest canopy where woody plants grow', legend: { type: 'glyphs', items: [
     { shape: 'dot', color: [1, 0.86, 0.3], name: 'Sapient species (also marked with a beacon and a name)' },
