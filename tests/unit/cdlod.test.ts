@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { EDGE0, LodSelector, PATCH_N, patchGeometry } from '../../src/render/cdlod.ts';
+import { EDGE0, LodSelector, MAX_NODES, MIN_K, PATCH_N, patchGeometry } from '../../src/render/cdlod.ts';
 import { icosahedron } from '../../src/render/lattice.ts';
 import { DynamicResolution, DYNRES_STEPS } from '../../src/render/dynres.ts';
 
@@ -107,6 +107,37 @@ describe('CDLOD terrain', () => {
       for (const set of levelAt.values()) expect(Math.max(...set) - Math.min(...set)).toBeLessThanOrEqual(1);
     });
   }
+});
+
+describe('CDLOD node budget', () => {
+  it('a low view toward the horizon coarsens evenly instead of dropping nodes', () => {
+    // camera 0.02 radii up, looking along the surface: the view that used to lose whole faces
+    const cam = new THREE.PerspectiveCamera(38, 1.6, 0.00005, 4);
+    cam.position.set(0, 0, 1.02);
+    cam.up.set(0, 0, 1);
+    cam.lookAt(new THREE.Vector3(0, 1, 0.9));
+    cam.updateMatrixWorld();
+    const vp = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    const p = { k: 60, maxLevel: 11, heightMargin: 0.01 };
+    const plain = new LodSelector();
+    plain.select(cam.position, new THREE.Matrix4(), vp, p);
+    expect(plain.truncated).toBe(true);
+    const fitted = new LodSelector();
+    const n = fitted.selectFitted(cam.position, new THREE.Matrix4(), vp, p);
+    expect(fitted.truncated).toBe(false);
+    expect(n).toBeLessThanOrEqual(MAX_NODES);
+    expect(fitted.kUsed).toBeLessThan(60);
+    expect(fitted.kUsed).toBeGreaterThanOrEqual(MIN_K);
+    // the same view again keeps the same factor (no flicker between frames)
+    const k1 = fitted.kUsed;
+    for (let i = 0; i < 5; i++) fitted.selectFitted(cam.position, new THREE.Matrix4(), vp, p);
+    expect(fitted.truncated).toBe(false);
+    expect(fitted.kUsed / k1).toBeGreaterThan(0.79);
+    // a view that fits is drawn at the asked factor again after a while
+    const far = new THREE.Vector3(0, 0, 3);
+    for (let i = 0; i < 200; i++) fitted.selectFitted(far, new THREE.Matrix4(), vp, p);
+    expect(fitted.kUsed).toBe(60);
+  });
 });
 
 describe('dynamic resolution', () => {

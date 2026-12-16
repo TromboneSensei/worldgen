@@ -13,6 +13,8 @@ export const PATCH_N = 16;
 /** Edge length (radians) of a level-0 node: the icosahedron's edge angle. */
 export const EDGE0 = 1.1071487177940904;
 export const MAX_NODES = 6000;
+/** The smallest split factor the geomorph tolerates without cracks (see globe.ts). */
+export const MIN_K = 4.5;
 
 /** The patch: lattice coordinates (i, j) per vertex and the triangle index list. */
 export function patchGeometry(n = PATCH_N): { lat: Float32Array; index: Uint16Array } {
@@ -58,6 +60,10 @@ export class LodSelector {
   readonly instB = new Float32Array(MAX_NODES * 4); // c2.u c2.v face level
   count = 0;
   truncated = false;
+  /** The split factor the last fitted selection used (≤ the one asked for). */
+  kUsed = 0;
+  /** Fraction of the asked split factor in use, carried between frames (selectFitted). */
+  private kScale = 1;
   private stack = new Float64Array(64 * 8 * 4);
   private cam = [0, 0, 0];
   private toWorld = new THREE.Matrix4();
@@ -85,6 +91,23 @@ export class LodSelector {
     this.truncated = false;
     for (let f = 0; f < 20; f++) this.visit(f, 0, 0, 1, 0, 0, 1, 0, dc, horizon, p);
     return this.count;
+  }
+
+  /**
+   * Like select, but never leaves holes: when the view needs more than MAX_NODES nodes (a low,
+   * tilted view that sees to the horizon), the split factor is lowered until everything fits,
+   * so the whole view coarsens evenly instead of the last faces visited going missing. The
+   * factor creeps back up while there is headroom, slowly enough not to flicker.
+   */
+  selectFitted(camLocal: THREE.Vector3, bodyToWorld: THREE.Matrix4, viewProj: THREE.Matrix4, p: LodParams): number {
+    if (this.count < 0.7 * MAX_NODES && this.kScale < 1) this.kScale = Math.min(1, this.kScale * 1.05);
+    for (;;) {
+      const k = Math.max(MIN_K, p.k * this.kScale);
+      this.kUsed = k;
+      const n = this.select(camLocal, bodyToWorld, viewProj, { ...p, k });
+      if (!this.truncated || k <= MIN_K) return n;
+      this.kScale *= 0.8;
+    }
   }
 
   private visit(face: number, u0: number, v0: number, u1: number, v1: number, u2: number, v2: number, level: number, dc: number, horizon: number, p: LodParams): void {

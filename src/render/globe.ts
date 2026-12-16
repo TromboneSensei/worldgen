@@ -9,7 +9,7 @@ import { BASE_BY_ID } from './layers.ts';
 import { EMPTY_CONFIG, OverlayRenderer, type FlowView, type OverlayConfig } from './overlays.ts';
 import { FlatMapView } from './flatmap.ts';
 import { PROJECTION_KIND, PROJECTIONS, type ProjectionId } from './projection.ts';
-import { LodSelector, MAX_NODES, PATCH_N, patchGeometry } from './cdlod.ts';
+import { LodSelector, MIN_K, PATCH_N, patchGeometry } from './cdlod.ts';
 import { Lattice, MAX_STEPS, icosahedron } from './lattice.ts';
 import { TerrainSampler, terrainParams } from './terrain.ts';
 import { DynamicResolution } from './dynres.ts';
@@ -1052,11 +1052,12 @@ export class Globe {
     const vp = this.tmpM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     const H = this.renderer.getDrawingBufferSize(this.tmpV2).y;
     // split distance factor: a patch triangle edge spans about lodPx pixels
-    const k = Math.max(4.5, H / 2 / (Math.tan((cam.fov * Math.PI) / 360) * this.lodPx * this.renderer.getPixelRatio() * PATCH_N));
-    this.uniforms.uLodK.value = k;
+    const k = Math.max(MIN_K, H / 2 / (Math.tan((cam.fov * Math.PI) / 360) * this.lodPx * this.renderer.getPixelRatio() * PATCH_N));
     const sm = this.sampler;
     const margin = sm ? sm.maxRadius(this.maxElev) - 1 : 0.02;
-    const n = this.lod.select(camLocal, this.tmpM2.copy(this.body.matrixWorld), vp, { k, maxLevel: this.maxLevel, heightMargin: margin + 0.004 });
+    const n = this.lod.selectFitted(camLocal, this.tmpM2.copy(this.body.matrixWorld), vp, { k, maxLevel: this.maxLevel, heightMargin: margin + 0.004 });
+    // the geomorph must use the factor the nodes were chosen with
+    this.uniforms.uLodK.value = this.lod.kUsed;
     this.terrainGeo.instanceCount = n;
     this.instA.clearUpdateRanges();
     this.instB.clearUpdateRanges();

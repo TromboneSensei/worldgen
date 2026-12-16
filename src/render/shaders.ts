@@ -450,14 +450,34 @@ void main() {
     freq *= 2.03;
     ampN *= 0.5;
   }
+  // close-up detail (optimisation session): finer octaves that fade in as the camera comes down,
+  // so the ground keeps texture below the size of a cell (patchy cover, small hills) instead of
+  // one flat colour per cell; each octave fades out before it is fine enough to shimmer, so far
+  // views (and phone-low, uDetail 0) skip the loop entirely
+  vec4 nf = vec4(0.0);
+  if (uDetail > 0.0 && uFlat < 0.5 && uMode == 0) {
+    float fp = length(fwidth(dir)); // radians per pixel
+    float ff = 1100.0;
+    float af = 1.0;
+    int octs = 2 + int(4.0 * uDetail);
+    for (int o = 0; o < 6; o++) {
+      float vis = 1.0 - smoothstep(0.08, 0.3, ff * fp);
+      if (o >= octs || vis <= 0.0) break;
+      vec4 q = noised(dir * ff);
+      nf += vec4(q.x, q.yzw * ff) * af * vis;
+      ff *= 2.13;
+      af *= 0.55;
+    }
+  }
   vec3 dgrad = nd.yzw - dir * dot(nd.yzw, dir);
+  vec3 fgrad = nf.yzw - dir * dot(nf.yzw, dir);
   float hAbove = vH - uSea;
   float rough = vRough;
   // lakes: a crisp, slightly ragged shore instead of a blur between cells
   float lake = (water || uMode != 0) ? 0.0 : smoothstep(0.32, 0.5, vWet + 0.12 * nd.x);
   // the sea surface is flat: water ignores the seafloor gradient
   vec3 sn = normalize(vNrm);
-  vec3 nrm = water ? dir : normalize(mix(sn - dgrad * (0.0009 + 0.006 * rough) * uFade, dir, lake));
+  vec3 nrm = water ? dir : normalize(mix(sn - (dgrad * (0.0009 + 0.006 * rough) + fgrad * (0.00004 + 0.00025 * rough)) * uFade, dir, lake));
   float cosS = max(dot(sn, dir), 0.05);
   float slope = sqrt(max(0.0, 1.0 - cosS * cosS)) / cosS * 0.5 + rough * 0.35 + (hAbove > 2500.0 ? 0.25 : 0.0);
 
@@ -518,7 +538,9 @@ void main() {
       if (vLife.a > 0.0) col = mix(col, tintTo(col, srgbToLinear(vLife.rgb)), 0.35 * vLife.a * (1.0 - k));
       col = mix(col, vec3(0.62, 0.68, 0.74), seaIce);
     } else {
-      col = naturalLand(T, P, amp, slope, n, hAbove, vLife);
+      col = naturalLand(T, P, amp, slope, n + 0.6 * nf.x, hAbove, vLife);
+      // close up: canopy and open ground in patches, and a little brightness grain
+      col *= 1.0 + 0.35 * nf.x * smoothstep(0.03, 0.4, vLife.a);
       if (vLife.a > 0.05) {
         // deciduous forest turns in autumn and stands bare in winter (temperate, wet enough)
         float decid = smoothstep(3.0, 7.0, T) * (1.0 - smoothstep(16.0, 20.0, T)) * smoothstep(500.0, 750.0, P) * uSeasonAmt * smoothstep(0.1, 0.6, vLife.a);
