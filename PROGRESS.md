@@ -33,7 +33,7 @@ Read this first every session. Then check that the session's model and effort ma
 ### The session prompt's "done when"
 
 - **Sapient species produce peoples and legal settlements on Earth-like seeds:** yes. The gate is unit-tested; the invariants check at every 50 years that no settlement stands without a surplus tech, that no tech is known without its knowledge requirements, that no population is negative, and that routes and faiths are consistent.
-- **Browse peoples, see a language, click a settlement and fly to it:** yes, checked in the browser (`tests/e2e/peoples.mjs`: a far settlement's record turns the camera 91°).
+- **Browse peoples, see a language, click a settlement and fly to it:** yes, checked in the browser (`tests/e2e/peoples.mjs`: a far settlement's record turns the camera 74°).
 - **Names are deterministic and evolve:** yes (above). Determinism: inline vs a 2-worker pool, save/load continuation and "peeking" (every panel and layer reading the world) give identical fingerprints after 200–300 years of history (`peoples.test.ts`).
 - **Every visual goes through the layer system; the decision interface is the only way actors act:** yes.
 
@@ -49,6 +49,7 @@ Read this first every session. Then check that the session's model and effort ma
 - **Religions are rare.** Prophets need cities in states with pious cultures; on EARTH001 the first faith comes thousands of years after the first state, and most new faiths die out. Tuned twice (§3.7a); judge on the session 9 batch.
 - **Plague names repeat** when two outbreaks start in the same city ("the X death" twice).
 - **Settlement glyphs** are big at close zoom; reduced once this session.
+- **Software-GL frames are slow on a living, peopled world.** In this sandbox's software renderer one frame of the e2e's 22,000-year XS world takes ~600 ms, against ~310 ms for a new world. Almost all of the difference is "Life on the map" (13,109 glyphs, 11,231 of them forest canopy and plant scenery): turning it off brings the frame to 276 ms, while the six peoples layers together cost ~20 ms. Without frames in the way, the UI is fast: Ctrl-K focuses the palette in ~30 ms with rendering suspended, paused or playing at 50 yr/s. The e2e's palette check now waits up to 15 s for focus (it waited 5 s, and failed twice once TESTWRLD reached its first people mid-run), and a new check requires the palette within 250 ms with rendering suspended. On a GPU 13,000 instanced octagons should be cheap; to be confirmed on the devices.
 - **Not measured:** the M late game, and anything on the real devices.
 
 ## Optimisation session (after session 4, before session 5)
@@ -407,6 +408,8 @@ Device numbers so far (the user, end of session 2): **Pixel 9a ~60 fps (16.7 ms)
 Software GL rasterises on the CPU, so it blocks the main thread through GL back-pressure. Those long tasks are recorded but not judged; the UI's own work is judged with rendering suspended.
 
 ## Screenshots
+
+**Milestone 5** (`docs/screenshots/m5/`): [political map with state names](docs/screenshots/m5/peoples-political.png) · [city lights at night](docs/screenshots/m5/peoples-night.png) · [Peoples panel](docs/screenshots/m5/peoples-panel.png) · [a state's record](docs/screenshots/m5/peoples-record.png) · [a settlement, flown to](docs/screenshots/m5/peoples-settlement.png) · [a language and its family tree](docs/screenshots/m5/peoples-language.png) · [inspector: who lives here](docs/screenshots/m5/peoples-inspector.png) · the regular desktop and phone set · [e2e-report.json](docs/screenshots/m5/e2e-report.json)
 
 **Milestone 4** (`docs/screenshots/m4/`): [before life](docs/screenshots/m4/life-before.png) · [natural colour with plants](docs/screenshots/m4/life-natural.png) · [species list](docs/screenshots/m4/life-species-list.png) · [a species' range](docs/screenshots/m4/life-species-range.png) · [richness and food chains](docs/screenshots/m4/life-richness-foodchain.png) · [inspector](docs/screenshots/m4/life-inspector.png) · [flat map](docs/screenshots/m4/life-flat.png) · the regular desktop and phone set · [e2e-report.json](docs/screenshots/m4/e2e-report.json)
 

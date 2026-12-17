@@ -421,15 +421,19 @@ try {
     // the words would reach the global shortcuts (n = new world, m = flat map…)
     const paletteFocused = async () => {
       try {
-        await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Command', null, { timeout: 5000 });
+        // 15 s: one software-GL frame of a historic world with its layers takes 0.6–1.5 s here, and
+        // the press waits for frames; with rendering suspended the palette has focus in ~30 ms
+        await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Command', null, { timeout: 15000 });
         return true;
       } catch {
         return false;
       }
     };
+    const kAt = Date.now();
     await page.keyboard.press('Control+k');
     let focused = await paletteFocused();
     const firstTry = focused;
+    const kMs = Date.now() - kAt;
     if (!focused) {
       if (!(await state(page, () => window.worldgenState.paletteOpen.value))) await page.keyboard.press('Control+k');
       focused = await paletteFocused();
@@ -442,9 +446,23 @@ try {
       await sleep(500);
       viaPalette = await state(page, () => window.worldgenState.mode.value);
     }
-    check('Ctrl-K: the command palette runs a command', firstTry && viaPalette === 'elevation' && (await page.locator('.palette').count()) === 0, `${viaPalette}${firstTry ? '' : ' (Ctrl-K needed a second press)'}`);
+    check('Ctrl-K: the command palette runs a command', firstTry && viaPalette === 'elevation' && (await page.locator('.palette').count()) === 0, `${viaPalette}${firstTry ? `, focused after ${kMs} ms` : ' (Ctrl-K needed a second press)'}`);
     await page.evaluate(() => (window.worldgenState.paletteOpen.value = false));
     await page.keyboard.press('1');
+    // the palette's own speed, without software-GL frames in the way
+    {
+      await page.evaluate(() => (window.worldgen.globe.suspended = true));
+      await sleep(1500);
+      const t = Date.now();
+      await page.keyboard.press('Control+k');
+      const ok = await paletteFocused();
+      const ms = Date.now() - t;
+      await page.evaluate(() => {
+        window.worldgenState.paletteOpen.value = false;
+        window.worldgen.globe.suspended = false;
+      });
+      check('Ctrl-K: with globe rendering suspended the palette has focus within 250 ms', ok && ms <= 250, `${ms} ms`);
+    }
 
     // the clock slows down for a historic moment, then goes back to the chosen speed. Once a mind
     // has appeared (TESTWRLD gets one while the checks run) the clock is capped at 1 Myr/s instead
