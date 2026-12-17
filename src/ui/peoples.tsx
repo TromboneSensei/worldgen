@@ -154,7 +154,7 @@ function PeoplesBrowser() {
       <div class="row" style={{ marginBottom: '6px' }}>
         <input class="input grow" type="search" placeholder="Search names" aria-label="Search peoples" value={text} onInput={(e) => { tabSignal.text = (e.target as HTMLInputElement).value; setText(tabSignal.text); }} />
         <label class="row small" style={{ gap: '4px' }} title="Also list the fallen, the abandoned and the dead">
-          <input type="checkbox" checked={gone} onChange={(e) => { tabSignal.gone = (e.target as HTMLInputElement).checked; setGone(tabSignal.gone); }} /> Past
+          <input type="checkbox" data-testid="people-past" checked={gone} onChange={(e) => { tabSignal.gone = (e.target as HTMLInputElement).checked; setGone(tabSignal.gone); }} /> Past
         </label>
       </div>
       <div class="hint" style={{ marginBottom: '4px' }}>{rows.length.toLocaleString('en-US')} listed</div>

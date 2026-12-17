@@ -140,6 +140,16 @@ export async function runPeoples(browser, BASE, check, info, OUT) {
     await b.click();
     await sleep(300);
     tabCounts[tab] = await page.locator('[data-testid="people-row"]').count();
+    // a world at peace lists its wars under "Past"
+    if (tab === 'war' && tabCounts[tab] === 0) {
+      await page.locator('[data-testid="people-past"]').check();
+      await sleep(300);
+      const past = await page.locator('[data-testid="people-row"]').count();
+      tabCounts.pastWar = past;
+      tabCounts[tab] = past;
+      await page.locator('[data-testid="people-past"]').uncheck();
+      await sleep(200);
+    }
   }
   check('peoples: the panel lists states, places, peoples, languages and wars', ['polity', 'settlement', 'culture', 'language', 'war'].every((t) => tabCounts[t] > 0), JSON.stringify(tabCounts));
   await page.locator('[data-testid="ptab-polity"]').click();
