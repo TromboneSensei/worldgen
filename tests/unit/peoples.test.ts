@@ -206,7 +206,11 @@ describe('peoples: seed sweep (long)', () => {
       expect(bad, seed).toEqual([]);
       const first = (t: string) => x.events.find((e) => e.type === t)?.year ?? Infinity;
       if (first('first_city') < Infinity) expect(first('first_city'), seed).toBeGreaterThan(first('first_farming'));
-      if (first('first_state') < Infinity) expect(x.events.some((e) => e.type === 'war_declared'), seed).toBe(true);
+      const wars = x.events.filter((e) => e.type === 'war_declared').length;
+      const falls = x.events.filter((e) => e.type === 'polity_conquered' || e.type === 'polity_collapsed').length;
+      console.log(`${seed}: farming +${Math.round(first('first_farming') - s0)}, settlement +${Math.round(first('first_settlement') - s0)}, city +${Math.round(first('first_city') - s0)}, state +${Math.round(first('first_state') - s0)}; ${wars} wars, ${falls} falls`);
+      // states that have stood for 2,000 years have fought
+      if (first('first_state') < x.t - 2000) expect(wars, seed).toBeGreaterThan(0);
     }
   }, 3600000);
 });

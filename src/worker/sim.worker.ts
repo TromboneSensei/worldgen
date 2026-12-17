@@ -341,7 +341,8 @@ async function handle(msg: ToSim): Promise<void> {
         playing = false;
         const w = deserializeWorld(msg.bytes);
         sim = Simulation.fromWorld(w, exec);
-        sentEvents = w.events.length;
+        // a loaded world brings its history: the event log shows it from the start
+        sentEvents = 0;
         rateSamples.length = 0;
         clockYear = w.t;
         post({ type: 'world', info: worldInfo(sim) });

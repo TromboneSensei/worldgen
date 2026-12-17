@@ -531,8 +531,14 @@ export function spawnDaughter(w: World, P: PeoplesState, p: Polity, cells: reado
     // successors and rebels start as chiefdoms (or less) and rise by the level rules
     d.level = (p.level >= LEVEL.chiefdom && persons > 5000 ? LEVEL.chiefdom : persons > 500 ? LEVEL.tribe : LEVEL.band) as Level;
     d.stability = 0.6;
-    // a state-level split forks the language at once (§3.8)
-    if (cu.id !== baseId || cu.language === parentCu.language) forkCultureLanguage(w, P, cu);
+    // a state-level split forks the language (§3.8), at once if the language it splits from has
+    // been one tongue for LANGUAGE_APART years, else once the two have been apart that long:
+    // forking at every rebellion made chains of tongues that lived sixty years (DESIGN §3.8a)
+    if (cu.id !== baseId || cu.language === parentCu.language) {
+      const L = P.languages[cu.language];
+      if (L && w.t - L.born >= LANGUAGE_APART) forkCultureLanguage(w, P, cu);
+      else if (cu.apartSince < 0) cu.apartSince = w.t;
+    }
   }
   d.name = polityName(P.languages[cu.language], cu.name, d.level >= LEVEL.chiefdom, w.t);
   if (nameTaken(P, d)) d.name = placeName(w, P, d, cells, hearth);

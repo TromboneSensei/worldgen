@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { runGestures } from './gestures.mjs';
 import { runLayers } from './layers.mjs';
 import { runLife } from './life.mjs';
+import { runPeoples } from './peoples.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MILESTONE = process.env.MILESTONE ?? 'm1';
@@ -795,6 +796,7 @@ try {
   // ================================================================ map modes, overlays, flat maps (M3)
   await runLayers(browser, BASE, check, info, OUT);
   await runLife(browser, BASE, check, info, OUT);
+  await runPeoples(browser, BASE, check, info, OUT);
 
   // ================================================================ phone landscape
   {
