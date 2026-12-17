@@ -14,6 +14,43 @@ Read this first every session. Then check that the session's model and effort ma
 | 8 | Sonnet high | Milestones, soundtrack, exports, narrator, offline |
 | 9 | Opus ultracode | Tuning and hardening |
 
+## Session 5: peoples and languages (DESIGN §3.7, §3.8; §3.7a and §3.8a list every deviation)
+
+**Built, tested and deployed.** When a species becomes sapient, a first people appears and the historic era begins: the clock runs in years (1 yr/s to 1 kyr/s, 50 yr/s by default), peoples tick yearly. Population lives per cell and migrates; bands bud off daughters whose cultures drift; farming, herding and fishing are learned by invention through the tech gate; settlements are founded only where the food-surplus gate allows (§2.6 item 6, checked twice: the option builder and the engine); polities climb band → tribe → chiefdom → kingdom → nation → empire and fall back. States expand, declare war, fight battles named in the defender's language, make peace, rebel, collapse into successors and assimilate subject peoples. Trade routes are found and agreed, faiths are founded, spread, adopted by states and split, plagues travel the routes. Every actor choice (settle, research, expand, war, peace, trade, faith) goes through the decision broker. Every name is a `NameRef` etymon spelled through its language's sound changes at the year asked.
+
+**What you can see and do.** A Peoples panel (rail button, key P; on phones in the nav bar): the world's people at a glance, then lists of states, places, peoples, languages, faiths, wars and plagues with search and "Past". Any entry opens its record (facts, links to every related entry, its history, its techs) and flies the camera there. A language's record shows its family tree, its words beside the proto-forms and its kin's, its sound inventory and its sound changes. State names are written over their lands and open their records; events open the records they are about; the inspector says who lives at a place, their state, people, language, faith and the local word for its landscape. Twelve civilization map modes in the layer system, with four presets (Political, Peoples and tongues, Faith and trade, Night lights): states, cultures, languages, faiths, population density, borders, animated trade routes, war fronts, settlements by size, battles, city lights and state names.
+
+### Spec M5 "done when", item by item
+
+| Item | State |
+|---|---|
+| Farming comes before cities in 100 % of worlds | **Met.** It is a rule (a city needs cultivation, §3.7a) checked by the invariants on every peoples test; the 7-seed sweep (XS, 20,000 years from the first people): every world that reached a city farmed first (EARTH001 farming +12,330 → city +14,326; EARTH003 +15,380 → +17,638; EARTH004 +15,430 → +17,153). |
+| Nations form, fight and fall | **Met on worlds that reach states.** EARTH001 (the unit test world): first state +15,920, then 3,178 wars, 2,043 conquests and 450 collapses by +20,000, with kingdoms and empires. Of the 7 sweep seeds, 2 had states within 20,000 years (EARTH004's first came at +19,900); the others were still bands, tribes or villages (EARTH002 and PEOPLE01 never got crops or herds in reach, which §3.7 says is a valid world). |
+| Names come from languages and drift over time | **Met.** `language.test.ts`: over 2,000 years ≥ 70 % of names change by edit distance ≥ 2, all stay pronounceable, homophones ≤ 15 %. `peoples.test.ts`: most settlements over 2,000 years old are spelled differently now than when founded. The fixes this took are in §3.8a. |
+| Language family trees work | **Met.** Daughters inherit their parent's history to the split and drift after (unit-tested); trees show in each language's record; a political split forks a language only once it is 400 years old. |
+| All civilization modes are in the layer menu | **Met for M5's modes:** political borders in state colours with labels on/off, cultures, religions, languages, population density, settlements by size, animated trade routes, war fronts and battles. Roads and rails and the tech-level map are session 6 (they need infrastructure and the tech page). Ruins are session 7 (discovery and myths); until then an abandoned settlement is a grey dot with its record. |
+
+### The session prompt's "done when"
+
+- **Sapient species produce peoples and legal settlements on Earth-like seeds:** yes. The gate is unit-tested; the invariants check at every 50 years that no settlement stands without a surplus tech, that no tech is known without its knowledge requirements, that no population is negative, and that routes and faiths are consistent.
+- **Browse peoples, see a language, click a settlement and fly to it:** yes, checked in the browser (`tests/e2e/peoples.mjs`: a far settlement's record turns the camera 91°).
+- **Names are deterministic and evolve:** yes (above). Determinism: inline vs a 2-worker pool, save/load continuation and "peeking" (every panel and layer reading the world) give identical fingerprints after 200–300 years of history (`peoples.test.ts`).
+- **Every visual goes through the layer system; the decision interface is the only way actors act:** yes.
+
+### Measured (this sandbox, 4 cores, Node, inline executor)
+
+- XS, EARTH001: first people 35 s from a new world. Then 20,000 years of history in about 30 s (10-year ticks before the first settlement, ~6 ms; yearly ticks after, 1.5–5 ms average, the most 150 ms). The unit test world runs in 66 s.
+- M, EARTH001 (sapient by itself at 2.085 Gyr, 140 s to the first people): 10-year ticks ~30 ms, yearly ticks 4–5 ms once settled; every 100 years the slow tick (life on 40,962 cells plus a climate solve, which in the browser runs on helper workers) takes 270–670 ms. This M world was slow to farm (+17,000), so its late game (hundreds of cities) is not measured at M.
+- In the browser (software GL): a 22,000-year XS world loads in ~4 s; the e2e plays it at 50 yr/s with no page errors.
+
+### Honest notes (session 5)
+
+- **Event volume.** A world with states logs thousands of wars, conquests and collapses (chiefdoms cycle quickly). All are in the log; only firsts, plagues and state collapses alert, at most one recurring alert per 30 s. The chronicle (session 7) should summarise.
+- **Religions are rare.** Prophets need cities in states with pious cultures; on EARTH001 the first faith comes thousands of years after the first state, and most new faiths die out. Tuned twice (§3.7a); judge on the session 9 batch.
+- **Plague names repeat** when two outbreaks start in the same city ("the X death" twice).
+- **Settlement glyphs** are big at close zoom; reduced once this session.
+- **Not measured:** the M late game, and anything on the real devices.
+
 ## Optimisation session (after session 4, before session 5)
 
 A speed and foundation session between sessions 4 and 5. No life, climate, tectonics or disaster behaviour changed: every simulation change is bit-identical, checked by fingerprints from fresh runs (below). Peoples, settlements, languages and cultures are still not started.
@@ -345,6 +382,7 @@ Device numbers so far (the user, end of session 2): **Pixel 9a ~60 fps (16.7 ms)
 
 ## Tests
 
+- **Session 5:** `npm test` is 36 files + 1 skipped, **262 pass**, 14 skipped, ~110–130 s. New: `language.test.ts` (5: determinism, change timing, 2,000-year drift and homophones over 24 families, daughters and cognates, names as etymons) and `peoples.test.ts` (7 + 1 long: a world through 20,000 years with invariants at every 50 years, farming before settlements and cities, nations that form, fight and fall, drifting names and language trees, every record readable, save/load continuation, inline vs a 2-worker pool, peeking changes nothing; long: a 6-seed sweep with the invariants). `WORLDGEN_LONG=1 npx vitest run tests/unit/peoples.test.ts`: 8 pass, 772 s. New e2e file `tests/e2e/peoples.mjs` (~25 checks; standalone `node tests/e2e/peoples.mjs`); it builds its world in Node with `tests/e2e/peoplesworld.ts` (cached in `node_modules/.cache`).
 - **Optimisation session:** `npm test` is 34 files + 1 skipped, **249 tests pass** (13 skipped), 75 s (was ~125 s before the life speed-ups). New: `food.test.ts` (11), a food row in `layerinfo.test.ts`, a node-budget test in `cdlod.test.ts`. `npm run test:long`: **17 pass**, 352 s (was 523 s). `MILESTONE=m4 npm run e2e`: **195 pass, 0 fail**.
 - **Session 4:** `npm test` is 32 files, 222 tests (+1 long, skipped by default), all passing. New: `life.test.ts` (21: region grid, fitness and the lethal rule, Miami NPP, γ = 3 shares, 10 % transfer, Kleiber N*, the lag and the MVP, impact kills and vulnerability, a living XS world to 700 Myr with tree, names, kill criteria, plant cover and save/load, LIFE0001 to 2 Gyr with transitions, the O₂ gate, the body-size cap, mass-extinction causes and radiations, and inline vs 2-worker determinism at 150, 300 and 500 Myr) and `lifeui.test.ts` (11: filters and sorts, number words, registry, colorizers, species record, domestic flags, inspector rows). Life invariants were added to the 11 stress worlds (all 11 have life by 1 Gyr), plus life alerts and the later-added Life panel in the saved layout. `npm run test:long`: 5 pass, 135 s (its timeout raised from 120 s to 900 s, as life makes the three 1 Gyr runs longer). `npm run e2e` with `MILESTONE=m4`: **179 pass, 0 fail** (software GL). New `tests/e2e/life.mjs` (16 checks; also standalone: `node tests/e2e/life.mjs`).
 - **Session 3:** `npm test` is now 30 files, 190 tests (+1 skipped): new `layers` (registry, caps, presets, persistence), `palette` (colours distinct, ramps, GLSL text, zones, plate colouring), `layerdata` (on a generated world: dual edges, boundary segments, isotherm crossings, hazard, arrows, volcanoes, currents, transfer), `flatmap` (fit, pick/screen round trip, wrap, zoom, clamp, projections), `layerinfo`, `projection` (16) and `currents` (5). Full `npm run e2e` with `MILESTONE=m3`: **163 pass, 0 fail** (software GL). New e2e file `tests/e2e/layers.mjs` (67 checks; also runs standalone: `node tests/e2e/layers.mjs`): every base and overlay, opacity, presets, inspector, keys, help, flat projections, GPU/CPU pick agreement, seam smear, animated flows, phone touch and tier caps. `npm run test:long` was not re-run: no simulation code changed beyond display-only PET/GDD5.
@@ -401,7 +439,7 @@ Software GL rasterises on the CPU, so it blocks the main thread through GL back-
 - **Fixed late in session 2: the drawn state was incoherent between climate steps.** Climate and hydrology are a lag-1 job every second tick, but frames drew the current elevation under them: 35–50 % of land cells' drawn river paths ended mid-slope, 10–15 % of land showed a sea biome, and the inspector could say "Reef" at 2 km depth. The earlier tests passed only because they checked settled, climate-tick states. Frames and the inspector now draw the terrain the applied climate was computed from (`world.shown`, display only; DESIGN §3.0), 2.5–5 Myr behind the clock in deep time. A loaded world draws its current fields until the next climate result.
 - **Fixed late in session 2: a flyover over high land could not show the sky.** With exaggeration the camera sits 40–60 km above the sea-level sphere, where the horizon dips ~7°; the 77° tilt cap and 38° field of view kept the horizon just out of frame. The cap near the ground is now 87°. The first flyover check judged colour and passed on cloud and ocean texture; it now casts rays.
 - **Fixed late in session 2: the hover tooltip went stale** after a fly-to or during auto-spin (a flyover over a mountain said "Deep ocean"). It now re-picks under a still cursor whenever the view moves.
-- **City lights** are a hook only: `cityLights()` returns 0 until settlements exist (session 5/6).
+- **City lights** are drawn from settlements since session 5 (`cityLightsOf`, `worker/peopleview.ts`): firelight before industry, four times brighter after it.
 
 ## Deploy
 
@@ -417,19 +455,17 @@ Branches: work happens on `claude/charming-allen-xi6i2k` and is pushed to `main`
 
 ## Next
 
-**Next session: 5, Opus, high effort — peoples and languages (DESIGN §3.7, §3.8). Waiting for the user's go.** Keep it a separate session: it is new simulation with determinism risk, and it builds on life's sapience flag (`sapience` events, `sp.sapient`), domesticability flags and food sources. The food-surplus gate (farming, herding or fishing) is in §3.7 and now exists as code, and common names for species come from each people's language (§3.8). What the optimisation session leaves ready for it:
-- **Food and the gate:** `sim/peoples/food.ts` (food potential per cell, carrying capacity, usable routes, the gate) and `sim/peoples/settle.ts` (the foundSettlement decision builder and `assertSettlementAllowed`). Session 5 calls them from the peoples tick; it adds `pop`, settlement events and save format v4 with their producers.
-
-What the review stages leave ready for it:
-- **Peoples on the map:** sapient beacons, labels and trails (`render/beacons.ts`, `ui/world.tsx`), and glyph markers that keep a minimum pixel size (`lifeMarks`). Settlements, borders (a line layer) and the city-light channel plug in the same way, through `render/layers.ts` + `worker/layerdata.ts`.
-- **Time:** the era clock caps deep-time speeds once a mind exists (`app/clock.ts`). Session 5 adds kyr/s and slower steps to `SPEEDS` with the peoples' 1-year tick, and `first_people`, `first_farming` and `first_city` are already moments.
-- **UI:** a people's record can live beside the species record (drawer + atlas pattern), and a "Peoples" rail button and workspace slot into `PANELS` and `WORKSPACES`.
+**Next session: 6, Opus, high effort — the tech web and the tech tree page (DESIGN §3.9, §7). Waiting for the user's go.** What session 5 leaves ready for it:
+- **Techs in play:** every polity has a tech bitset and an acquisition log (`Polity.tech`, `techLog`); research is invention only, through `assertAvailable` (`sim/peoples/peoples.ts`, `civState`, `RESEARCH_SCALE` = 0.1). Session 6 adds diffusion over trade routes and borders (`P.routes`, `states.ts` `neighbours`), conquest, loss when a society or resource requirement fails for 25 years, rediscovery, branch points and paradigms, the graph audit (OR-paths, society and resource requirements on every node), and re-tunes `RESEARCH_SCALE` with them.
+- **Resources:** `sim/peoples/resources.ts` gives each cell its resources; `territoryResources` and `tradeResources` feed `civState` (trade partners come from `P.routes`).
+- **UI:** a polity's record lists its techs with year and method; the tech page should open from there. Roads and rails and the tech-level map mode go into the layer system (`render/layers.ts`, `worker/peopleview.ts`), as §5.5 and spec line 145 ask.
+- **Open from session 5:** event volume once states exist (summaries belong to session 7's chronicle), religions are rare, the M late game is not measured, plague names can repeat.
 
 Paste: "Read PROGRESS.md and continue."
 
 **Device measurements still wanted** (none of these can be measured in this sandbox):
-1. Pixel 9a and Chromebook fps with the M3 presets (Tectonics, Weather) and the new Life and Species range presets, on a world past ~2 Gyr.
-2. How long "First life" and a 0 → 3 Gyr run take on each device. The life tick is ~13 ms per XS tick on a rich 2.5 Gyr world here (26 ms before the optimisation session), so this shows what life costs on real hardware.
-3. The Chromebook's dips from session 2: which tier it picks, and whether the dips come while the sim plays or also when paused.
+1. Pixel 9a and Chromebook fps with the Political and Night lights presets on a world with states (load or start "First people" and run ~20,000 years at up to 1 kyr/s).
+2. How long the "First people" start takes on each device (35 s at XS and 140 s at M here, in Node).
+3. Pixel 9a and Chromebook fps with the M3 presets and the Life presets, on a world past ~2 Gyr; the Chromebook's dips from session 2.
 
-New layers (later: peoples, borders, cities) still plug into `render/layers.ts` plus a colorizer in `worker/layerdata.ts` (DESIGN §5.5).
+New layers still plug into `render/layers.ts` plus a colorizer in `worker/layerdata.ts` (or `worker/peopleview.ts` for civilization data).

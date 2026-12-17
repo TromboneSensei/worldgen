@@ -453,7 +453,7 @@ try {
       await page.evaluate(() => {
         const S = window.worldgenState;
         S.autoSlow.value = true;
-        window.worldgen.setSpeed(5);
+        window.worldgen.setSpeed(10);
         window.worldgen.noteMoments([{ seq: 0, type: 'mass_extinction', year: S.simYear.value, data: {}, actors: [], places: [] }]);
       });
       await sleep(200);
@@ -462,17 +462,17 @@ try {
       await page.evaluate(() => window.worldgen.endMoment(true));
       await sleep(100);
       const back = await state(page, () => window.worldgenState.speedIndex.value);
-      check('clock: a historic moment slows time to 1 Myr/s and returns to the chosen speed', slowed.i === 1 && !!slowed.m && chip === 1 && back === 5, `5 → ${slowed.i} (${slowed.m?.label}) → ${back}`);
+      check('clock: a historic moment slows time to 1 Myr/s and returns to the chosen speed', slowed.i === 6 && !!slowed.m && chip === 1 && back === 10, `10 → ${slowed.i} (${slowed.m?.label}) → ${back}`);
     } else {
-      await page.evaluate(() => window.worldgen.setSpeed(5));
+      await page.evaluate(() => window.worldgen.setSpeed(10));
       await sleep(200);
       const capped = await state(page, () => window.worldgenState.speedIndex.value);
       const fasterOff = await page.getByRole('button', { name: 'Faster' }).isDisabled();
-      check('clock: with a sapient species the clock runs at most 1 Myr/s (Faster is off)', capped === 1 && fasterOff, `asked 5, runs ${capped}; Faster disabled ${fasterOff}`);
+      check('clock: with a sapient species the clock runs at most 1 Myr/s (Faster is off)', capped === 6 && fasterOff, `asked 10, runs ${capped}; Faster disabled ${fasterOff}`);
     }
     await page.evaluate(() => {
       window.worldgenState.autoSlow.value = false;
-      window.worldgen.setSpeed(3);
+      window.worldgen.setSpeed(8);
     });
 
     // globe mouse input
