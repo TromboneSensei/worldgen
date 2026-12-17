@@ -1,4 +1,4 @@
-// The sound-change catalogue (DESIGN.md §3.8): about 40 realistic rules. Each rewrites a word (an
+// The sound-change catalogue (DESIGN.md §3.8): about 55 realistic rules. Each rewrites a word (an
 // array of phoneme indices) and is pure, so a name's form at any year is its proto-form passed
 // through the rules dated up to then. `pairs` lists the phoneme mappings a rule makes, so a rule
 // that would undo a recent one (a > b, then b > a) can be refused.
@@ -52,12 +52,43 @@ const beforeFront = (w: readonly number[], i: number) => w[i + 1] !== undefined 
 const final = (w: readonly number[], i: number) => i === w.length - 1;
 const initial = (_w: readonly number[], i: number) => i === 0;
 
+const isGlide = (i: number | undefined): boolean => i === P.j || i === P.w;
+
+/**
+ * Phonotactic repair after every sound change (session 5): a sound never doubles, glides do not
+ * pile up (yy, ww, iy, uw), no more than two consonants or two vowels stand together, and a
+ * syllable said three times running is said twice (haplology). Without it, ten thousand years of
+ * changes leave names like "Teshvvvvo" and "Tavagevevevevo". Pure; a word left with no vowel is
+ * returned unchanged.
+ */
+export function tidy(w: readonly number[]): number[] {
+  const a: number[] = [];
+  for (const p of w) {
+    const q = a[a.length - 1];
+    if (q === p) continue;
+    if (isGlide(p) && (isGlide(q) || (p === P.j && (q === P.i || q === P.e)) || (p === P.w && (q === P.u || q === P.o)))) continue;
+    // a third consonant (or vowel) in a row: drop the one in the middle
+    if (a.length >= 2 && Cn(p) && Cn(q) && Cn(a[a.length - 2])) a.pop();
+    else if (a.length >= 2 && V(p) && V(q) && V(a[a.length - 2])) continue;
+    a.push(p);
+  }
+  // haplology: …XYXYXY… → …XYXY…
+  for (let i = 0; i + 5 < a.length; i++) {
+    if (a[i] === a[i + 2] && a[i] === a[i + 4] && a[i + 1] === a[i + 3] && a[i + 1] === a[i + 5]) {
+      a.splice(i + 4, 2);
+      i--;
+    }
+  }
+  return a.some(isVowel) ? a : w.slice();
+}
+
 function rule(id: number, name: string, text: string, map: [string, string][], ctx?: (w: readonly number[], i: number) => boolean, weight = 1): SoundRule {
-  return { id, name, text, apply: subst(map, ctx), pairs: pairsOf(map), weight };
+  const f = subst(map, ctx);
+  return { id, name, text, apply: (w) => tidy(f(w)), pairs: pairsOf(map), weight };
 }
 
 function custom(id: number, name: string, text: string, apply: (w: readonly number[], s: Stress) => number[], pairs: [number, number][] = [], weight = 1): SoundRule {
-  return { id, name, text, apply, pairs, weight };
+  return { id, name, text, apply: (w, st) => tidy(apply(w, st)), pairs, weight };
 }
 
 /** Drop phonemes at positions where `drop` is true, keeping at least `min` segments. */
@@ -163,6 +194,46 @@ export const RULES: readonly SoundRule[] = [
   }, [[P.a, P.e], [P.e, P.i]], 0.5),
   custom(42, 'final -s loss', 's was lost at the end of words', (w) => dropWhere(w, (i) => i === w.length - 1 && w[i] === P.s), [], 0.6),
   rule(43, 'f to h', 'f became h at the start of words', [['f', 'h']], initial, 0.4),
+  // Changes that make or restore contrasts (session 5): without them a language that has drifted
+  // for ten thousand years has merged and lost so much that most rules no longer touch it, and its
+  // names stop changing. These are as common in real histories as the losses above.
+  rule(44, 'fortition', 'v, ð, ɣ became b, d, g at the start of words', [['v', 'b'], ['ð', 'd'], ['ɣ', 'g']], initial, 0.9),
+  rule(45, 'x to k', 'x became k', [['x', 'k']], undefined, 0.5),
+  custom(46, 'paragoge', 'an -e was added after a final consonant', (w) => (Cn(w[w.length - 1]) ? [...w, P.e] : w.slice()), [], 0.7),
+  custom(47, 'vowel breaking', 'stressed e, o became ie, uo', (w, s) => {
+    const sv = stressedVowel(w, s);
+    if (sv < 0 || (w[sv] !== P.e && w[sv] !== P.o) || V(w[sv - 1])) return w.slice();
+    return [...w.slice(0, sv), w[sv] === P.e ? P.j : P.w, ...w.slice(sv)];
+  }, [], 0.8),
+  custom(48, 'monophthongization', 'ai, au became e, o', (w) => {
+    const out: number[] = [];
+    for (let i = 0; i < w.length; i++) {
+      if (w[i] === P.a && (w[i + 1] === P.j || w[i + 1] === P.i) && !V(w[i + 2])) (out.push(P.e), i++);
+      else if (w[i] === P.a && (w[i + 1] === P.w || w[i + 1] === P.u) && !V(w[i + 2])) (out.push(P.o), i++);
+      else out.push(w[i]);
+    }
+    return out;
+  }, [], 0.6),
+  custom(49, 'glide insertion', 'y or w came between two vowels', (w) => {
+    const out: number[] = [];
+    for (let i = 0; i < w.length; i++) {
+      out.push(w[i]);
+      if (V(w[i]) && V(w[i + 1]) && w[i] !== w[i + 1]) out.push(isFront(w[i]) ? P.j : P.w);
+    }
+    return out;
+  }, [], 0.7),
+  rule(50, 'uvular backing', 'k became q before a, o, u', [['k', 'q']], (w, i) => w[i + 1] === P.a || w[i + 1] === P.o || w[i + 1] === P.u, 0.4),
+  rule(51, 'schwa to a', 'ə became a', [['ə', 'a']], undefined, 0.7),
+  rule(52, 'a-backing', 'æ became a', [['æ', 'a']], undefined, 0.5),
+  rule(53, 'h-fortition', 'h became k at the start of words', [['h', 'k']], initial, 0.4),
+  custom(54, 'pre-nasal stops', 'm, n gained a stop before a vowel: mb, nd', (w) => {
+    const out: number[] = [];
+    for (let i = 0; i < w.length; i++) {
+      out.push(w[i]);
+      if (i > 0 && V(w[i - 1]) && V(w[i + 1]) && (w[i] === P.m || w[i] === P.n)) out.push(w[i] === P.m ? P.b : P.d);
+    }
+    return out;
+  }, [], 0.5),
 ];
 
 /** Phonemes still in use in a set of words (for the language record's sound inventory). */

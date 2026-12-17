@@ -341,6 +341,7 @@ function loadPeoples(m: PeoplesMeta, a: Record<string, TypedArray>): PeoplesStat
     religions: m.religions ?? [null as unknown as PeoplesState['religions'][0]],
     plagues: m.plagues ?? [null as unknown as PeoplesState['plagues'][0]],
     routes: m.routes ?? [],
+    languages: m.languages.map((l) => (l ? { ...l, renew: l.renew ?? [] } : l)),
     polities: m.polities.map((p) => (p ? { ...p, faith: p.faith ?? 0, tech: Uint32Array.from(p.tech) } : (null as unknown as Polity))),
   };
 }

@@ -49,7 +49,7 @@ export function cultureName(L: Language, w: World, hearth: number, salt: number,
   const h = hash32(L.key, salt, 0x63756c);
   const groups = [NAME_PARTS.animal, NAME_PARTS.sky, NAME_PARTS.colour];
   const base = h % 4 === 0 ? featureAt(w, hearth) : pick(groups[(h >>> 4) % groups.length], h >>> 8);
-  return derived(L, base, AFFIX.people, year);
+  return derived(L, base, AFFIX.people, year, w.peoples?.languages);
 }
 
 /** A polity's name: its people's word + "-land" for a chiefdom or more; the people's own name below. */
@@ -64,12 +64,12 @@ export function settlementName(L: Language, w: World, cell: number, salt: number
   const groups = [NAME_PARTS.colour, NAME_PARTS.size, NAME_PARTS.quality, NAME_PARTS.animal, NAME_PARTS.divine];
   const mod = pick(groups[h % groups.length], h >>> 5);
   const head = featureAt(w, cell);
-  return compound(L, mod, head, year, (h >>> 12) % 3 === 0 ? AFFIX.place : undefined);
+  return compound(L, mod, head, year, (h >>> 12) % 3 === 0 ? AFFIX.place : undefined, w.peoples?.languages);
 }
 
 /** A battle or war site with no settlement near: a modifier and the landscape word. */
 export function siteName(L: Language, w: World, cell: number, salt: number, year: number): NameRef {
   const h = hash32(L.key, cell, salt, 0x73697465);
   const groups = [NAME_PARTS.colour, NAME_PARTS.size, NAME_PARTS.quality];
-  return compound(L, pick(groups[h % groups.length], h >>> 5), featureAt(w, cell), year);
+  return compound(L, pick(groups[h % groups.length], h >>> 5), featureAt(w, cell), year, undefined, w.peoples?.languages);
 }

@@ -584,6 +584,12 @@ export function forkCultureLanguage(w: World, P: PeoplesState, cu: Culture): Lan
     const p = P.polities[i];
     if (p.culture === cu.id && p.ended < 0) p.name = { lang: L.id, parts: p.name.parts.slice(), coined: w.t };
   }
+  // its places' names pass to the daughter too, so they keep drifting with the people who say
+  // them: the daughter's rule history is the parent's to this year, so no name changes form now
+  for (let i = 1; i < P.settlements.length; i++) {
+    const s = P.settlements[i];
+    if (s.abandoned < 0 && s.name.lang === parent.id && P.culture[s.cell] === cu.id) s.name = { ...s.name, lang: L.id };
+  }
   addEvent(w, 'language_split', { name: nameAt(P.languages, cu.name, w.t), from: nameAt(P.languages, parent.name, w.t) },
     [{ kind: 'language', id: L.id }, { kind: 'language', id: parent.id }, { kind: 'culture', id: cu.id }], [{ cell: cu.hearth }]);
   w.events[w.events.length - 1].tier = 'B';

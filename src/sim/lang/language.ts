@@ -10,11 +10,23 @@ import { dlog } from '../dmath.ts';
 import { hash32, hashFloat } from '../rng.ts';
 import { AFFIX, CONCEPTS, NCONCEPTS, gloss } from './concepts.ts';
 import { NP, P, PHONEMES, capitalize, isVowel, romanize } from './phonemes.ts';
-import { RULES, undoes, type Stress } from './rules.ts';
+import { RULES, tidy, undoes, type Stress } from './rules.ts';
 
 export interface SoundChange {
   year: number;
   rule: number;
+}
+
+/**
+ * Lexical renewal: from `year` the core word for `concept` is a compound of the old root and the
+ * root of `add` ("eye" → "eye-ball"). Languages renew words that sound changes have made
+ * homophones, as Chinese turned to two-syllable words after its mergers. Place names keep the old
+ * root (names fossilize); renewal changes the everyday word and the homophone count.
+ */
+export interface Renewal {
+  year: number;
+  concept: number;
+  add: number;
 }
 
 export interface Language {
@@ -35,6 +47,8 @@ export interface Language {
   headFirst: boolean;
   /** Own sound changes, after `born`, in date order. */
   changes: SoundChange[];
+  /** Own lexical renewals, after `born`, in date order. */
+  renew: Renewal[];
   nextChange: number;
   epoch: number;
   /** Year the last speakers were gone, or −1. */
@@ -58,9 +72,9 @@ export const CHANGE_MIN = 80;
 export const CHANGE_SPAN = 170;
 /** A rule may not undo one dated within this many years. */
 export const UNDO_WINDOW = 500;
-/** A rule must change at least this share of the core words to be worth drawing (else another is tried). */
-export const MIN_REACH = 0.1;
-/** Share of core roots that may become homophones before a rule is refused. */
+/** A rule must change at least this share of the core words to be worth drawing (else another is tried); a twentieth. */
+export const MIN_REACH = 0.05;
+/** Share of core words that may be homophones: a rule that would raise the share past it is refused. */
 export const HOMOPHONE_LIMIT = 0.15;
 
 /** Weighted pick of k distinct items by typological frequency (deterministic). */
@@ -101,6 +115,7 @@ export function newProtoLanguage(id: number, worldKey: number, year: number): La
     stress: (hash32(key, 6) % 3) as Stress,
     headFirst: hash32(key, 7) % 2 === 0,
     changes: [],
+    renew: [],
     nextChange: year + CHANGE_MIN + Math.floor(hashFloat(key, 8) * CHANGE_SPAN),
     epoch: 0,
     ended: -1,
@@ -123,6 +138,7 @@ export function forkLanguage(parent: Language, id: number, year: number): Langua
     vow: parent.vow.slice(),
     templates: parent.templates.slice(),
     changes: [],
+    renew: [],
     nextChange: year + CHANGE_MIN + Math.floor(hashFloat(key2, 8) * CHANGE_SPAN),
     epoch: 0,
     ended: -1,
@@ -154,26 +170,55 @@ function syllable(L: Language, tpl: string, h: (i: number) => number): number[] 
   return out;
 }
 
-/**
- * The proto-form of a concept or affix in a family. Core words are 1–3 syllables (mostly 1–2),
- * affixes one short syllable. Pure in (family key, id).
- */
-export function protoRoot(L: Language, id: number): number[] {
-  const h = (i: number) => hash32(L.key, id, i);
+/** One draw of a root: 1–3 syllables (mostly 1–2), affixes one short syllable; later attempts are longer. */
+function rawRoot(L: Language, id: number, attempt: number): number[] {
+  const h = (i: number) => hash32(L.key, id, i, attempt);
   const affix = id >= 1000;
-  const n = affix ? 1 : 1 + (h(0) % 10 < 4 ? 0 : 1) + (h(1) % 10 === 0 ? 1 : 0);
+  const n = affix ? 1 : 1 + (h(0) % 10 < 4 ? 0 : 1) + (h(1) % 10 === 0 ? 1 : 0) + (attempt >= 3 ? 1 : 0);
   const out: number[] = [];
   for (let s = 0; s < n; s++) {
     let tpl: string = TEMPLATES[L.templates[h(2 + s) % L.templates.length]];
     if (affix) tpl = h(3) % 2 === 0 ? 'V' : 'VC';
     if (s > 0 && tpl === 'V') tpl = 'CV';
-    const syl = syllable(L, tpl, (i) => hash32(L.key, id, 100 + s * 50 + i));
+    const syl = syllable(L, tpl, (i) => hash32(L.key, id, 100 + s * 50 + i, attempt));
     // avoid two vowels meeting at a syllable boundary
     if (out.length && isVowel(out[out.length - 1]) && isVowel(syl[0])) syl.shift();
     out.push(...syl);
   }
   if (!out.some(isVowel)) out.push(L.vow[h(9) % L.vow.length]);
-  return out;
+  // affixes are joined as they are; a root obeys the same phonotactics as every later form
+  return affix ? out : tidy(out);
+}
+
+/** Root-collision attempts before a homophone is accepted. */
+const ROOT_TRIES = 12;
+const lexCache = new Map<number, number[][]>();
+
+/**
+ * The family's core lexicon: one root per concept, redrawn (longer after three tries) while it
+ * would be a homophone of an earlier concept's root, so a proto-language starts with (almost) no
+ * homophones (§3.8). Pure in the family key; memoized.
+ */
+function coreLexicon(L: Language): number[][] {
+  let lex = lexCache.get(L.key);
+  if (lex) return lex;
+  lex = [];
+  const seen = new Set<string>();
+  for (let id = 0; id < NCONCEPTS; id++) {
+    let w = rawRoot(L, id, 0);
+    for (let a = 1; a < ROOT_TRIES && seen.has(romanize(w)); a++) w = rawRoot(L, id, a);
+    seen.add(romanize(w));
+    lex.push(w);
+  }
+  if (lexCache.size > 4000) lexCache.clear();
+  lexCache.set(L.key, lex);
+  return lex;
+}
+
+/** The proto-form of a concept or affix in a family. Pure in (family key, id). */
+export function protoRoot(L: Language, id: number): number[] {
+  if (id >= 0 && id < NCONCEPTS) return coreLexicon(L)[id].slice();
+  return rawRoot(L, id, 0);
 }
 
 /** Joins morphemes: a vowel meeting a vowel drops the second (…a + o… → …a…). */
@@ -209,6 +254,34 @@ export function ruleSequence(langs: LangTable, id: number, y: number): SoundChan
     }
   }
   return out;
+}
+
+/** Lexical renewals in force for language `id` at year y, oldest first (the ancestors' to each birth, then its own). */
+export function renewalSequence(langs: LangTable, id: number, y: number): Renewal[] {
+  const chain: Language[] = [];
+  let L0: Language | undefined = langs[id];
+  while (L0) {
+    chain.unshift(L0);
+    L0 = L0.parent ? langs[L0.parent] : undefined;
+  }
+  const out: Renewal[] = [];
+  for (let k = 0; k < chain.length; k++) {
+    const L = chain[k];
+    const until = k + 1 < chain.length ? Math.min(y, chain[k + 1].born) : y;
+    for (const r of L.renew ?? []) {
+      if (r.year > until) break;
+      out.push(r);
+    }
+  }
+  return out;
+}
+
+/** The parts of every core word (concept, then any renewal roots) given the renewals in force. */
+function coreParts(ren: readonly Renewal[]): number[][] {
+  const parts: number[][] = [];
+  for (let c = 0; c < NCONCEPTS; c++) parts.push([c]);
+  for (const r of ren) parts[r.concept].push(r.add);
+  return parts;
 }
 
 export function applyRules(word: readonly number[], seq: readonly SoundChange[], stress: Stress): number[] {
@@ -255,45 +328,57 @@ export function nameGloss(n: NameRef | null | undefined): string {
 
 /** A word for a concept in a language at year y. */
 export function wordAt(langs: LangTable, lang: number, concept: number, y: number): string {
-  return nameAt(langs, { lang, parts: [concept], coined: y }, y).toLowerCase();
+  const parts = concept < NCONCEPTS ? coreParts(renewalSequence(langs, lang, y))[concept] : [concept];
+  return nameAt(langs, { lang, parts, coined: y }, y).toLowerCase();
 }
 
 /**
  * A compound name in the language's order: modifier + head, or head + modifier (§3.8 morphology).
  * `head` and `mod` are concept ids; `suffix` an optional affix (place, people, land) after both.
  */
-export function compound(L: Language, mod: number, head: number, year: number, suffix?: number): NameRef {
+export function compound(L: Language, mod: number, head: number, year: number, suffix?: number, langs?: LangTable): NameRef {
   const parts = L.headFirst ? [head, mod] : [mod, head];
   if (suffix !== undefined) parts.push(suffix);
-  return { lang: L.id, parts, coined: year };
+  return { lang: L.id, parts: langs ? livingParts(langs, L.id, year, parts) : parts, coined: year };
 }
 
-export function derived(L: Language, base: number, affix: number, year: number): NameRef {
-  return { lang: L.id, parts: [base, affix], coined: year };
+export function derived(L: Language, base: number, affix: number, year: number, langs?: LangTable): NameRef {
+  return { lang: L.id, parts: langs ? livingParts(langs, L.id, year, [base, affix]) : [base, affix], coined: year };
+}
+
+/**
+ * A new name is coined from the words as they are now: a concept whose word has been renewed
+ * ("eye" → "eye-ball") enters the name in its renewed form. Affixes are kept as they are.
+ */
+export function livingParts(langs: LangTable, lang: number, year: number, parts: readonly number[]): number[] {
+  const ren = renewalSequence(langs, lang, year);
+  if (!ren.length) return parts.slice();
+  const cp = coreParts(ren);
+  return parts.flatMap((p) => (p < NCONCEPTS ? cp[p] : [p]));
 }
 
 // ---------------------------------------------------------------- drawing sound changes
 
 /** The latest core lexicon of each language (key: family key and id), extended rule by rule. */
-const coreCache = new Map<string, { len: number; forms: number[][] }>();
+const coreCache = new Map<string, { len: number; ren: number; forms: number[][] }>();
 
-/** The core lexicon (every concept) of a language as it is after `seq`. */
-function coreForms(langs: LangTable, L: Language, seq: readonly SoundChange[]): number[][] {
+/** The core lexicon (every concept, renewed words as compounds) of a language as it is after `seq`. */
+function coreForms(langs: LangTable, L: Language, seq: readonly SoundChange[], ren: readonly Renewal[]): number[][] {
   const key = `${L.key}|${L.id}`;
   const hit = coreCache.get(key);
-  if (hit && hit.len === seq.length) return hit.forms;
+  if (hit && hit.len === seq.length && hit.ren === ren.length) return hit.forms;
   const proto = langs[L.proto] ?? L;
-  const forms: number[][] = [];
-  for (let c = 0; c < NCONCEPTS; c++) forms.push(applyRules(protoRoot(proto, c), seq, L.stress));
+  const forms = coreParts(ren).map((parts) => applyRules(joinParts(parts.map((p) => protoRoot(proto, p))), seq, L.stress));
   if (coreCache.size > 3000) coreCache.clear();
-  coreCache.set(key, { len: seq.length, forms });
+  coreCache.set(key, { len: seq.length, ren: ren.length, forms });
   return forms;
 }
 
 function homophoneShare(forms: readonly number[][]): number {
   const count = new Map<string, number>();
   for (const w of forms) {
-    const k = w.join(',');
+    // by spelling: two sounds can share a letter, and readers see the letters
+    const k = romanize(w);
     count.set(k, (count.get(k) ?? 0) + 1);
   }
   let n = 0;
@@ -301,32 +386,68 @@ function homophoneShare(forms: readonly number[][]): number {
   return n / forms.length;
 }
 
+/** Homophone share at which a language renews its clashing words, below the rule limit. */
+export const RENEW_AT = 0.1;
+/** Roots a renewed word may take on (qualifiers, as in "eye-ball", "sun-day"), tried in hash order. */
+const QUALIFIERS = ['big', 'small', 'one', 'thing', 'person', 'water', 'stone', 'tree', 'head', 'hand', 'day', 'old', 'new', 'good', 'all', 'self']
+  .map((c) => CONCEPTIDX[c]).filter((c) => c !== undefined);
+
+/**
+ * Lexical renewal (§3.8, session 5): when sound changes have made a tenth of the core words
+ * homophones, each clashing word but the first (lowest concept id) becomes a compound with a
+ * qualifier root, chosen in hash order so that the new form is unique. Pure in (family key,
+ * language id, epoch).
+ */
+function renewHomophones(langs: LangTable, L: Language, seq: readonly SoundChange[], t: number): void {
+  const ren = renewalSequence(langs, L.id, t);
+  const forms = coreForms(langs, L, seq, ren);
+  if (homophoneShare(forms) <= RENEW_AT) return;
+  const proto = langs[L.proto] ?? L;
+  const taken = new Map<string, number>();
+  for (let c = 0; c < forms.length; c++) {
+    const k = romanize(forms[c]);
+    if (!taken.has(k)) taken.set(k, c);
+  }
+  const parts = coreParts(ren);
+  const added: Renewal[] = [];
+  for (let c = 0; c < forms.length; c++) {
+    const k = romanize(forms[c]);
+    if (taken.get(k) === c) continue;
+    const start = hash32(L.key, L.id, L.epoch, c) % QUALIFIERS.length;
+    for (let a = 0; a < QUALIFIERS.length; a++) {
+      const q = QUALIFIERS[(start + a) % QUALIFIERS.length];
+      if (q === c || parts[c].includes(q)) continue;
+      const w = romanize(applyRules(joinParts([...parts[c], q].map((p) => protoRoot(proto, p))), seq, L.stress));
+      if (taken.has(w)) continue;
+      taken.set(w, c);
+      added.push({ year: t, concept: c, add: q });
+      break;
+    }
+  }
+  for (const r of added) L.renew.push(r);
+}
+
 /**
  * Draws language L's next sound change, if one is due at year t (§3.8). The draw uses only
  * (family key, language id, epoch), so adding a language never changes another's history. A rule
  * is refused if it undoes one dated within 500 years, changes no core word, pushes core homophones
- * past 15 %, shrinks a core word below two sounds, or touches under a tenth of the core words; up to six candidates are tried, and the
- * epoch advances either way. Returns the rule drawn, or −1.
+ * past 15 % (of all core words), shrinks a core word below two sounds, or touches under a twentieth of the core words; the draw is weighted among the rules that pass, and
+ * the epoch advances either way. Returns the rule drawn, or −1.
  */
 export function drawSoundChange(langs: LangTable, L: Language, t: number): number {
   if (t < L.nextChange || L.ended >= 0) return -1;
   const seq = ruleSequence(langs, L.id, t);
   const recent = seq.filter((c) => c.year > t - UNDO_WINDOW).map((c) => RULES[c.rule]);
-  const before = coreForms(langs, L, seq);
+  renewHomophones(langs, L, seq, t);
+  const ren = renewalSequence(langs, L.id, t);
+  const before = coreForms(langs, L, seq, ren);
   const h0 = homophoneShare(before);
+  // every rule that may apply now (not undoing a recent one, reaching enough words, not
+  // shortening a word to one sound, not pushing homophones past the limit), then a weighted draw
+  // among them: a worn-down language still changes, through whatever its words still allow
+  const ok: { r: (typeof RULES)[number]; after: number[][] }[] = [];
   let total = 0;
-  for (const r of RULES) total += r.weight;
-  let chosen = -1;
-  for (let attempt = 0; attempt < 6 && chosen < 0; attempt++) {
-    let x = hashFloat(L.key, L.id, L.epoch, attempt + 1) * total;
-    let r = RULES[RULES.length - 1];
-    for (const rr of RULES) {
-      x -= rr.weight;
-      if (x < 0) {
-        r = rr;
-        break;
-      }
-    }
+  for (const r of RULES) {
     if (recent.some((q) => q.id === r.id || undoes(q, r))) continue;
     let changed = 0, short = false;
     const after = before.map((w) => {
@@ -336,9 +457,26 @@ export function drawSoundChange(langs: LangTable, L: Language, t: number): numbe
       return v;
     });
     if (changed < MIN_REACH * before.length || short) continue;
-    if (homophoneShare(after) - h0 > HOMOPHONE_LIMIT) continue;
-    chosen = r.id;
-    coreCache.set(`${L.key}|${L.id}`, { len: seq.length + 1, forms: after });
+    // homophones among the core words stay within the limit (a rule may still apply when the
+    // share is already over it, if it does not raise it)
+    const h1 = homophoneShare(after);
+    if (h1 > HOMOPHONE_LIMIT && h1 > h0) continue;
+    ok.push({ r, after });
+    total += r.weight;
+  }
+  let chosen = -1;
+  if (ok.length) {
+    let x = hashFloat(L.key, L.id, L.epoch, 1) * total;
+    let pick = ok[ok.length - 1];
+    for (const o of ok) {
+      x -= o.r.weight;
+      if (x < 0) {
+        pick = o;
+        break;
+      }
+    }
+    chosen = pick.r.id;
+    coreCache.set(`${L.key}|${L.id}`, { len: seq.length + 1, ren: ren.length, forms: pick.after });
   }
   if (chosen >= 0) L.changes.push({ year: t, rule: chosen });
   L.epoch++;

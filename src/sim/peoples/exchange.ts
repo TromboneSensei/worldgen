@@ -466,7 +466,7 @@ function found(w: World, P: PeoplesState, cell: number, culture: number, parent:
   const base = parent ? P.religions[parent].values : cu.values;
   const values = base.map((v, k) => clamp(v + (hashFloat(h, k) - 0.5) * 0.3, 0, 1));
   const r: Religion = {
-    id, name: compound(L, CONCEPT[mods[h % mods.length]], heads[(h >>> 8) % heads.length], w.t),
+    id, name: compound(L, CONCEPT[mods[h % mods.length]], heads[(h >>> 8) % heads.length], w.t, undefined, P.languages),
     born: w.t, ended: -1, parent, culture, hearth: cell, values, apartSince: -1,
   };
   P.religions.push(r);
