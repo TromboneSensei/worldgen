@@ -1,0 +1,341 @@
+{
+  "date": "2026-12-17T02:33:09.053Z",
+  "gl": "SwiftShader (software); frame times do not represent the reference devices",
+  "base": "http://localhost:4317/",
+  "passed": 44,
+  "failed": 3,
+  "results": [
+    {
+      "name": "startup: no star pixels inside the planet disc",
+      "ok": true,
+      "detail": "18 frames (6 after ready), 0 with leaks (worst 0 px), probe sees 257 star px outside"
+    },
+    {
+      "name": "world change: no star pixels inside the planet disc",
+      "ok": true,
+      "detail": "12 frames (9 after ready), 0 with leaks (worst 0 px)"
+    },
+    {
+      "name": "star probe page: no errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "desktop: boots to a globe with a world",
+      "ok": true,
+      "detail": "ready after 4422 ms"
+    },
+    {
+      "name": "desktop: advance to the view year",
+      "ok": true,
+      "detail": "900000000 in 45173 ms"
+    },
+    {
+      "name": "desktop: export after advance",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "keyboard 2 → elevation mode",
+      "ok": true,
+      "detail": "elevation"
+    },
+    {
+      "name": "keyboard 3 → relief mode",
+      "ok": true,
+      "detail": "relief"
+    },
+    {
+      "name": "keyboard 5 → temperature mode",
+      "ok": true,
+      "detail": "temperature"
+    },
+    {
+      "name": "keyboard 6 → precipitation mode",
+      "ok": true,
+      "detail": "precipitation"
+    },
+    {
+      "name": "keyboard 7 → biome mode",
+      "ok": true,
+      "detail": "biome"
+    },
+    {
+      "name": "keyboard 9 → plates mode",
+      "ok": true,
+      "detail": "plates"
+    },
+    {
+      "name": "keyboard ? opens help",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Escape closes help",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Space toggles play and pause",
+      "ok": true,
+      "detail": "true → false → true"
+    },
+    {
+      "name": "time controls change speed",
+      "ok": true,
+      "detail": "8 → 9"
+    },
+    {
+      "name": "rail: one drawer at a time; a second click closes it",
+      "ok": true,
+      "detail": "L:world → L:layers → \"\" → L:world"
+    },
+    {
+      "name": "rail: shift-click keeps a second panel open on the right",
+      "ok": true,
+      "detail": "L:layers R:life"
+    },
+    {
+      "name": "drawers: the globe centres in the space they leave",
+      "ok": true,
+      "detail": "{\"off\":34,\"want\":34}"
+    },
+    {
+      "name": "a drawer resizes from its edge",
+      "ok": true,
+      "detail": "340 → 419 px"
+    },
+    {
+      "name": "workspace: Tech opens full screen (drawers step aside) and Escape closes it",
+      "ok": true,
+      "detail": "open 1, drawers while open \"\""
+    },
+    {
+      "name": "F hides every control and brings them back",
+      "ok": true,
+      "detail": "{\"shell\":0,\"back\":true}"
+    },
+    {
+      "name": "Ctrl-K: the command palette runs a command",
+      "ok": false,
+      "detail": "elevation (Ctrl-K needed a second press)"
+    },
+    {
+      "name": "clock: with a sapient species the clock runs at most 1 Myr/s (Faster is off)",
+      "ok": false,
+      "detail": "asked 5, runs 4; Faster disabled true"
+    },
+    {
+      "name": "mouse drag turns the globe",
+      "ok": true,
+      "detail": "view moved 21.8°"
+    },
+    {
+      "name": "wheel zooms",
+      "ok": true,
+      "detail": "alt 2.70 → 1.64"
+    },
+    {
+      "name": "right-drag pans the view (turn and tilt)",
+      "ok": true,
+      "detail": "heading -0.11 → -0.47, tilt 0.00 → 0.48"
+    },
+    {
+      "name": "hover shows a tooltip",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "click inspects a cell",
+      "ok": true,
+      "detail": "cell 10851"
+    },
+    {
+      "name": "the inspector opens as a card beside the clicked place",
+      "ok": true,
+      "detail": "{\"x\":691,\"y\":278,\"width\":320,\"height\":430}"
+    },
+    {
+      "name": "Escape closes the inspector card",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "close-up view reaches low altitude with tilt",
+      "ok": true,
+      "detail": "alt 0.20"
+    },
+    {
+      "name": "tilted flyover: low and tilted toward the horizon",
+      "ok": true,
+      "detail": "alt 0.0061, tilt 1.48 rad"
+    },
+    {
+      "name": "tilted flyover: camera stays above the displayed ground",
+      "ok": true,
+      "detail": "clearance 9.7 km (Earth radii scale)"
+    },
+    {
+      "name": "tilted flyover: sky at the top of the frame, shaded ground at the bottom",
+      "ok": true,
+      "detail": "top row: 5/5 rays miss the planet; bottom row: 5/5 hit the ground; bottom-third luminance sd 6.3"
+    },
+    {
+      "name": "keyboard focus is visible",
+      "ok": true,
+      "detail": "visible"
+    },
+    {
+      "name": "desktop: UI work alone never blocks the main thread over 50 ms",
+      "ok": true,
+      "detail": "0 long tasks, longest 0 ms"
+    },
+    {
+      "name": "desktop: UI work alone answers every input within 100 ms (Event Timing)",
+      "ok": true,
+      "detail": "slowest keydown 72 ms"
+    },
+    {
+      "name": "open drawers are remembered across reload",
+      "ok": true,
+      "detail": "life"
+    },
+    {
+      "name": "desktop: no page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "1920x1080: loads the exported world exactly",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "1920x1080: no page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "1280x720: loads the exported world exactly",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "1280x720: no page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "phone: loads the exported world exactly",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "phone: compact shell with a nav bar",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "e2e run finished without an exception",
+      "ok": false,
+      "detail": "locator.tap: Target page, context or browser has been closed\nCall log:\n\u001b[2m  - waiting for locator('nav.navbar').getByRole('button', { name: 'Layers' })\u001b[22m\n\u001b[2m    - locator resolved to <button aria-pressed=\"false\">…</button>\u001b[22m\n\u001b[2m  - attempting tap action\u001b[22m\n\u001b[2m    - waiting for element to be visible, enabled and stable\u001b[22m\n\u001b[2m    - element is visible, enabled and stable\u001b[22m\n\u001b[2m    - scrolling into view if needed\u001b[22m\n\u001b[2m    - done scrolling\u001b[22m\n\n    at /home/user/worldgen/tests/e2e/run.mjs:694:78"
+    }
+  ],
+  "measurements": {
+    "fastForward": {
+      "size": "M",
+      "years": 900000000,
+      "wallMs": 45173
+    },
+    "1366x768": {
+      "fps": 12.419590506780628,
+      "frameMs": 80.51795262122674,
+      "renderMs": 7.398681702492787,
+      "worstFrameMs": 233.39999999999998,
+      "drawCalls": 55,
+      "triangles": 254580,
+      "tier": "desktop-low",
+      "autoTier": "desktop-low",
+      "worldSize": "M",
+      "maxDpr": 1.25,
+      "helpers": 2,
+      "gpuMs": 10.299999999813735,
+      "cpuMs": 69.89999999990687,
+      "boot": {
+        "probe": 322.29999999981374,
+        "firstFrame": 3734.1999999997206
+      },
+      "interaction": {
+        "longTasks": 346,
+        "longestTaskMs": 4226,
+        "events": 286,
+        "slowestEventMs": 4688,
+        "slowestEvent": "keydown"
+      },
+      "uiOnly": {
+        "longTasks": 0,
+        "longestTaskMs": 0,
+        "events": 61,
+        "slowestEventMs": 72,
+        "slowestEvent": "keydown"
+      }
+    },
+    "1920x1080": {
+      "fps": 19.140863505500043,
+      "frameMs": 52.24424695953003,
+      "renderMs": 4.910069912258168,
+      "worstFrameMs": 183.4000000000001,
+      "drawCalls": 19,
+      "triangles": 262932,
+      "tier": "desktop-low",
+      "autoTier": "desktop-low",
+      "worldSize": "M",
+      "maxDpr": 1.25,
+      "helpers": 2,
+      "gpuMs": 7.399999999906868,
+      "cpuMs": 52.5,
+      "boot": {
+        "probe": 286.5,
+        "firstFrame": 3816
+      }
+    },
+    "1280x720": {
+      "fps": 23.610896007516352,
+      "frameMs": 42.35332702671078,
+      "renderMs": 5.2583656159858405,
+      "worstFrameMs": 233.29999999999995,
+      "drawCalls": 17,
+      "triangles": 256948,
+      "tier": "desktop-low",
+      "autoTier": "desktop-low",
+      "worldSize": "M",
+      "maxDpr": 1.25,
+      "helpers": 2,
+      "gpuMs": 10,
+      "cpuMs": 61.89999999990687,
+      "boot": {
+        "probe": 616.5,
+        "firstFrame": 3998.6999999997206
+      }
+    },
+    "412x915": {
+      "fps": 23.079652467431245,
+      "frameMs": 43.32820875059301,
+      "renderMs": 4.321409904010623,
+      "worstFrameMs": 200.00000000000006,
+      "drawCalls": 19,
+      "triangles": 228052,
+      "tier": "phone-low",
+      "autoTier": "phone-low",
+      "worldSize": "XS",
+      "maxDpr": 1.5,
+      "helpers": 1,
+      "gpuMs": 7.2999999998137355,
+      "cpuMs": 68.60000000009313,
+      "boot": {
+        "probe": 317.60000000009313,
+        "firstFrame": 3427.8000000002794
+      }
+    }
+  }
+}
