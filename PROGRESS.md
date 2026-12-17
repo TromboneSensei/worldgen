@@ -454,6 +454,8 @@ Session 4 review deploy (stages A, B, C): commit `de34b29` on `main`, Actions ru
 
 Optimisation session deploy: commit `9d7c6f8` on `main`, Actions run 49709831179 (typecheck, unit tests, build, Pages): success.
 
+Session 5 deploy (peoples and languages): commit `0dcc05d` on `main`, Actions run 49976680050 (typecheck, unit tests, build, Pages): success.
+
 Branches: work happens on `claude/charming-allen-xi6i2k` and is pushed to `main` at the end of a session. The first push to the empty repository made `claude/charming-allen-xi6i2k` the default branch; the sandbox cannot change repository settings, so set the default back to `main` in Settings → General if you want it.
 
 ## Next
