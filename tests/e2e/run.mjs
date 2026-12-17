@@ -467,8 +467,11 @@ try {
       await page.evaluate(() => window.worldgen.setSpeed(10));
       await sleep(200);
       const capped = await state(page, () => window.worldgenState.speedIndex.value);
+      // once its first people live (the historic era) the ladder stops at 1 kyr/s instead
+      const historic = await state(page, () => !!window.worldgenState.frameStats.value.peoples);
+      const want = historic ? 4 : 6;
       const fasterOff = await page.getByRole('button', { name: 'Faster' }).isDisabled();
-      check('clock: with a sapient species the clock runs at most 1 Myr/s (Faster is off)', capped === 6 && fasterOff, `asked 10, runs ${capped}; Faster disabled ${fasterOff}`);
+      check('clock: with a sapient species the clock runs at most 1 Myr/s, or 1 kyr/s once people live (Faster is off)', capped === want && fasterOff, `asked 10, runs ${capped} (want ${want}, ${historic ? 'historic' : 'sapient'} era); Faster disabled ${fasterOff}`);
     }
     await page.evaluate(() => {
       window.worldgenState.autoSlow.value = false;
